@@ -12,6 +12,8 @@ namespace py = pybind11;
 #include "collisions.h"
 #include <curand_kernel.h>
 #include <algorithm>
+#include <cmath>
+#include <stdexcept>
 
 #define THREADS_PER_BLOCK 32
 #define PARTICLES_PER_BLOCK 8
@@ -1782,44 +1784,96 @@ vector<double> boozer_collision_gpu_tracing(py::array_t<double> quad_pts, py::ar
     return results;
 }
 
+// Validates SAW table dimensions and grid metadata before uploading non-empty
+// arrays to device memory, skipping zero-byte CUDA allocations.
+template <typename T>
+struct SawDeviceTables {
+    int* m_d = nullptr;
+    int* n_d = nullptr;
+    T* phihats_d = nullptr;
+
+    SawDeviceTables() = default;
+    SawDeviceTables(const SawDeviceTables&) = delete;
+    SawDeviceTables& operator=(const SawDeviceTables&) = delete;
+
+    ~SawDeviceTables() {
+        if (m_d) cudaFree(m_d);
+        if (n_d) cudaFree(n_d);
+        if (phihats_d) cudaFree(phihats_d);
+    }
+
+    template <typename U>
+    static void upload_optional(U*& dst, py::array_t<U> arr) {
+        const size_t count = (size_t)arr.size();
+        if (count == 0) {
+            return;
+        }
+        U* host_ptr = create_array(arr);
+        gpuErrchk(cudaMalloc((void**)&dst, count * sizeof(U)));
+        gpuErrchk(cudaMemcpy(dst, host_ptr, count * sizeof(U), cudaMemcpyHostToDevice));
+    }
+
+    void upload(py::array_t<double> saw_srange, py::array_t<int> saw_m,
+                py::array_t<int> saw_n, py::array_t<T> saw_phihats,
+                int saw_nharmonics) {
+        if (saw_srange.size() < 3) {
+            throw std::invalid_argument("saw_srange must have at least 3 elements");
+        }
+        if (saw_nharmonics < 0) {
+            throw std::invalid_argument("saw_nharmonics must be non-negative");
+        }
+        const size_t nh = (size_t)saw_nharmonics;
+        if ((size_t)saw_m.size() < nh || (size_t)saw_n.size() < nh) {
+            throw std::invalid_argument("saw_m and saw_n must hold at least saw_nharmonics elements");
+        }
+
+        double* saw_srange_arr = create_array(saw_srange);
+        double saw_srange_ext[4];
+        for (int i = 0; i < 3; ++i) {
+            saw_srange_ext[i] = saw_srange_arr[i];
+        }
+        saw_srange_ext[3] = (saw_srange_ext[1] - saw_srange_ext[0]) / (saw_srange_ext[2] - 1.0);
+
+        const double s_min = saw_srange_ext[0];
+        const double s_max = saw_srange_ext[1];
+        const double ns_d = saw_srange_ext[2];
+        const double ds = saw_srange_ext[3];
+        const bool grid_active = std::isfinite(s_min) && std::isfinite(s_max)
+            && std::isfinite(ns_d) && std::isfinite(ds)
+            && ns_d >= 2.0 && ns_d <= 2147483647.0 && ds > 0.0;
+        if (grid_active && nh > 0) {
+            const size_t ns = (size_t)(int)ns_d;
+            if ((size_t)saw_phihats.size() / nh < ns) {
+                throw std::invalid_argument("saw_phihats is smaller than ns * saw_nharmonics");
+            }
+        }
+
+        upload_optional(m_d, saw_m);
+        upload_optional(n_d, saw_n);
+        upload_optional(phihats_d, saw_phihats);
+        gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4 * sizeof(double)));
+    }
+
+    void free_checked() {
+        int* m = m_d;
+        m_d = nullptr;
+        int* n = n_d;
+        n_d = nullptr;
+        T* p = phihats_d;
+        phihats_d = nullptr;
+        if (m) gpuErrchk(cudaFree(m));
+        if (n) gpuErrchk(cudaFree(n));
+        if (p) gpuErrchk(cudaFree(p));
+    }
+};
+
 template<typename T>
 vector<T> boozer_saw_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> srange, py::array_t<double> trange, py::array_t<double> zrange,
         double saw_omega, py::array_t<double> saw_srange, py::array_t<int> saw_m, py::array_t<int> saw_n, py::array_t<T> saw_phihats, int saw_nharmonics,
         py::array_t<T> stz_init, double m, double q, double vtotal, py::array_t<T> vtang, py::array_t<double> tmax, double tol, py::array_t<T> dt_in, py::array_t<T> mu_in, double psi0, int nparticles){
 
-    //  read data in from python
-    T* stz_init_arr = create_array(stz_init);
-    double* saw_srange_arr = create_array(saw_srange);
-    int* saw_m_arr = create_array(saw_m);
-    int* saw_n_arr = create_array(saw_n);
-    T* saw_phihats_arr = create_array(saw_phihats);
-
-    int* saw_m_d;
-    gpuErrchk( cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int)) );
-    gpuErrchk( cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice) );
-
-    int* saw_n_d;
-    gpuErrchk( cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int)) );
-    gpuErrchk( cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice) );
-
-    T* saw_phihats_d;
-    gpuErrchk( cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T)) );
-    gpuErrchk( cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice) );
-
-    // for(int i=0; i<nparticles; ++i){
-    //     T s = stz_init_arr[3*i];
-    //     T theta = stz_init_arr[3*i+1];
-
-    //     stz_init_arr[3*i] = s*cos(theta);
-    //     stz_init_arr[3*i+1] = s*sin(theta);
-    // }
-    // copy saw s_range to constant memory
-    double saw_srange_ext[4];
-    for(int i=0; i<3; ++i){
-        saw_srange_ext[i] = saw_srange_arr[i];
-    }
-    saw_srange_ext[3] = (saw_srange_ext[1] - saw_srange_ext[0]) / (saw_srange_ext[2] - 1);
-    gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
+    SawDeviceTables<T> saw_tables;
+    saw_tables.upload(saw_srange, saw_m, saw_n, saw_phihats, saw_nharmonics);
     gpuErrchk(cudaMemcpyToSymbol(psi0_d, &psi0, sizeof(double)));
 
     // copy inv_psi0 to constant memory
@@ -1827,11 +1881,9 @@ vector<T> boozer_saw_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> sr
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
 
     std::vector<T> results =  gpu_tracing<T, RHS::GC_BoozerVacuumSAW, false>(quad_pts, srange, trange, zrange, stz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_tables.m_d, saw_tables.n_d, saw_tables.phihats_d, saw_nharmonics);
 
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
+    saw_tables.free_checked();
 
     // for(int i=0; i<nparticles; ++i){
     //     T x1 = results[7*i+1];
@@ -1857,39 +1909,8 @@ vector<T> boozer_saw_nok_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double
         double saw_omega, py::array_t<double> saw_srange, py::array_t<int> saw_m, py::array_t<int> saw_n, py::array_t<T> saw_phihats, int saw_nharmonics,
         py::array_t<T> stz_init, double m, double q, double vtotal, py::array_t<T> vtang, py::array_t<double> tmax, double tol, py::array_t<T> dt_in, py::array_t<T> mu_in, double psi0, int nparticles){
 
-    //  read data in from python
-    T* stz_init_arr = create_array(stz_init);
-    double* saw_srange_arr = create_array(saw_srange);
-    int* saw_m_arr = create_array(saw_m);
-    int* saw_n_arr = create_array(saw_n);
-    T* saw_phihats_arr = create_array(saw_phihats);
-
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    T* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice);
-
-    // for(int i=0; i<nparticles; ++i){
-    //     T s = stz_init_arr[3*i];
-    //     T theta = stz_init_arr[3*i+1];
-
-    //     stz_init_arr[3*i] = s*cos(theta);
-    //     stz_init_arr[3*i+1] = s*sin(theta);
-    // }
-    // copy saw s_range to constant memory
-    double saw_srange_ext[4];
-    for(int i=0; i<3; ++i){
-        saw_srange_ext[i] = saw_srange_arr[i];
-    }
-    saw_srange_ext[3] = (saw_srange_ext[1] - saw_srange_ext[0]) / (saw_srange_ext[2] - 1);
-    gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
+    SawDeviceTables<T> saw_tables;
+    saw_tables.upload(saw_srange, saw_m, saw_n, saw_phihats, saw_nharmonics);
     gpuErrchk(cudaMemcpyToSymbol(psi0_d, &psi0, sizeof(double)));
 
     // copy inv_psi0 to constant memory
@@ -1897,11 +1918,9 @@ vector<T> boozer_saw_nok_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
 
     std::vector<T> results =  gpu_tracing<T, RHS::GC_BoozerNoKSAW, false>(quad_pts, srange, trange, zrange, stz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_tables.m_d, saw_tables.n_d, saw_tables.phihats_d, saw_nharmonics);
 
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
+    saw_tables.free_checked();
 
     // for(int i=0; i<nparticles; ++i){
     //     T x1 = results[7*i+1];
@@ -2360,42 +2379,17 @@ py::array_t<T> test_derivatives_saw(py::array_t<T> quad_pts, py::array_t<double>
         double saw_omega, py::array_t<double> saw_srange, py::array_t<int> saw_m, py::array_t<int> saw_n, py::array_t<T> saw_phihats, int saw_nharmonics,
         py::array_t<T> loc, py::array_t<T> vpar, py::array_t<T> time, double v_total, double m, double q,  double psi0, int n_points){
 
-    double* saw_srange_arr = create_array(saw_srange);
-    int* saw_m_arr = create_array(saw_m);
-    int* saw_n_arr = create_array(saw_n);
-    T* saw_phihats_arr = create_array(saw_phihats);
-
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    T* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice);
-
-    // allocate and copy to device memory
-    double saw_srange_ext[4];
-    for(int i=0; i<3; ++i){
-        saw_srange_ext[i] = saw_srange_arr[i];
-
-    }
-    saw_srange_ext[3] = (saw_srange_ext[1] - saw_srange_ext[0]) / (saw_srange_ext[2] - 1);
+    SawDeviceTables<T> saw_tables;
+    saw_tables.upload(saw_srange, saw_m, saw_n, saw_phihats, saw_nharmonics);
 
     gpuErrchk(cudaMemcpyToSymbol(psi0_d, &psi0, sizeof(double)));
     double inv_psi0 = 1.0 / psi0;
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
-    gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
 
     py::array_t<T> out = test_gpu_derivatives<T, RHS::GC_BoozerVacuumSAW>(quad_pts, x1_range, x2_range, x3_range, loc, vpar, time, v_total, m, q, n_points,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_tables.m_d, saw_tables.n_d, saw_tables.phihats_d, saw_nharmonics);
 
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
+    saw_tables.free_checked();
     return out;
 }
 
@@ -2411,40 +2405,16 @@ py::array_t<T> test_derivatives_saw_nok(py::array_t<T> quad_pts, py::array_t<dou
         double saw_omega, py::array_t<double> saw_srange, py::array_t<int> saw_m, py::array_t<int> saw_n, py::array_t<T> saw_phihats, int saw_nharmonics,
         py::array_t<T> loc, py::array_t<T> vpar, py::array_t<T> time, double v_total, double m, double q,  double psi0, int n_points){
 
-    double* saw_srange_arr = create_array(saw_srange);
-    int* saw_m_arr = create_array(saw_m);
-    int* saw_n_arr = create_array(saw_n);
-    T* saw_phihats_arr = create_array(saw_phihats);
-
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    T* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice);
-
-    // allocate and copy to device memory
-    double saw_srange_ext[4];
-    for(int i=0; i<3; ++i){
-        saw_srange_ext[i] = saw_srange_arr[i];
-    }
-    saw_srange_ext[3] = (saw_srange_ext[1] - saw_srange_ext[0]) / (saw_srange_ext[2] - 1);
+    SawDeviceTables<T> saw_tables;
+    saw_tables.upload(saw_srange, saw_m, saw_n, saw_phihats, saw_nharmonics);
 
     gpuErrchk(cudaMemcpyToSymbol(psi0_d, &psi0, sizeof(double)));
     double inv_psi0 = 1.0 / psi0;
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
-    gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
 
     py::array_t<T> out = test_gpu_derivatives<T, RHS::GC_BoozerNoKSAW>(quad_pts, x1_range, x2_range, x3_range, loc, vpar, time, v_total, m, q, n_points,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
+                                                                        saw_omega, saw_tables.m_d, saw_tables.n_d, saw_tables.phihats_d, saw_nharmonics);
+    saw_tables.free_checked();
 
     return out;
 }
@@ -2736,39 +2706,17 @@ vector<double> test_timestep_saw(py::array_t<double> quad_pts, py::array_t<doubl
         py::array_t<double> loc_init, double m, double q, double v_total, py::array_t<double> vtang, py::array_t<double> time,
         double tol, double psi0, int nparticles){
 
-    double* saw_srange_arr = create_array(saw_srange);
-    int* saw_m_arr = create_array(saw_m);
-    int* saw_n_arr = create_array(saw_n);
-    double* saw_phihats_arr = create_array(saw_phihats);
-
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    double* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(double));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(double), cudaMemcpyHostToDevice);
+    SawDeviceTables<double> saw_tables;
+    saw_tables.upload(saw_srange, saw_m, saw_n, saw_phihats, saw_nharmonics);
 
     double* out_d;
     gpuErrchk( cudaMalloc((void**)&out_d, 5 * nparticles * sizeof(double)) );
 
-    // allocate and copy to device memory
-    double saw_srange_ext[4];
-    for(int i=0; i<3; ++i){
-        saw_srange_ext[i] = saw_srange_arr[i];
-    }
-    saw_srange_ext[3] = (saw_srange_ext[1] - saw_srange_ext[0]) / (saw_srange_ext[2] - 1);
-
     gpuErrchk(cudaMemcpyToSymbol(psi0_d, &psi0, sizeof(double)));
     double inv_psi0 = 1.0 / psi0;
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
-    gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
     vector<double> particle_output = test_gpu_timestep<RHS::GC_BoozerVacuumSAW>(quad_pts, x1_range, x2_range, x3_range, loc_init, m, q, v_total, vtang, tol, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_tables.m_d, saw_tables.n_d, saw_tables.phihats_d, saw_nharmonics);
     for(int i=0; i<nparticles; ++i){
         double x1 = particle_output[5*i + 1];
         double x2 = particle_output[5*i + 2];
@@ -2781,9 +2729,7 @@ vector<double> test_timestep_saw(py::array_t<double> quad_pts, py::array_t<doubl
         particle_output[5*i+3] = particle_output[5*i+3];
         particle_output[5*i+4] = particle_output[5*i+4];
     }
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
+    saw_tables.free_checked();
     gpuErrchk( cudaFree(out_d) );
 
     return particle_output;
@@ -2795,39 +2741,17 @@ vector<double> test_timestep_saw_nok(py::array_t<double> quad_pts, py::array_t<d
         py::array_t<double> loc_init, double m, double q, double v_total, py::array_t<double> vtang, py::array_t<double> time,
         double tol, double psi0, int nparticles){
 
-    double* saw_srange_arr = create_array(saw_srange);
-    int* saw_m_arr = create_array(saw_m);
-    int* saw_n_arr = create_array(saw_n);
-    double* saw_phihats_arr = create_array(saw_phihats);
-
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    double* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(double));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(double), cudaMemcpyHostToDevice);
+    SawDeviceTables<double> saw_tables;
+    saw_tables.upload(saw_srange, saw_m, saw_n, saw_phihats, saw_nharmonics);
 
     double* out_d;
     gpuErrchk( cudaMalloc((void**)&out_d, 5 * nparticles * sizeof(double)) );
 
-    // allocate and copy to device memory
-    double saw_srange_ext[4];
-    for(int i=0; i<3; ++i){
-        saw_srange_ext[i] = saw_srange_arr[i];
-    }
-    saw_srange_ext[3] = (saw_srange_ext[1] - saw_srange_ext[0]) / (saw_srange_ext[2] - 1);
-
     gpuErrchk(cudaMemcpyToSymbol(psi0_d, &psi0, sizeof(double)));
     double inv_psi0 = 1.0 / psi0;
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
-    gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
     vector<double> particle_output = test_gpu_timestep<RHS::GC_BoozerNoKSAW>(quad_pts, x1_range, x2_range, x3_range, loc_init, m, q, v_total, vtang, tol, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_tables.m_d, saw_tables.n_d, saw_tables.phihats_d, saw_nharmonics);
     for(int i=0; i<nparticles; ++i){
         double x1 = particle_output[5*i + 1];
         double x2 = particle_output[5*i + 2];
@@ -2840,9 +2764,7 @@ vector<double> test_timestep_saw_nok(py::array_t<double> quad_pts, py::array_t<d
         particle_output[5*i+3] = particle_output[5*i+3];
         particle_output[5*i+4] = particle_output[5*i+4];
     }
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
+    saw_tables.free_checked();
     gpuErrchk( cudaFree(out_d) );
 
     return particle_output;

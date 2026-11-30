@@ -360,6 +360,66 @@ def check_saw_radial_regimes(testcase, field, velocity):
     testcase.assertTrue(np.all(np.isfinite(empty_out)))
     np.testing.assert_allclose(empty_out, ref_zero, rtol=1e-14, atol=0)
 
+    # Non-empty table with ds == 0 still reaches saw_radial_stencil on device.
+    ds_zero_out = deriv_fn(
+        *args,
+        (0.5, 0.5, 2),
+        field.saw_m,
+        field.saw_n,
+        np.ones((2, field.saw_nharmonics), dtype=np.float64),
+        field.saw_nharmonics,
+        stz_zero.copy(),
+        vpar_zero,
+        time_zero,
+        velocity,
+        MASS,
+        CHARGE,
+        field.psi0,
+        2,
+    ).reshape((2, 4))
+    testcase.assertTrue(np.all(np.isfinite(ds_zero_out)))
+    np.testing.assert_allclose(ds_zero_out, ref_zero, rtol=1e-14, atol=0)
+
+    # Host buffer/metadata mismatches must fail before device allocation.
+    valid_phi = np.ones((2, field.saw_nharmonics), dtype=np.float64)
+    bad_cases = [
+        ((0.0, 1.0, 5), field.saw_m, field.saw_n, valid_phi, field.saw_nharmonics),
+        (
+            (0.0, 1.0, 2),
+            field.saw_m[:-1],
+            field.saw_n,
+            valid_phi,
+            field.saw_nharmonics,
+        ),
+        (
+            (0.0, 1.0, 2),
+            field.saw_m,
+            field.saw_n[:-1],
+            valid_phi,
+            field.saw_nharmonics,
+        ),
+        ((0.0, 1.0), field.saw_m, field.saw_n, valid_phi, field.saw_nharmonics),
+        ((0.0, 1.0, 2), field.saw_m, field.saw_n, valid_phi, -1),
+    ]
+    for srange_bad, m_bad, n_bad, phi_bad, nh_bad in bad_cases:
+        with testcase.assertRaises(ValueError):
+            deriv_fn(
+                *args,
+                srange_bad,
+                m_bad,
+                n_bad,
+                phi_bad,
+                nh_bad,
+                stz_zero.copy(),
+                vpar_zero,
+                time_zero,
+                velocity,
+                MASS,
+                CHARGE,
+                field.psi0,
+                2,
+            )
+
 
 def get_field(boozmn_filename, n_metagrid_pts, vacuum):
     bri = BoozerRadialInterpolant(boozmn_filename, 3, enforce_vacuum=vacuum)
