@@ -1438,6 +1438,118 @@ class TestGPULargeHostBuffers(unittest.TestCase):
             atol=0,
         )
 
+    def test_empty_batches_and_owned_outputs(self):
+        empty_stz = np.empty((0, 3), dtype=np.float64)
+        empty_1d = np.empty(0, dtype=np.float64)
+
+        interp_empty = firm3dpp.test_gpu_interpolation(
+            self.field.quad_info,
+            self.field.range0,
+            self.field.range1,
+            self.field.range2,
+            empty_stz,
+            "boozer_vacuum",
+            0,
+        )
+        self.assertEqual(len(interp_empty), 0)
+
+        with self.assertRaises(ValueError):
+            firm3dpp.test_gpu_interpolation(
+                self.field.quad_info,
+                self.field.range0,
+                self.field.range1,
+                self.field.range2,
+                empty_stz,
+                "invalid_rhs",
+                0,
+            )
+
+        deriv_empty = firm3dpp.test_derivatives_boozer(
+            self.field.quad_info,
+            self.field.range0,
+            self.field.range1,
+            self.field.range2,
+            empty_stz,
+            empty_1d,
+            self.VELOCITY,
+            MASS,
+            CHARGE,
+            self.field.psi0,
+            0,
+            vacuum=True,
+        )
+        self.assertEqual(len(deriv_empty), 0)
+
+        ts_empty = firm3dpp.test_timestep_boozer(
+            self.field.quad_info,
+            self.field.range0,
+            self.field.range1,
+            self.field.range2,
+            empty_stz,
+            MASS,
+            CHARGE,
+            self.VELOCITY,
+            empty_1d,
+            1e-8,
+            self.field.psi0,
+            0,
+            vacuum=True,
+        )
+        self.assertEqual(len(ts_empty), 0)
+
+        trace_empty = firm3dpp.boozer_gpu_tracing(
+            quad_pts=self.field.quad_info,
+            srange=self.field.range0,
+            trange=self.field.range1,
+            zrange=self.field.range2,
+            stz_init=empty_stz,
+            m=MASS,
+            q=CHARGE,
+            vtotal=self.VELOCITY,
+            vtang=empty_1d,
+            tmax=empty_1d,
+            tol=1e-6,
+            psi0=self.field.psi0,
+            dt_in=empty_1d,
+            mu_in=empty_1d,
+            nparticles=0,
+            vacuum=True,
+        )
+        self.assertEqual(len(trace_empty), 0)
+
+        stz_small = self.sample_stz(4)
+        vpar_small = self.sample_vpar(4, self.VELOCITY)
+        interp_out = firm3dpp.test_gpu_interpolation(
+            self.field.quad_info,
+            self.field.range0,
+            self.field.range1,
+            self.field.range2,
+            stz_small.copy(),
+            "boozer_vacuum",
+            len(stz_small),
+        )
+        self.assertEqual(interp_out.shape, (len(stz_small) * 6,))
+        self.assertTrue(interp_out.flags.owndata)
+        self.assertTrue(np.all(np.isfinite(interp_out)))
+
+        deriv_out = firm3dpp.test_derivatives_boozer(
+            self.field.quad_info,
+            self.field.range0,
+            self.field.range1,
+            self.field.range2,
+            stz_small.copy(),
+            vpar_small,
+            self.VELOCITY,
+            MASS,
+            CHARGE,
+            self.field.psi0,
+            len(stz_small),
+            vacuum=True,
+        )
+        self.assertEqual(deriv_out.shape, (len(stz_small) * 4,))
+        self.assertTrue(deriv_out.flags.owndata)
+        self.assertTrue(np.all(np.isfinite(deriv_out)))
+
 
 @unittest.skipUnless(HAS_SIMSOPT and HAS_CUDA, "simsopt or CUDA not available")
 class TestGPUTracingCartesian(unittest.TestCase):

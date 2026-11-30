@@ -39,10 +39,13 @@ struct DeviceBuffer {
         if (ptr) cudaFree(ptr);
     }
     void alloc(size_t count) {
+        free_checked();
+        if (count == 0) return;
         gpuErrchk(cudaMalloc((void**)&ptr, count * sizeof(U)));
     }
     void upload(const U* host_ptr, size_t count) {
         alloc(count);
+        if (count == 0) return;
         gpuErrchk(cudaMemcpy(ptr, host_ptr, count * sizeof(U), cudaMemcpyHostToDevice));
     }
     void free_checked() {
@@ -1507,6 +1510,9 @@ vector<T> gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> x1_range, py:
     if (nparticles < 0) {
         throw std::invalid_argument("nparticles must be non-negative");
     }
+    if (nparticles == 0) {
+        return {};
+    }
 
     //  read data in from python
     T* loc_init_arr = create_array(loc_init);
@@ -2011,6 +2017,23 @@ py::array_t<T> test_gpu_interpolation(py::array_t<T> quad_pts, py::array_t<doubl
         throw std::invalid_argument("n_points must be non-negative");
     }
 
+    int n;
+    if(rhs == "cartesian_vacuum"){
+        n = 7;
+    } else if(rhs == "boozer_vacuum"){
+        n = 6;
+    } else if(rhs == "boozer_saw_vacuum" || rhs == "boozer_saw_nok"){
+        n = 10;
+    } else if(rhs == "boozer"){
+        n = 12;
+    } else {
+        throw std::invalid_argument("Unrecognized rhs type");
+    }
+
+    if (n_points == 0) {
+        return py::array_t<T>(0);
+    }
+
     // read data in from python
     T* quadpts_arr = create_array<T>(quad_pts);
     double* x1_range_arr = create_array(x1_range);
@@ -2041,19 +2064,6 @@ py::array_t<T> test_gpu_interpolation(py::array_t<T> quad_pts, py::array_t<doubl
             loc_arr[base] = x1;
             loc_arr[base+1] = x2;
         }
-    }
-
-    int n;
-    if(rhs == "cartesian_vacuum"){
-        n = 7;
-    } else if(rhs == "boozer_vacuum"){
-        n = 6;
-    } else if(rhs == "boozer_saw_vacuum" || rhs == "boozer_saw_nok"){
-        n = 10;
-    } else if(rhs == "boozer"){
-        n = 12;
-    } else {
-        throw std::invalid_argument("Unrecognized rhs type");
     }
 
     // allocate and copy to device memory
@@ -2120,10 +2130,10 @@ py::array_t<T> test_gpu_interpolation(py::array_t<T> quad_pts, py::array_t<doubl
     } else if(rhs == "boozer") {
         test_gpu_interpolation_kernel<T, RHS::GC_Boozer, 12><<<nblks, nthreads>>>(quadpts_d.ptr, loc_d.ptr, out_d.ptr, derivs_d.ptr, dt_d.ptr, t_d.ptr, n_points);
     }
-    std::vector<T> out(out_count);
-    gpuErrchk( cudaMemcpy(out.data(), out_d.ptr, out_bytes, cudaMemcpyDeviceToHost) );
-
-    auto result = py::array_t<T>(out_count, out.data());
+    py::array_t<T> result(out_count);
+    if (out_bytes > 0) {
+        gpuErrchk( cudaMemcpy(result.mutable_data(), out_d.ptr, out_bytes, cudaMemcpyDeviceToHost) );
+    }
 
     quadpts_d.free_checked();
     loc_d.free_checked();
@@ -2191,6 +2201,9 @@ py::array_t<T> test_gpu_derivatives(py::array_t<T> quad_pts, py::array_t<double>
 
     if (n_points < 0) {
         throw std::invalid_argument("n_points must be non-negative");
+    }
+    if (n_points == 0) {
+        return py::array_t<T>(0);
     }
 
     T* quadpts_arr = create_array<T>(quad_pts);
@@ -2289,9 +2302,10 @@ py::array_t<T> test_gpu_derivatives(py::array_t<T> quad_pts, py::array_t<double>
     test_gpu_derivs_kernel<T, id><<<nblks, nthreads>>>(quadpts_d.ptr, init_pos_d.ptr, time_d.ptr, out_d.ptr, derivs_d.ptr, mu_d.ptr,
                                                              dt_d.ptr, dtmax_d.ptr, n_points, args...);
 
-    std::vector<T> out(n_values);
-    gpuErrchk( cudaMemcpy(out.data(), out_d.ptr, n_values * sizeof(T), cudaMemcpyDeviceToHost) );
-    auto result = py::array_t<T>(n_values, out.data());
+    py::array_t<T> result(n_values);
+    if (n_values > 0) {
+        gpuErrchk( cudaMemcpy(result.mutable_data(), out_d.ptr, n_values * sizeof(T), cudaMemcpyDeviceToHost) );
+    }
 
     quadpts_d.free_checked();
     init_pos_d.free_checked();
@@ -2529,6 +2543,9 @@ vector<double> test_gpu_timestep(py::array_t<double> quad_pts, py::array_t<doubl
 
     if (nparticles < 0) {
         throw std::invalid_argument("nparticles must be non-negative");
+    }
+    if (nparticles == 0) {
+        return {};
     }
 
     //  read data in from python
