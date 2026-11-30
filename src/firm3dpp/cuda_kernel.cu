@@ -384,6 +384,73 @@ __device__ void rhs_GC_Boozer(T* __restrict__ derivs, const T* __restrict__ x_te
 };
 
 
+// Reconstruct uniform grid knots without FMA contraction so interior knot
+// boundaries match CPU numpy.linspace values.
+__device__ __forceinline__ double saw_uniform_knot(double s_min, double ds, int idx) {
+    return __dadd_rn(s_min, __dmul_rn((double)idx, ds));
+}
+
+// SAW radial stencil on the uniform grid saw_srange_d = {s_min, s_max, ns, ds}.
+// Returns false without touching table memory when s or grid metadata is
+// non-finite, ns < 2, ns > INT_MAX, or ds <= 0 (so an empty table is never
+// read). Otherwise returns true with:
+//   s < s_min: offsets 0/0, diff 0, interval_ds 0 (constant left endpoint).
+//   s_min <= s <= s_max: bracket [s_left, s_right] with i in [0, ns-2] in
+//     double precision using s_max as the final knot so exact interior knots
+//     (including float32 inputs) and interval denominators match CPU Phihat.
+//   s > s_max: both offsets (ns-1)*nh, diff 0, interval_ds 0 (right endpoint).
+template <typename T>
+__device__ bool saw_radial_stencil(T s, int nharmonics, size_t& phihat_offset,
+                                   size_t& phihat_offset_next, double& s_diff_d,
+                                   double& interval_ds) {
+    const double s_d = (double)s;
+    const double s_min = saw_srange_d[0];
+    const double s_max = saw_srange_d[1];
+    const double ns_d = saw_srange_d[2];
+    const double ds = saw_srange_d[3];
+    const size_t nh = (nharmonics > 0) ? (size_t)nharmonics : 0;
+
+    phihat_offset = 0;
+    phihat_offset_next = 0;
+    s_diff_d = 0.0;
+    interval_ds = 0.0;
+
+    if (!isfinite(s_d) || !isfinite(s_min) || !isfinite(s_max)
+        || !isfinite(ds) || !isfinite(ns_d) || !(ns_d >= 2.0)
+        || ns_d > 2147483647.0 || !(ds > 0.0)) {
+        return false;
+    }
+    if (s_d < s_min) {
+        return true;
+    }
+    if (s_d > s_max) {
+        phihat_offset = (size_t)((int)ns_d - 1) * nh;
+        phihat_offset_next = phihat_offset;
+        return true;
+    }
+
+    // Interior, including both endpoints. Compare before the int cast so a
+    // degenerate tiny ds cannot overflow the index, then align against the
+    // reconstructed double knots so exact interior knots select the right
+    // interval even when T is float.
+    const int ns = (int)ns_d;
+    const double s_rel = s_d - s_min;
+    const double s_index = s_rel / ds;
+    int i = (s_index >= (double)(ns - 2)) ? (ns - 2) : max(0, (int)s_index);
+    if (i < ns - 2 && s_d >= saw_uniform_knot(s_min, ds, i + 1)) {
+        ++i;
+    } else if (i > 0 && s_d < saw_uniform_knot(s_min, ds, i)) {
+        --i;
+    }
+    const double s_left = saw_uniform_knot(s_min, ds, i);
+    const double s_right = (i + 1 == ns - 1) ? s_max : saw_uniform_knot(s_min, ds, i + 1);
+    phihat_offset = (size_t)i * nh;
+    phihat_offset_next = (size_t)(i + 1) * nh;
+    s_diff_d = s_d - s_left;
+    interval_ds = s_right - s_left;
+    return true;
+}
+
 // calc_derivs implementation for guiding center boozer vacuum tracing with Shear Alfven Waves
 template <typename T, RHS id, bool coll, int deriv_id>
 __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restrict__ x_temp, const T* __restrict__ block_interpolants, const bool* __restrict__ symmetry_exploited, const T* __restrict__ mu,
@@ -415,16 +482,10 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
         T dIdpsi = block_interpolants[7*PARTICLES_PER_BLOCK+p] * T(inv_psi0_d);
         T iota = block_interpolants[8*PARTICLES_PER_BLOCK+p];
         T diotadpsi = block_interpolants[9*PARTICLES_PER_BLOCK+p] * T(inv_psi0_d);
-        T mu_val = mu[p];
 
         T sign = symmetry_exploited[p] ? (T)-1.0 : (T)1.0;
         dmodBdtheta *= sign;
         dmodBdzeta *= sign;
-
-        // accumulate over harmonics
-        int s_index = (s - saw_srange_d[0]) / (saw_srange_d[3]);
-        s_index = min(s_index, (int)saw_srange_d[2]-1);
-        T s_diff = s - s_index*saw_srange_d[3];
 
         // rhs values from SAW
         T dphidpsi = 0.0;
@@ -435,42 +496,45 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
         T dalphadtheta_G = 0.0;
         T alphadot_G = 0.0;
 
-        int phihat_offset_next = min(s_index+1, (int)saw_srange_d[2]-1)*saw_nharmonics;
-        int phihat_offset = s_index*saw_nharmonics;
-
         if (is_valid[p]){
-            for(int i=tid; i<saw_nharmonics; i+=4){
-                T left_phihat = saw_phihats[phihat_offset + i];
-                T right_phihat = saw_phihats[phihat_offset_next + i];
-                T s_slope = (right_phihat - left_phihat) / saw_srange_d[3];
+            size_t phihat_offset, phihat_offset_next;
+            double s_diff_d, interval_ds;
+            if (saw_radial_stencil(s, saw_nharmonics, phihat_offset, phihat_offset_next, s_diff_d, interval_ds)) {
+                for(int i=tid; i<saw_nharmonics; i+=4){
+                    T left_phihat = saw_phihats[phihat_offset + (size_t)i];
+                    T right_phihat = saw_phihats[phihat_offset_next + (size_t)i];
+                    double s_slope_d = (phihat_offset == phihat_offset_next || !(interval_ds > 0.0))
+                        ? 0.0
+                        : ((double)right_phihat - (double)left_phihat) / interval_ds;
 
-                int m = saw_m[i];
-                int n = saw_n[i];
+                    int m = saw_m[i];
+                    int n = saw_n[i];
 
-                T iota_mn = iota * m - n;
-                T dalpha_fac_dpsi = diotadpsi * m;
+                    T iota_mn = iota * m - n;
+                    T dalpha_fac_dpsi = diotadpsi * m;
 
-                // compute cos and sin at once
-                T pt_cos, pt_sin;
-                sincos(m*theta - n*zeta + saw_omega*time, &pt_sin, &pt_cos);
+                    // compute cos and sin at once
+                    T pt_cos, pt_sin;
+                    sincos(m*theta - n*zeta + saw_omega*time, &pt_sin, &pt_cos);
 
-                T phihat_i = left_phihat + s_slope*(s_diff);
-                T phi_i = phihat_i * pt_sin;
-                T dphidpsi_i = s_slope * pt_sin * T(inv_psi0_d);
-                T dphidtheta_i = phihat_i * pt_cos * m;
-                T dphidzeta_i = -phihat_i * pt_cos * n;
+                    T phihat_i = T((double)left_phihat + s_slope_d * s_diff_d);
+                    T phi_i = phihat_i * pt_sin;
+                    T dphidpsi_i = T(s_slope_d * (double)pt_sin * inv_psi0_d);
+                    T dphidtheta_i = phihat_i * pt_cos * m;
+                    T dphidzeta_i = -phihat_i * pt_cos * n;
 
-                T alphadot_i = -phihat_i * pt_cos * iota_mn;
-                T dalphadpsi_i = -dphidpsi_i * iota_mn - phi_i*dalpha_fac_dpsi;
-                T dalphadtheta_i = -dphidtheta_i * iota_mn;
+                    T alphadot_i = -phihat_i * pt_cos * iota_mn;
+                    T dalphadpsi_i = -dphidpsi_i * iota_mn - phi_i*dalpha_fac_dpsi;
+                    T dalphadtheta_i = -dphidtheta_i * iota_mn;
 
-                dphidpsi += dphidpsi_i;
-                dphidtheta += dphidtheta_i;
-                dphidzeta += dphidzeta_i;
+                    dphidpsi += dphidpsi_i;
+                    dphidtheta += dphidtheta_i;
+                    dphidzeta += dphidzeta_i;
 
-                alphadot_G += alphadot_i;
-                dalphadpsi_G += dalphadpsi_i;
-                dalphadtheta_G += dalphadtheta_i;
+                    alphadot_G += alphadot_i;
+                    dalphadpsi_G += dalphadpsi_i;
+                    dalphadtheta_G += dalphadtheta_i;
+                }
             }
         }
         T inv_omega = 1 / saw_omega;
@@ -490,6 +554,7 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
 
         if(tid == 0 && is_valid[p]){
 
+            T mu_val = mu[p];
             T vpar_over_modB = v_par / modB;
             T vpar_modB_over_G = v_par*modB / G;
             T fak1_over_q = T(mass_d) * (v_par*vpar_over_modB + mu_val) / T(charge_d);
@@ -547,16 +612,10 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
         T dIdpsi = block_interpolants[7*PARTICLES_PER_BLOCK+p] * T(inv_psi0_d);
         T iota = block_interpolants[8*PARTICLES_PER_BLOCK+p];
         T diotadpsi = block_interpolants[9*PARTICLES_PER_BLOCK+p] * T(inv_psi0_d);
-        T mu_val = mu[p];
 
         T sign = symmetry_exploited[p] ? (T)-1.0 : (T)1.0;
         dmodBdtheta *= sign;
         dmodBdzeta *= sign;
-
-        // accumulate over harmonics
-        int s_index = (s - saw_srange_d[0]) / (saw_srange_d[3]);
-        s_index = min(s_index, (int)saw_srange_d[2]-1);
-        T s_diff = s - s_index*saw_srange_d[3];
 
         // rhs values from SAW
         T dphidpsi = 0.0;
@@ -569,9 +628,6 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
         T dalphadzeta = 0.0;
         T alphadot = 0.0;
 
-        int phihat_offset_next = min(s_index+1, (int)saw_srange_d[2]-1)*saw_nharmonics;
-        int phihat_offset = s_index*saw_nharmonics;
-
         T G_iotaI = G + iota*I;
         T inv_G_iotaI = 1 / G_iotaI;
         T dG_iotaI_dpsi = dGdpsi + diotadpsi*I + iota*dIdpsi;
@@ -580,49 +636,55 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
         T inv_GiotaI_saw_omega = inv_G_iotaI * inv_omega;
 
         if (is_valid[p]){
-            for(int i=tid; i<saw_nharmonics; i+=4){
-                T left_phihat = saw_phihats[phihat_offset + i];
-                T right_phihat = saw_phihats[phihat_offset_next + i];
-                T s_slope = (right_phihat - left_phihat) / saw_srange_d[3];
+            size_t phihat_offset, phihat_offset_next;
+            double s_diff_d, interval_ds;
+            if (saw_radial_stencil(s, saw_nharmonics, phihat_offset, phihat_offset_next, s_diff_d, interval_ds)) {
+                for(int i=tid; i<saw_nharmonics; i+=4){
+                    T left_phihat = saw_phihats[phihat_offset + (size_t)i];
+                    T right_phihat = saw_phihats[phihat_offset_next + (size_t)i];
+                    double s_slope_d = (phihat_offset == phihat_offset_next || !(interval_ds > 0.0))
+                        ? 0.0
+                        : ((double)right_phihat - (double)left_phihat) / interval_ds;
 
-                int m = saw_m[i];
-                int n = saw_n[i];
+                    int m = saw_m[i];
+                    int n = saw_n[i];
 
-                T iota_mn = iota * m - n;
-                T alpha_fac = iota_mn * inv_GiotaI_saw_omega;
-                T dalpha_fac_dpsi = diotadpsi * m * inv_GiotaI_saw_omega - alpha_fac * inv_G_iotaI * dG_iotaI_dpsi;
+                    T iota_mn = iota * m - n;
+                    T alpha_fac = iota_mn * inv_GiotaI_saw_omega;
+                    T dalpha_fac_dpsi = diotadpsi * m * inv_GiotaI_saw_omega - alpha_fac * inv_G_iotaI * dG_iotaI_dpsi;
 
-                // compute cos and sin at once
-                T pt_cos, pt_sin;
-                sincos(m*theta - n*zeta + saw_omega*time, &pt_sin, &pt_cos);
+                    // compute cos and sin at once
+                    T pt_cos, pt_sin;
+                    sincos(m*theta - n*zeta + saw_omega*time, &pt_sin, &pt_cos);
 
-                T phihat_i = left_phihat + s_slope*(s_diff);
-                T phihat_sin = phihat_i * pt_sin;
-                T phihat_cos = phihat_i * pt_cos;
+                    T phihat_i = T((double)left_phihat + s_slope_d * s_diff_d);
+                    T phihat_sin = phihat_i * pt_sin;
+                    T phihat_cos = phihat_i * pt_cos;
 
-                T dphidpsi_i = s_slope * pt_sin * T(inv_psi0_d);
-                T dphidtheta_i = phihat_cos * m;
-                T dphidzeta_i = -phihat_cos * n;
+                    T dphidpsi_i = T(s_slope_d * (double)pt_sin * inv_psi0_d);
+                    T dphidtheta_i = phihat_cos * m;
+                    T dphidzeta_i = -phihat_cos * n;
 
-                T alpha_i = -phihat_sin*alpha_fac;
-                T alphadot_i = -phihat_cos * iota_mn;
-                T dalphadpsi_i = -dphidpsi_i * alpha_fac - phihat_sin*dalpha_fac_dpsi;
+                    T alpha_i = -phihat_sin*alpha_fac;
+                    T alphadot_i = -phihat_cos * iota_mn;
+                    T dalphadpsi_i = -dphidpsi_i * alpha_fac - phihat_sin*dalpha_fac_dpsi;
 
-                T dalphadtheta_i = -dphidtheta_i * alpha_fac;
-                T dalphadzeta_i = -dphidzeta_i * alpha_fac;
+                    T dalphadtheta_i = -dphidtheta_i * alpha_fac;
+                    T dalphadzeta_i = -dphidzeta_i * alpha_fac;
 
-                dphidpsi += dphidpsi_i;
-                dphidtheta +=  dphidtheta_i;
-                dphidzeta += dphidzeta_i;
+                    dphidpsi += dphidpsi_i;
+                    dphidtheta +=  dphidtheta_i;
+                    dphidzeta += dphidzeta_i;
 
-                alpha += alpha_i;
-                alphadot += alphadot_i;
-                dalphadpsi += dalphadpsi_i;
-                dalphadtheta += dalphadtheta_i;
-                dalphadzeta += dalphadzeta_i;
+                    alpha += alpha_i;
+                    alphadot += alphadot_i;
+                    dalphadpsi += dalphadpsi_i;
+                    dalphadtheta += dalphadtheta_i;
+                    dalphadzeta += dalphadzeta_i;
+                }
+
+                alphadot *= inv_G_iotaI;
             }
-
-            alphadot *= inv_G_iotaI;
         }
         // we have now accumulated the contributions from all harmonics
         // reduce across the 4 threads working together on the same particle
@@ -638,6 +700,7 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
         }
 
         if(tid == 0 && is_valid[p]){
+            T mu_val = mu[p];
             T vpar_over_modB = v_par / modB;
             T fak1 = T(mass_d)*(v_par*vpar_over_modB + mu_val);
             T iota_minus_alpha_dGdpsi = iota - alpha*dGdpsi;

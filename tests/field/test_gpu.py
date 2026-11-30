@@ -1,4 +1,5 @@
 # import time
+import copy
 import unittest
 import numpy as np
 import firm3dpp
@@ -120,6 +121,244 @@ def sample_test_points(n_test_pts):
     z = np.random.uniform(low=0, high=2 * np.pi, size=(n_test_pts, 1))
     stz = np.hstack((s, t, z))
     return stz
+
+
+def _saw_field_from_profiles(field, s, phihats_by_mode, modes):
+    """Build a CATAPULTField copy from radial knot values and (m, n) modes."""
+    s_list = s.tolist()
+    harmonics = []
+    phihat_cols = []
+    for phihat_values, (m, n) in zip(phihats_by_mode, modes):
+        phihat = firm3dpp.Phihat(s_list, phihat_values.tolist())
+        harmonics.append(
+            firm3dpp.ShearAlfvenHarmonic(
+                phihat, m, n, field.saw_omega, 0.0, field.field
+            )
+        )
+        phihat_cols.append([phihat(v) for v in s])
+
+    custom = copy.copy(field)
+    custom.saw_nharmonics = len(modes)
+    custom.saw_srange = (float(s[0]), float(s[-1]), len(s))
+    custom.saw_m = [m for m, _ in modes]
+    custom.saw_n = [n for _, n in modes]
+    custom.saw_phihats = np.ascontiguousarray(np.column_stack(phihat_cols))
+    custom.saw_field = ShearAlfvenWavesSuperposition(harmonics)
+    return custom
+
+
+def custom_saw_field(field, s_min=0.2, s_max=0.8, ns=13):
+    """Return a copy of field whose SAW profile has s_min > 0."""
+    s = np.linspace(s_min, s_max, ns)
+    # Five harmonics with distinct radial profiles exercise harmonic indexing.
+    modes = [(1, 0), (1, 1), (2, 2), (3, 1), (2, 3)]
+    profiles = [
+        1e3
+        * (
+            (1.0 + 0.25 * k)
+            + (0.3 + 0.1 * k) * (s - s_min)
+            + (2.0 - 0.2 * k) * (s - s_min) ** 2
+        )
+        for k in range(len(modes))
+    ]
+    return _saw_field_from_profiles(field, s, profiles, modes)
+
+
+def _assert_gpu32_matches_cpu32(testcase, field, stz, vpar, velocity, time):
+    cpu32 = field.compute_cpu_derivatives(
+        stz.astype(np.float32),
+        vpar.astype(np.float32),
+        velocity,
+        time=time.astype(np.float32),
+    )
+    gpu32 = field.compute_gpu_derivatives(
+        stz, vpar, velocity, time=time, dtype=np.float32
+    )
+    testcase.assertEqual(gpu32.dtype, np.float32)
+    error = np.abs(gpu32 - cpu32) / (np.abs(cpu32) + 1)
+    testcase.assertLess(error.max(), 1e-3)
+
+
+def check_saw_radial_regimes(testcase, field, velocity):
+    """Check GPU SAW radial interpolation against the CPU reference."""
+    custom = custom_saw_field(field)
+    s_min, s_max, ns = custom.saw_srange
+    ds = (s_max - s_min) / (ns - 1)
+    s_grid = np.linspace(s_min, s_max, ns)
+    # 13 points leave a partial tail block for compute-sanitizer memcheck.
+    s = np.array(
+        [
+            0.5 * (s_min - ds),  # s < s_min - ds, still > 0 for NoK's 1/s
+            s_min - 0.5 * ds,  # s_min - ds < s < s_min
+            s_min - 1e-4,  # just below s_min (zero slope)
+            s_grid[0],  # exact lower endpoint (s == s_min)
+            s_min + 1e-4,  # just inside first interval
+            s_min + 0.3 * ds,  # interior, between the first two knots
+            s_grid[1],  # exact interior knot (0.25)
+            s_grid[4],  # exact interior knot (0.40)
+            s_grid[6],  # exact interior knot (0.50)
+            s_min + 10.1 * ds,  # interior, off-knot
+            s_max - 1e-4,  # just inside last interval
+            s_grid[-1],  # exact upper endpoint (s == s_max)
+            s_max + 1e-4,  # just above s_max (zero slope)
+        ]
+    )
+    # Exact knot and endpoint probes use theta = 0 so (s, theta) -> (x1, x2) ->
+    # hypot(x1, x2) cannot round across a slope jump; off-knot points use
+    # non-zero theta.
+    theta = np.array([0.4, 0.9, 1.3, 0.0, 2.1, 0.7, 0.0, 0.0, 0.0, 2.5, 1.1, 0.0, 0.8])
+    zeta = np.linspace(0.3, 2.8, s.size)
+    stz = np.column_stack((s, theta, zeta))
+    vpar = np.full(s.shape, 0.25 * velocity)
+    time = np.linspace(1e-4, 1.3e-3, s.size)
+    testcase.assertTrue(custom.test_derivatives(stz, vpar, velocity, 1e-8, time))
+    _assert_gpu32_matches_cpu32(testcase, custom, stz, vpar, velocity, time)
+
+    # Check all 13 exact uniform knots in single precision (including knots that
+    # float32 moves slightly below their float64 position) against CPU(float32).
+    stz_knots = np.column_stack(
+        (s_grid, np.zeros_like(s_grid), np.linspace(0.2, 2.5, ns))
+    )
+    _assert_gpu32_matches_cpu32(testcase, custom, stz_knots, vpar, velocity, time)
+
+    # Exact s == 0.25 knot where float(s_min) + 7 * float(ds) != 0.25: the stencil
+    # must stay in double precision so float32 selects the flat [7, 8] interval.
+    ds_adv = 0.03125 + 3.0 * (2.0**-29)
+    s_min_adv = 0.25 - 7.0 * ds_adv
+    s_adv = np.array([s_min_adv + k * ds_adv for k in range(9)])
+    phi_adv = 1e3 * (s_adv - s_min_adv)
+    phi_adv[8] = phi_adv[7]
+    modes = [(1, 0), (1, 1), (2, 2), (3, 1), (2, 3)]
+    adv = _saw_field_from_profiles(
+        field, s_adv, [(1.0 + 0.2 * k) * phi_adv for k in range(len(modes))], modes
+    )
+    stz_adv = np.column_stack((np.full(4, 0.25), np.zeros(4), np.linspace(0.2, 2.0, 4)))
+    vpar_adv = np.full(4, 0.25 * velocity)
+    time_adv = np.linspace(1e-4, 4e-4, 4)
+    testcase.assertTrue(
+        adv.test_derivatives(stz_adv, vpar_adv, velocity, 1e-8, time_adv)
+    )
+    _assert_gpu32_matches_cpu32(testcase, adv, stz_adv, vpar_adv, velocity, time_adv)
+
+    # Exact s == s_max and tight brackets on the ae.npy profile (s_min == 0).
+    # Eight points fill one block so the partial-block trailing launch is empty.
+    s_max = field.saw_srange[1]
+    s_ae = np.array(
+        [
+            s_max - 1e-4,
+            s_max - 1e-4,
+            s_max,
+            s_max,
+            s_max,
+            s_max,
+            s_max + 1e-4,
+            s_max + 1e-4,
+        ]
+    )
+    theta_ae = np.array([0.7, 1.9, 0.0, 0.0, 0.0, 0.0, 0.7, 2.2])
+    stz = np.column_stack((s_ae, theta_ae, np.linspace(0.2, 2.6, 8)))
+    vpar = np.full(8, 0.25 * velocity)
+    time = np.linspace(1e-4, 8e-4, 8)
+    testcase.assertTrue(field.test_derivatives(stz, vpar, velocity, 1e-8, time))
+    _assert_gpu32_matches_cpu32(testcase, field, stz, vpar, velocity, time)
+
+    # Tightly spaced 5-knot grid where nominal ds != interval_ds at endpoints.
+    s_tight = np.linspace(0.5, 0.5 + 6 * np.spacing(0.5), 5)
+    phi_tight = np.arange(5, dtype=np.float64)
+    tight = _saw_field_from_profiles(
+        field, s_tight, [(1.0 + 0.2 * k) * phi_tight for k in range(len(modes))], modes
+    )
+    stz_tight = np.column_stack(
+        (np.full(4, s_tight[-1]), np.zeros(4), np.linspace(0.2, 2.0, 4))
+    )
+    testcase.assertTrue(
+        tight.test_derivatives(stz_tight, vpar_adv, velocity, 1e-8, time_adv)
+    )
+
+    # Sub-float32 grid spacing must stay finite without 0/0 from FP32 ds underflow.
+    ds_sub = 2.0**-150
+    s_min_sub = (2.0**-100) - 2.0 * ds_sub
+    s_sub = np.array([s_min_sub + k * ds_sub for k in range(5)])
+    phi_sub = np.ones(5)
+    sub = _saw_field_from_profiles(
+        field, s_sub, [(1.0 + 0.2 * k) * phi_sub for k in range(len(modes))], modes
+    )
+    stz_sub = np.column_stack(
+        (np.full(4, 2.0**-100), np.zeros(4), np.linspace(0.2, 2.0, 4))
+    )
+    gpu32_sub = sub.compute_gpu_derivatives(
+        stz_sub, vpar_adv, velocity, time=time_adv, dtype=np.float32
+    )
+    testcase.assertTrue(np.all(np.isfinite(gpu32_sub)))
+    _assert_gpu32_matches_cpu32(testcase, sub, stz_sub, vpar_adv, velocity, time_adv)
+
+    # Steep 2^150 slope with zero wave phase and zero knot offset avoids Inf * 0 NaN.
+    sub_lin = _saw_field_from_profiles(
+        field,
+        s_sub,
+        [(1.0 + 0.2 * k) * np.arange(5, dtype=np.float64) for k in range(len(modes))],
+        modes,
+    )
+    stz_sub_zero = np.column_stack((np.full(4, 2.0**-100), np.zeros(4), np.zeros(4)))
+    time_zero_phase = np.zeros(4)
+    gpu32_sub_lin = sub_lin.compute_gpu_derivatives(
+        stz_sub_zero, vpar_adv, velocity, time=time_zero_phase, dtype=np.float32
+    )
+    testcase.assertTrue(np.all(np.isfinite(gpu32_sub_lin)))
+    _assert_gpu32_matches_cpu32(
+        testcase, sub_lin, stz_sub_zero, vpar_adv, velocity, time_zero_phase
+    )
+
+    # Degenerate ns = 0 empty table with positive ds (+1.0) isolates the ns < 2 guard.
+    deriv_fn = (
+        firm3dpp.test_derivatives_saw
+        if field.field_type == "boozer_saw_vacuum"
+        else firm3dpp.test_derivatives_saw_nok
+    )
+    stz_zero = np.array([[0.5, 0.4, 1.1], [0.6, 1.2, 2.0]])
+    vpar_zero = np.full(2, 0.25 * velocity)
+    time_zero = np.array([1e-4, 2e-4])
+    args = (
+        field.quad_info,
+        field.range0,
+        field.range1,
+        field.range2,
+        field.saw_omega,
+    )
+    ref_zero = deriv_fn(
+        *args,
+        (0.0, 1.0, 2),
+        field.saw_m,
+        field.saw_n,
+        np.zeros((2, field.saw_nharmonics), dtype=np.float64),
+        field.saw_nharmonics,
+        stz_zero.copy(),
+        vpar_zero,
+        time_zero,
+        velocity,
+        MASS,
+        CHARGE,
+        field.psi0,
+        2,
+    ).reshape((2, 4))
+    empty_out = deriv_fn(
+        *args,
+        (0.0, -1.0, 0),
+        field.saw_m,
+        field.saw_n,
+        np.empty((0, field.saw_nharmonics), dtype=np.float64),
+        field.saw_nharmonics,
+        stz_zero.copy(),
+        vpar_zero,
+        time_zero,
+        velocity,
+        MASS,
+        CHARGE,
+        field.psi0,
+        2,
+    ).reshape((2, 4))
+    testcase.assertTrue(np.all(np.isfinite(empty_out)))
+    np.testing.assert_allclose(empty_out, ref_zero, rtol=1e-14, atol=0)
 
 
 def get_field(boozmn_filename, n_metagrid_pts, vacuum):
@@ -1053,6 +1292,9 @@ class TestGPUTracingBoozerVacuumSAW(unittest.TestCase):
         )
         self.assertTrue(is_small)
 
+    def test_derivatives_saw(self):
+        check_saw_radial_regimes(self, self.field, self.VELOCITY)
+
     def test_precision(self):
         self.assertTrue(
             self.field.test_precision(
@@ -1154,6 +1396,9 @@ class TestGPUTracingBoozerNoKSAW(unittest.TestCase):
             self.stz, self.vpar_init, self.VELOCITY, 1e-8, self.time
         )
         self.assertTrue(is_small)
+
+    def test_derivatives_saw_nok(self):
+        check_saw_radial_regimes(self, self.field, self.VELOCITY)
 
     def test_precision(self):
         self.assertTrue(
