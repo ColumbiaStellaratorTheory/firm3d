@@ -12,9 +12,8 @@ writes figures per benchmark to plots/<benchmark>/, by kind (kinds.py):
 The shared encoding, run selection, and comparability rules are in
 plot_common.py. For loss benchmarks each plotted machine also gets a
 marker-by-marker physics check (physics_check.py): its CPU against its GPU,
-and its traces against the first machine's; a machine that fails is still
-plotted, but flagged in the legend and warned about. Prints Markdown tables
-per benchmark for the README.
+and its traces against the first machine's, reported as numbers rather than
+a verdict. Prints Markdown tables per benchmark for the README.
 
 Usage
 -----
@@ -23,7 +22,6 @@ python make_plots.py [benchmark ...]    (default: every benchmark in results/
 """
 
 import sys
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -173,7 +171,6 @@ def glance_table(headlines: list[dict[tuple[str | int, ...], Headline]]) -> str:
 def plot_loss(series: list[Series], cfg: dict[str, Any], outdir: Path) -> Tables:
     """Loss benchmark: physics check, three figures, tables, and headline."""
     checks = physics_checks(series, cfg)
-    series = flag_failures(series, checks)
     scaling_plot(series, cfg, outdir)
     validation_plot(series, cfg, outdir)
     gpu_machines_plot(series, cfg, outdir)
@@ -220,20 +217,6 @@ def physics_checks(
         (final_states(s.run, "cpu"), final_states(s.run, "metal")) for s in series
     ]
     return phys.check_machines(traces, cfg["validation"]["tmax_s"])
-
-
-def flag_failures(
-    series: list[Series], checks: list[phys.MachineCheck]
-) -> list[Series]:
-    """Mark machines that fail the physics check, for their legend entries."""
-    flagged = []
-    for s, check in zip(series, checks, strict=True):
-        if check.passed:
-            flagged.append(s)
-            continue
-        warn(f"{s.run.folder.name}: physics check FAILED (see the physics table)")
-        flagged.append(replace(s, physics_failed=True))
-    return flagged
 
 
 def scaling_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> None:

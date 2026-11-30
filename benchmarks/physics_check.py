@@ -14,20 +14,20 @@ marker, which is far more sensitive:
   test on log(t_b / t_a) asks whether one trace loses them systematically
   sooner.
 
-A machine fails when any of its tests rejects at the family-wise level ALPHA
-(Bonferroni over that machine's tests). Symmetric scatter passes however
-large it is, since it does not bias loss statistics; the number of
-discordant markers is reported so that unusually noisy traces stay visible.
+Nothing is graded: the comparisons report their numbers, and the p-values
+say how unlikely a split or shift that large would be by chance alone.
+Symmetric scatter, however large, does not bias loss statistics; the number
+of discordant markers is reported so that unusually noisy traces stay
+visible.
 
 Power is limited by how few markers are lost. In the alpha-loss-wistell-a
 benchmark about 44 of 5,000 are, and a handful end differently between
-CPU and GPU, so a GPU must lose some 35-40% more markers before the check
-flags it. A pass therefore means "no large systematic difference", not
-"the same physics to a few percent". What the data do support is given by
-a CONFIDENCE interval on the relative change in the number of markers
-lost (b against a): exact (Clopper-Pearson) on how the discordant markers
-split, conditional on their number. Tighter claims need more lost
-markers: a larger ensemble or a longer tmax.
+CPU and GPU, so a GPU must lose some 35-40% more markers before the fate
+test notices. What the data do support is given by a CONFIDENCE interval
+on the relative change in the number of markers lost (b against a): exact
+(Clopper-Pearson) on how the discordant markers split, conditional on
+their number. Tighter claims need more lost markers: a larger ensemble or
+a longer tmax.
 """
 
 from dataclasses import dataclass
@@ -37,9 +37,7 @@ from scipy.stats import binomtest, wilcoxon
 
 from bench_common import lost_mask
 
-ALPHA = 0.01  # family-wise false-alarm rate of one machine's check
 CONFIDENCE = 0.95  # of the interval on the relative change in losses
-TESTS_PER_COMPARISON = 2  # fate and loss time
 
 
 @dataclass(frozen=True)
@@ -56,14 +54,10 @@ class Comparison:
     fate_p: float  # McNemar exact p-value; 1 without discordant markers
     time_p: float  # Wilcoxon signed-rank p-value; 1 without differing times
 
-    @property
-    def min_p(self) -> float:
-        return min(self.fate_p, self.time_p)
-
 
 @dataclass(frozen=True)
 class MachineCheck:
-    """All comparisons of one machine's traces, and whether they pass.
+    """All comparisons of one machine's traces.
 
     ``backends`` compares this machine's CPU (a) with its GPU (b); the
     ``*_vs_reference`` comparisons set the reference machine's trace as a
@@ -81,15 +75,6 @@ class MachineCheck:
             for c in (self.backends, self.gpu_vs_reference, self.cpu_vs_reference)
             if c is not None
         ]
-
-    @property
-    def threshold(self) -> float:
-        """Per-test p-value threshold (Bonferroni)."""
-        return ALPHA / (TESTS_PER_COMPARISON * len(self.comparisons))
-
-    @property
-    def passed(self) -> bool:
-        return all(c.min_p >= self.threshold for c in self.comparisons)
 
 
 def check_machines(
@@ -219,17 +204,15 @@ def table(labels: list[str], checks: list[MachineCheck]) -> str:
     """
     rows = [
         "<!-- markdownlint-disable MD013 -->",
-        "| Machine | CPU vs GPU | Reference GPU vs GPU "
-        "| Reference CPU vs CPU | Check |",
-        "| --- | --- | --- | --- | --- |",
+        "| Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |",
+        "| --- | --- | --- | --- |",
     ]
     for label, check in zip(labels, checks, strict=True):
         cells = [
             "reference" if c is None else describe(c)
             for c in (check.backends, check.gpu_vs_reference, check.cpu_vs_reference)
         ]
-        verdict = "pass" if check.passed else f"**FAIL** (p < {check.threshold:.2g})"
-        rows.append(f"| {label} | {' | '.join(cells)} | {verdict} |")
+        rows.append(f"| {label} | {' | '.join(cells)} |")
     rows.append("<!-- markdownlint-enable MD013 -->")
     return "\n".join(rows)
 

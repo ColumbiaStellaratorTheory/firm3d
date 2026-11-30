@@ -78,10 +78,10 @@ comparison, free of each machine's CPU baseline.*
 
 <!-- make_plots:physics -->
 <!-- markdownlint-disable MD013 -->
-| Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU | Check |
-| --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 8 fates differ (5 / 3), p 0.73; losses -5% (95% CI -15% to +9%); loss time ×1.001, p 0.39 | reference | reference | pass |
-| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 fates differ (5 / 5), p 1; losses +0% (95% CI -14% to +14%); loss time ×1.001, p 0.08 | 12 fates differ (5 / 7), p 0.77; losses +5% (95% CI -13% to +20%); loss time ×1.000, p 0.45 | identical | pass |
+| Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
+| --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 8 fates differ (5 / 3), p 0.73; losses -5% (95% CI -15% to +9%); loss time ×1.001, p 0.39 | reference | reference |
+| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 fates differ (5 / 5), p 1; losses +0% (95% CI -14% to +14%); loss time ×1.001, p 0.08 | 12 fates differ (5 / 7), p 0.77; losses +5% (95% CI -13% to +20%); loss time ×1.000, p 0.45 | identical |
 <!-- markdownlint-enable MD013 -->
 <!-- /make_plots:physics -->
 
@@ -100,12 +100,12 @@ and each machine's traces against the first machine's. Per comparison:
   with a Wilcoxon signed-rank test for one trace losing them
   systematically sooner.
 
-A machine fails at a 1% family-wise false-alarm rate, and is then flagged
-in the plot legends too. Read **pass** as "no large systematic
-difference": with ~44 of 5,000 markers lost, a GPU must lose about 35–40%
-more than the CPU before the check can tell. The confidence interval is
-the claim the data support; narrowing it to a few percent needs many more
-lost markers, i.e. a larger ensemble or a longer tmax.
+Nothing is graded pass or fail: the table reports the numbers, and the
+p-values say how unlikely a split or shift that large would be by chance.
+With ~44 of 5,000 markers lost, a GPU must lose about 35–40% more than the
+CPU before the fate test notices. The confidence interval is the claim the
+data support; narrowing it to a few percent needs many more lost markers,
+i.e. a larger ensemble or a longer tmax.
 
 The statistical uncertainty dwarfs the run-to-run one: with ~44 losses the
 Poisson error is ±15%, so a different seed would move both backends' loss

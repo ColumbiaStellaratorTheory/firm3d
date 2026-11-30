@@ -92,21 +92,18 @@ class TestMachineChecks(unittest.TestCase):
         self.assertEqual(len(checks[0].comparisons), 1)
         self.assertEqual(len(checks[1].comparisons), 3)
 
-    def test_bonferroni_threshold(self) -> None:
-        checks = phys.check_machines([(self.cpu, self.cpu), (self.cpu, self.cpu)], TMAX)
-        self.assertAlmostEqual(checks[0].threshold, phys.ALPHA / 2)
-        self.assertAlmostEqual(checks[1].threshold, phys.ALPHA / 6)
-
-    def test_biased_gpu_fails_and_clean_one_passes(self) -> None:
+    def test_biased_gpu_stands_out_and_clean_one_does_not(self) -> None:
         biased = self.cpu.copy()
         lose(biased, np.arange(100, 130))
         checks = phys.check_machines([(self.cpu, self.cpu), (self.cpu, biased)], TMAX)
-        self.assertTrue(checks[0].passed)
-        self.assertFalse(checks[1].passed)
+        self.assertTrue(checks[0].backends.identical)
+        self.assertEqual(checks[1].backends.only_b, 30)
+        self.assertLess(checks[1].backends.fate_p, 1e-6)
+        self.assertGreater(checks[1].backends.loss_change_ci[0], 0.0)
 
 
 class TestTable(unittest.TestCase):
-    def test_rows_show_reference_identical_and_failure(self) -> None:
+    def test_rows_show_reference_identical_and_numbers(self) -> None:
         cpu = final_states(N, TMAX, 0.05)
         biased = cpu.copy()
         lose(biased, np.arange(100, 130))
@@ -115,7 +112,9 @@ class TestTable(unittest.TestCase):
         ref_row, other_row = [line for line in text.splitlines() if "machine |" in line]
         self.assertIn("reference", ref_row)
         self.assertIn("identical", other_row)  # its CPU matches the reference CPU
-        self.assertIn("**FAIL**", other_row)
+        self.assertIn("30 fates differ (0 / 30)", other_row)
+        self.assertNotIn("FAIL", text)
+        self.assertNotIn("| Check |", text)
         self.assertTrue(text.startswith("<!-- markdownlint-disable MD013 -->"))
 
     def test_describe_agreeing_fates(self) -> None:

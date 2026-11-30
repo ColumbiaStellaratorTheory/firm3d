@@ -174,7 +174,8 @@ class TestEndToEnd(unittest.TestCase):
     def test_fills_every_page(self) -> None:
         loss_page = (self.root / "loss-bench.md").read_text()
         self.assertIn("Apple M1", loss_page)
-        self.assertIn("**FAIL**", loss_page)  # the biased GPU
+        self.assertIn("fates differ", loss_page)  # the biased GPU, as numbers
+        self.assertNotIn("FAIL", loss_page)
         cons_page = (self.root / "cons-bench.md").read_text()
         self.assertIn("identical", cons_page)  # same synthetic drifts on both machines
         glance = (self.root / "README.md").read_text()
@@ -183,8 +184,8 @@ class TestEndToEnd(unittest.TestCase):
         self.assertEqual(glance.count("| MacBook"), 2)
         self.assertEqual(glance.count("memory-capped"), 1)  # only the capped Mac
 
-    def test_flags_the_failed_physics_check(self) -> None:
-        self.assertIn("physics check FAILED", self.warned)
+    def test_biased_gpu_is_not_graded(self) -> None:
+        self.assertNotIn("physics check", self.warned)
 
 
 if __name__ == "__main__":

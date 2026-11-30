@@ -37,10 +37,10 @@ first benchmark's page.
 
 <!-- make_plots:physics -->
 <!-- markdownlint-disable MD013 -->
-| Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU | Check |
-| --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 7 fates differ (4 / 3), p 1; losses -2% (95% CI -13% to +10%); loss time ×1.002, p 0.027 | reference | reference | pass |
-| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 fates differ (3 / 7), p 0.34; losses +9% (95% CI -7% to +20%); loss time ×1.002, p 0.0026 | 13 fates differ (4 / 9), p 0.27; losses +12% (95% CI -7% to +25%); loss time ×1.000, p 0.55 | identical | pass |
+| Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
+| --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 7 fates differ (4 / 3), p 1; losses -2% (95% CI -13% to +10%); loss time ×1.002, p 0.027 | reference | reference |
+| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 fates differ (3 / 7), p 0.34; losses +9% (95% CI -7% to +20%); loss time ×1.002, p 0.0026 | 13 fates differ (4 / 9), p 0.27; losses +12% (95% CI -7% to +25%); loss time ×1.000, p 0.55 | identical |
 <!-- markdownlint-enable MD013 -->
 <!-- /make_plots:physics -->
 

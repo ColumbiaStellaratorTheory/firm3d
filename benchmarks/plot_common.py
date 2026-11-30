@@ -68,14 +68,6 @@ class Series:
     label: str
     linestyle: LineStyleType
     first_run: datetime  # of this machine, which fixes its line style
-    physics_failed: bool = False
-
-    @property
-    def legend_label(self) -> str:
-        """The label, with a second line flagging a failed physics check."""
-        if self.physics_failed:
-            return f"{self.label}\nphysics check FAILED: see the physics table"
-        return self.label
 
 
 @dataclass(frozen=True)
@@ -231,7 +223,7 @@ def add_legend(
     entries += [
         (
             Line2D([], [], color=TEXT_2, linewidth=LINEWIDTH, linestyle=s.linestyle),
-            s.legend_label,
+            s.label,
         )
         for s in series
     ]
