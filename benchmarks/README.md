@@ -31,8 +31,14 @@ backend's one-off field build to a single trace, the worst case.
 | --- | --- |
 | [Alpha losses in Wistell-A](alpha-loss-wistell-a-v2.md) | speed and loss statistics |
 | [p_η conservation, QH field](conservation-qh-v2.md) | accuracy against a ground truth |
+| [Upstream's Boozer vacuum example](upstream-boozer-vacuum.md) | speed and loss statistics |
+| [Upstream's Boozer finite-beta example](upstream-boozer-finitebeta.md) | speed and loss statistics |
 
-Both pin the traced particle in their config. They supersede
+The last two copy the workloads of examples that upstream firm3d's GPU CI
+runs as regression tests, so that Metal is measured on the cases upstream
+checks its CUDA backend on.
+
+All of them pin the traced particle in their config. The first two supersede
 [alpha-loss-wistell-a](alpha-loss-wistell-a.md) and
 [conservation-qh](conservation-qh.md), which took the alpha's mass from
 firm3d: upstream changed it on 2026-10-31, which shifted every orbit
