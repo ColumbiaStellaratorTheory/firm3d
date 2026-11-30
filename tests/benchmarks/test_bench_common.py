@@ -36,6 +36,27 @@ class TestParticle(unittest.TestCase):
                 self.assertGreater(bc.particle(bc.load_config(path)).mass, 0.0)
 
 
+class TestFieldOptions(unittest.TestCase):
+    """Configs from before the field options keep tracing what they did."""
+
+    def test_vacuum_unless_the_config_says_otherwise(self) -> None:
+        self.assertTrue(bc.enforce_vacuum({}))
+        self.assertFalse(bc.enforce_vacuum({"enforce_vacuum": False}))
+
+    def test_gpu_table_from_the_interpolated_field_by_default(self) -> None:
+        self.assertEqual(bc.gpu_table_from({}), "interpolated_field")
+        cfg = {"gpu_table_from": "radial_interpolant"}
+        self.assertEqual(bc.gpu_table_from(cfg), "radial_interpolant")
+
+    def test_unknown_gpu_table_source_fails_loudly(self) -> None:
+        with self.assertRaisesRegex(ValueError, "radial_interpolant"):
+            bc.gpu_table_from({"gpu_table_from": "radial-interpolant"})
+
+    def test_every_config_names_a_known_gpu_table_source(self) -> None:
+        for path in BENCH_DIR.glob("*.yaml"):
+            bc.gpu_table_from(bc.load_config(path))
+
+
 class TestLossClassification(unittest.TestCase):
     """Survivors that end on float32(tmax) must not count as lost."""
 

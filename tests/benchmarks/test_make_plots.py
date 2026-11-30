@@ -10,6 +10,7 @@ from unittest import mock
 import make_plots as mp
 from plot_common import Headline
 from tests.benchmarks.support import (
+    LOSS_CONFIG,
     N,
     TMAX,
     final_states,
@@ -186,6 +187,35 @@ class TestEndToEnd(unittest.TestCase):
 
     def test_biased_gpu_is_not_graded(self) -> None:
         self.assertNotIn("physics check", self.warned)
+
+
+class TestTwoLossBenchmarks(unittest.TestCase):
+    """Each loss benchmark gets at-a-glance columns of its own."""
+
+    def test_glance_titles_keep_their_columns_apart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results = root / "results"
+            titled = {**LOSS_CONFIG, "glance_title": "Upstream losses"}
+            write_loss_run(results / "untitled", "m4", created="2026-11-01T10:00:00Z")
+            write_loss_run(
+                results / "titled", "m4", created="2026-11-01T11:00:00Z", config=titled
+            )
+            (root / "README.md").write_text(
+                "<!-- make_plots:at-a-glance -->\n<!-- /make_plots:at-a-glance -->\n"
+            )
+            with (
+                mock.patch.object(mp, "RESULTS_DIR", results),
+                mock.patch.object(mp, "PLOTS_DIR", root / "plots"),
+                mock.patch.object(mp, "BENCH_DIR", root),
+                contextlib.redirect_stderr(io.StringIO()),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                mp.main([])
+            header = (root / "README.md").read_text().splitlines()[2]
+        self.assertIn("| Alpha losses: speedup", header)
+        self.assertIn("| Upstream losses: speedup", header)
+        self.assertEqual(header.count("markers lost"), 2)
 
 
 if __name__ == "__main__":

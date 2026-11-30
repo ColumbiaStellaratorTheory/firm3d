@@ -150,6 +150,7 @@ def write_loss_run(
     machine: dict[str, Any] | None = None,
     gpu_states: np.ndarray | None = None,
     sanity: bool = True,
+    config: dict[str, Any] | None = None,
 ) -> Path:
     """A loss run: GPU final states default to the CPU's (identical traces)."""
     cpu_states = final_states(N, TMAX, float(CONFIG["lost_fraction"]))
@@ -160,7 +161,7 @@ def write_loss_run(
         created=created,
         tag=tag,
         machine=machine or machine_record(),
-        config=LOSS_CONFIG,
+        config=LOSS_CONFIG if config is None else config,
         cpu=loss_results(cpu_states, wall_scale=7.0),
         metal=loss_results(gpu, wall_scale=1.0),
         arrays={

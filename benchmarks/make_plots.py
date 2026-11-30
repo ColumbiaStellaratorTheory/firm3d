@@ -189,16 +189,22 @@ def plot_loss(series: list[Series], cfg: dict[str, Any], outdir: Path) -> Tables
 def loss_glance_columns(
     s: Series, check: phys.MachineCheck, cfg: dict[str, Any]
 ) -> dict[str, str]:
-    """A machine's loss-benchmark columns of the at-a-glance table."""
+    """A machine's loss-benchmark columns of the at-a-glance table.
+
+    The columns are titled by the config's ``glance_title``, so that two loss
+    benchmarks get columns of their own; configs written before the key
+    existed are titled "Alpha losses".
+    """
+    title = cfg.get("glance_title", "Alpha losses")
     val = cfg["validation"]
     v_cpu, v_gpu = s.run.cpu["validation"], s.run.metal["validation"]
     b = check.backends
     lo, hi = b.loss_change_ci
     return {
-        f"Alpha losses: speedup, {val['nparticles']:,} × {val['tmax_s'] * 1e3:g} ms": (
+        f"{title}: speedup, {val['nparticles']:,} × {val['tmax_s'] * 1e3:g} ms": (
             f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}×"
         ),
-        "Alpha losses: GPU vs CPU markers lost (95% CI)": (
+        f"{title}: GPU vs CPU markers lost (95% CI)": (
             f"{b.loss_change:+.0%} ({lo:+.0%} to {hi:+.0%})"
         ),
     }

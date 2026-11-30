@@ -98,13 +98,48 @@ def load_config(path: Path) -> dict[str, Any]:
         return yaml.load(f)
 
 
+GPU_TABLE_SOURCES = ("interpolated_field", "radial_interpolant")
+
+
+def enforce_vacuum(cfg: dict[str, Any]) -> bool:
+    """Whether the equilibrium is traced as a vacuum field.
+
+    A vacuum field makes both tracers integrate the simplified (gc_vac)
+    equations; ``enforce_vacuum: false`` keeps the finite-beta terms, as
+    upstream's gpu_boozer_finitebeta_tracing example does. Configs written
+    before the key existed are vacuum ones.
+    """
+    return bool(cfg.get("enforce_vacuum", True))
+
+
+def gpu_table_from(cfg: dict[str, Any]) -> str:
+    """What the Metal leg tabulates its field from, one of GPU_TABLE_SOURCES.
+
+    ``interpolated_field`` is the interpolated equilibrium the CPU traces;
+    ``radial_interpolant`` is the field behind it, as upstream's GPU examples
+    tabulate. Configs written before the key existed use the former.
+
+    Raises
+    ------
+    ValueError
+        If the config names any other source.
+    """
+    source = cfg.get("gpu_table_from", "interpolated_field")
+    if source not in GPU_TABLE_SOURCES:
+        raise ValueError(
+            f"gpu_table_from: {source!r} is not one of {', '.join(GPU_TABLE_SOURCES)}"
+        )
+    return source
+
+
 def build_field(
     cfg: dict[str, Any], comm: Any = None
 ) -> tuple[BoozerRadialInterpolant, InterpolatedBoozerField]:
-    """Build the interpolated vacuum equilibrium both tracers share.
+    """Build the interpolated equilibrium both tracers share.
 
-    The vacuum field is enforced, as in examples/gpu_boozer_tracing, so that
-    the CPU and GPU tracers integrate the same (gc_vac) equations.
+    The vacuum field is enforced unless the config says otherwise
+    (enforce_vacuum), so that the CPU and GPU tracers integrate the same
+    equations.
 
     Parameters
     ----------
@@ -122,7 +157,10 @@ def build_field(
     interp = cfg["interpolation"]
     res = int(interp["resolution"])
     bri = BoozerRadialInterpolant(
-        cfg["boozmn_file"], int(interp["degree"]), enforce_vacuum=True, comm=comm
+        cfg["boozmn_file"],
+        int(interp["degree"]),
+        enforce_vacuum=enforce_vacuum(cfg),
+        comm=comm,
     )
     # comm goes to the radial interpolant only, as in the upstream examples:
     # it parallelises over Fourier modes, so every rank's internal Allreduce

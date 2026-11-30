@@ -70,7 +70,8 @@ def main(config_path: Path, out_path: Path) -> None:
     print(f"equilibrium build: {results['field_build_s']:.1f} s", flush=True)
 
     t0 = time.time()
-    cfield = CatapultBoozerField(field, res, res, res, precision="single")
+    source = field if bc.gpu_table_from(cfg) == "interpolated_field" else bri
+    cfield = CatapultBoozerField(source, res, res, res, precision="single")
     results["table_build_s"] = time.time() - t0
     print(f"CATAPULT table build: {results['table_build_s']:.1f} s", flush=True)
 
