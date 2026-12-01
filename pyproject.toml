@@ -25,8 +25,14 @@ dev = [
     "mpi4py>=3.0.3",
     "pytest",
     "pytest-cov",
+    "pre-commit",
     "pyright==1.1.414",
     "ruff==0.15.10"
+]
+# The Metal benchmarks and tests/field/test_metal.py build fields and coils
+# with simsopt; pinned to the version the filed benchmark runs used.
+benchmarks = [
+    "simsopt==1.11.1"
 ]
 docs = [
     "sphinx>=4.0.0",
