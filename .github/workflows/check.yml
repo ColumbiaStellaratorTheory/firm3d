@@ -30,8 +30,8 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Build and install firm3d with the dev extras
-        run: uv sync --locked --extra dev --python 3.12
+      - name: Build and install firm3d with the dev and benchmarks extras
+        run: uv sync --locked --extra dev --extra benchmarks --python 3.12
         env:
           NETCDF_DIR: /usr
           HDF5_DIR: /usr
@@ -46,10 +46,8 @@ jobs:
       - name: Ruff lint
         run: uv run --no-sync ruff check .
 
-      # simsopt is not a declared dependency; test_metal.py's type
-      # annotations need it.
       - name: Pyright
-        run: uv run --no-sync --with simsopt==1.11.1 pyright
+        run: uv run --no-sync pyright
 
       - name: Tests
         run: uv run --no-sync pytest tests/benchmarks tests/field/test_metal.py
