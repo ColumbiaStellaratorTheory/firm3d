@@ -1,0 +1,161 @@
+{
+  "benchmark": "conservation-qh-v2",
+  "kind": "conservation",
+  "run_id": "2026-11-30-2207_Mac16-1_M4-10gpu_neildhir",
+  "created": "2026-11-30T22:07:01-08:00",
+  "tag": "neildhir",
+  "machine": {
+    "model_name": "MacBook Pro",
+    "model_identifier": "Mac16,1",
+    "chip": "Apple M4",
+    "cpu_cores": 10,
+    "cpu_performance_cores": 4,
+    "cpu_efficiency_cores": 6,
+    "gpu_cores": 10,
+    "memory_gb": 16,
+    "macos": "27.2.1",
+    "macos_build": "26B131"
+  },
+  "mpi_ranks": 10,
+  "conditions_at_launch": {
+    "power_source": "AC Power",
+    "low_power_mode": false,
+    "thermal_state": "nominal",
+    "load_average": 6.93798828125
+  },
+  "legs": {
+    "cpu": {
+      "conditions_before": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 3.8701171875
+      },
+      "conditions_after": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 10.8408203125
+      },
+      "duration_s": 121.07767605781555
+    },
+    "metal": {
+      "conditions_before": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 5.43017578125
+      },
+      "conditions_after": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 3.02978515625
+      },
+      "duration_s": 106.95867800712585
+    }
+  },
+  "fingerprints": {
+    "config": "aa387bc345976d921e2d313575091b0919814a205c229b54647051f1d9bbf174",
+    "equilibrium": "e977b1d3c949ed4b2957a7c4b16f3b8f0da2c631452d98e5e77ec4bfe5ac7310",
+    "metal_sources": "b43b3e40640ec645b591b69615bcbd6700b923e256542f94524ce54983d26cd1"
+  },
+  "software": {
+    "commit": "9dbbce9aa83e8ad8b76043c6c35bf4fdd9fddcb9",
+    "dirty": false,
+    "python": "3.12.14",
+    "mpi": "mpiexec (Open MPI) 5.0.11"
+  },
+  "config": {
+    "kind": "conservation",
+    "supersedes": "conservation-qh",
+    "description": "alphas uniform in volume, 2.5%-beta QH field (Landreman & Buller), QS enforced",
+    "boozmn_file": "../examples/inputs/boozmn_beta2.5_QH.nc",
+    "particle": {
+      "mass_kg": 6.644657345e-27,
+      "charge_C": 3.204353268e-19,
+      "energy_J": 5.639661751679999e-13
+    },
+    "helicity": {
+      "m": 1,
+      "n": -4
+    },
+    "interpolation": {
+      "degree": 3
+    },
+    "resolutions": [
+      16,
+      32,
+      48,
+      64
+    ],
+    "tolerances": [
+      0.0001,
+      1e-06,
+      1e-08,
+      1e-10
+    ],
+    "tracing": {
+      "tmax_s": 0.0001,
+      "dt_save_s": 1e-05
+    },
+    "nparticles": 5000,
+    "seed": 42,
+    "execution": {
+      "cpu_rank_memory_gb": 0.75
+    }
+  },
+  "sanity": {
+    "passed": true,
+    "checks": [
+      {
+        "workload": "resolution 16, tol 0.0001",
+        "median_drift_cpu": 0.00310361993089387,
+        "median_drift_metal": 0.0029804059838517347,
+        "passed": true
+      },
+      {
+        "workload": "resolution 16, tol 1e-06",
+        "median_drift_cpu": 1.5691239788735034e-05,
+        "median_drift_metal": 1.5254333029191562e-05,
+        "passed": true
+      },
+      {
+        "workload": "resolution 32, tol 0.0001",
+        "median_drift_cpu": 0.0031180460209782627,
+        "median_drift_metal": 0.002999549693699541,
+        "passed": true
+      },
+      {
+        "workload": "resolution 32, tol 1e-06",
+        "median_drift_cpu": 1.4504530940551309e-05,
+        "median_drift_metal": 1.3978363793986293e-05,
+        "passed": true
+      },
+      {
+        "workload": "resolution 48, tol 0.0001",
+        "median_drift_cpu": 0.003122244494612271,
+        "median_drift_metal": 0.0030529711541306204,
+        "passed": true
+      },
+      {
+        "workload": "resolution 48, tol 1e-06",
+        "median_drift_cpu": 1.588279343217789e-05,
+        "median_drift_metal": 1.5449793833008917e-05,
+        "passed": true
+      },
+      {
+        "workload": "resolution 64, tol 0.0001",
+        "median_drift_cpu": 0.003100775439679224,
+        "median_drift_metal": 0.0030127533159740585,
+        "passed": true
+      },
+      {
+        "workload": "resolution 64, tol 1e-06",
+        "median_drift_cpu": 1.5462643176772023e-05,
+        "median_drift_metal": 1.525032151800168e-05,
+        "passed": true
+      }
+    ]
+  }
+}
