@@ -20,6 +20,11 @@ the last bit.
 ## Results
 
 <!-- make_plots:summary -->
+<!-- markdownlint-disable MD013 -->
+| Machine | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
+| --- | --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 137.6 s / 5.8 s | 23.7× | 270.1 s / 10.5 s | 25.7× | 1036 / 1029 |
+<!-- markdownlint-enable MD013 -->
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-boozer-vacuum/scaling.png)
@@ -37,6 +42,11 @@ the last bit.
 ## Physics agreement, marker by marker
 
 <!-- make_plots:physics -->
+<!-- markdownlint-disable MD013 -->
+| Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
+| --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 745 fates differ (376 / 369), p 0.83; losses -1% (95% CI -6% to +5%); loss time ×1.003, p 0.7 | reference | reference |
+<!-- markdownlint-enable MD013 -->
 <!-- /make_plots:physics -->
 
 The comparisons are those described on the
