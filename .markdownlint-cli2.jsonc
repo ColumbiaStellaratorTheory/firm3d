@@ -6,14 +6,15 @@
   },
   // Lint only this fork's Markdown. Upstream firm3d's pages (README, docs,
   // paper) keep upstream's own conventions, so that merges from upstream
-  // never carry lint-only edits.
+  // never carry lint-only edits. docs/metal is the fork's own.
   "ignores": [
     ".venv/**",
     "node_modules/**",
     "build/**",
     "thirdparty/**",
     "README.md",
-    "docs/**",
+    "docs/README.md",
+    "docs/_static/**",
     "paper/**"
   ]
 }
