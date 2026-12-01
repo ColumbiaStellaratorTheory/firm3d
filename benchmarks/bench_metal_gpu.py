@@ -12,13 +12,21 @@ python bench_metal_gpu.py alpha-loss-wistell-a.yaml metal.json
 
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 
 import bench_common as bc
-from firm3d.catapult.field import CatapultBoozerField
-from firm3d.catapult.tracing import trace_particles_boozer_gpu
+from firm3d.catapult.field import CatapultBoozerField, CatapultPerturbedBoozerField
+from firm3d.catapult.tracing import (
+    trace_particles_boozer_gpu,
+    trace_particles_boozer_perturbed_gpu,
+)
+from firm3d.field.boozermagneticfield import (
+    BoozerRadialInterpolant,
+    InterpolatedBoozerField,
+)
 from firm3d.trajectory_helpers import compute_loss_fraction
 
 
@@ -43,6 +51,51 @@ def trace(
         forget_exact_path=True,
     )
     return res_tys
+
+
+Tracer = Callable[[np.ndarray, np.ndarray, float], list[np.ndarray]]
+
+
+def make_tracer(
+    cfg: dict,
+    bri: BoozerRadialInterpolant,
+    field: InterpolatedBoozerField,
+    species: bc.Particle,
+    tol: float,
+) -> Tracer:
+    """Tabulate the field and return the Metal trace, (points, vpar, tmax) -> rows.
+
+    With waves (a config's perturbation), their equilibrium (the
+    interpolated field) is tabulated with them and traced from each
+    particle's magnetic moment at its start, as upstream's SAW examples do;
+    otherwise the table comes from the config's gpu_table_from.
+    """
+    res = int(cfg["interpolation"]["resolution"])
+    waves = bc.build_waves(cfg, field)
+    if waves is None:
+        source = field if bc.gpu_table_from(cfg) == "interpolated_field" else bri
+        cfield = CatapultBoozerField(source, res, res, res, precision="single")
+        return lambda points, vpar, tmax: trace(
+            cfield, points, vpar, tmax, tol, species
+        )
+    pfield = CatapultPerturbedBoozerField(waves, res, res, res, precision="single")
+
+    def trace_waves(points: np.ndarray, vpar: np.ndarray, tmax: float) -> list:
+        mus = bc.magnetic_moments(field, points, vpar, species.velocity)
+        res_tys, _ = trace_particles_boozer_perturbed_gpu(
+            pfield,
+            points,
+            vpar,
+            mus,
+            tmax=tmax,
+            mass=species.mass,
+            charge=species.charge,
+            Ekin=species.energy,
+            tol=tol,
+        )
+        return res_tys
+
+    return trace_waves
 
 
 def main(config_path: Path, out_path: Path) -> None:
@@ -70,20 +123,19 @@ def main(config_path: Path, out_path: Path) -> None:
     print(f"equilibrium build: {results['field_build_s']:.1f} s", flush=True)
 
     t0 = time.time()
-    source = field if bc.gpu_table_from(cfg) == "interpolated_field" else bri
-    cfield = CatapultBoozerField(source, res, res, res, precision="single")
+    tracer = make_tracer(cfg, bri, field, species, tol)
     results["table_build_s"] = time.time() - t0
     print(f"CATAPULT table build: {results['table_build_s']:.1f} s", flush=True)
 
-    # warm up: first use compiles the Metal pipelines
+    # warm up: first use compiles the Metal pipelines (any 8 markers will do)
     pts, vp = bc.sample_particles(field, 8, seed, species.velocity)
-    trace(cfield, pts, vp, 1e-7, tol, species)
+    tracer(pts, vp, 1e-7)
 
     scaling = []
     for n in cfg["scaling_nparticles"]:
-        points, vpar = bc.sample_particles(field, int(n), seed, species.velocity)
+        points, vpar = bc.sample_ensemble(field, int(n), cfg, species.velocity)
         t0 = time.time()
-        res_tys = trace(cfield, points, vpar, tmax, tol, species)
+        res_tys = tracer(points, vpar, tmax)
         wall = time.time() - t0
         bc.snap_survivor_times_inplace(res_tys, tmax)
         n_lost = bc.n_lost(res_tys, tmax)
@@ -96,9 +148,9 @@ def main(config_path: Path, out_path: Path) -> None:
     val = cfg["validation"]
     n_val = int(val["nparticles"])
     tmax_val = float(val["tmax_s"])
-    points, vpar = bc.sample_particles(field, n_val, seed, species.velocity)
+    points, vpar = bc.sample_ensemble(field, n_val, cfg, species.velocity)
     t0 = time.time()
-    res_tys = trace(cfield, points, vpar, tmax_val, tol, species)
+    res_tys = tracer(points, vpar, tmax_val)
     wall = time.time() - t0
     bc.snap_survivor_times_inplace(res_tys, tmax_val)
     times, loss_frac = compute_loss_fraction(

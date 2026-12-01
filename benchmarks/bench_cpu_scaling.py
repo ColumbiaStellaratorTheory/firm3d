@@ -15,15 +15,21 @@ the surviving ranks deadlock in the next collective.)
 
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 from mpi4py import MPI  # noqa: F401  (must precede firm3d modules)
 
 import bench_common as bc
+from firm3d.field.boozermagneticfield import (
+    BoozerRadialInterpolant,
+    InterpolatedBoozerField,
+)
 from firm3d.field.tracing import (
     MaxToroidalFluxStoppingCriterion,
     trace_particles_boozer,
+    trace_particles_boozer_perturbed,
 )
 from firm3d.trajectory_helpers import compute_loss_fraction
 from firm3d.util.mpi import comm_world, verbose
@@ -55,6 +61,50 @@ def trace(
     return res_tys
 
 
+Tracer = Callable[[np.ndarray, np.ndarray, float], list[np.ndarray]]
+
+
+def make_tracer(
+    cfg: dict,
+    bri: BoozerRadialInterpolant,
+    field: InterpolatedBoozerField,
+    species: bc.Particle,
+    tol: float,
+) -> Tracer:
+    """The benchmark's CPU trace, (points, vpar, tmax) -> per-particle rows.
+
+    With waves (a config's perturbation), the perturbed tracer in the
+    equations of the equilibrium's type, from each particle's magnetic
+    moment at its start; otherwise the equilibrium tracer.
+    """
+    waves = bc.build_waves(cfg, field)
+    if waves is None:
+        return lambda points, vpar, tmax: trace(field, points, vpar, tmax, tol, species)
+    mode = bc.perturbed_mode(bri.field_type)
+
+    def trace_waves(points: np.ndarray, vpar: np.ndarray, tmax: float) -> list:
+        mus = bc.magnetic_moments(field, points, vpar, species.velocity)
+        res_tys, _ = trace_particles_boozer_perturbed(
+            waves,
+            points,
+            vpar,
+            mus,
+            tmax=tmax,
+            mass=species.mass,
+            charge=species.charge,
+            Ekin=species.energy,
+            comm=comm_world,
+            abstol=tol,
+            reltol=tol,
+            stopping_criteria=[MaxToroidalFluxStoppingCriterion(1.0)],
+            mode=mode,
+            forget_exact_path=True,
+        )
+        return res_tys
+
+    return trace_waves
+
+
 def main(config_path: Path, out_path: Path) -> None:
     """Run the CPU benchmark and write results from rank 0.
 
@@ -69,7 +119,6 @@ def main(config_path: Path, out_path: Path) -> None:
     species = bc.particle(cfg)
     tol = float(cfg["tracing"]["tol"])
     tmax = float(cfg["tracing"]["tmax_s"])
-    seed = int(cfg["seed"])
 
     results: dict = {
         "backend": "cpu",
@@ -83,14 +132,15 @@ def main(config_path: Path, out_path: Path) -> None:
     results["field_build_s"] = time.time() - t0
     if verbose:
         print(f"equilibrium build: {results['field_build_s']:.1f} s", flush=True)
+    tracer = make_tracer(cfg, bri, field, species, tol)
 
     scaling = []
     for n in cfg["scaling_nparticles"]:
-        points, vpar = bc.sample_particles(
-            field, int(n), seed, species.velocity, comm=comm_world
+        points, vpar = bc.sample_ensemble(
+            field, int(n), cfg, species.velocity, comm=comm_world
         )
         t0 = time.time()
-        res_tys = trace(field, points, vpar, tmax, tol, species)
+        res_tys = tracer(points, vpar, tmax)
         wall = time.time() - t0
         bc.snap_survivor_times_inplace(res_tys, tmax)
         n_lost = bc.n_lost(res_tys, tmax)
@@ -104,11 +154,11 @@ def main(config_path: Path, out_path: Path) -> None:
     val = cfg["validation"]
     n_val = int(val["nparticles"])
     tmax_val = float(val["tmax_s"])
-    points, vpar = bc.sample_particles(
-        field, n_val, seed, species.velocity, comm=comm_world
+    points, vpar = bc.sample_ensemble(
+        field, n_val, cfg, species.velocity, comm=comm_world
     )
     t0 = time.time()
-    res_tys = trace(field, points, vpar, tmax_val, tol, species)
+    res_tys = tracer(points, vpar, tmax_val)
     wall = time.time() - t0
     bc.snap_survivor_times_inplace(res_tys, tmax_val)
     times, loss_frac = compute_loss_fraction(

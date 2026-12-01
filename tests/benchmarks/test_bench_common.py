@@ -57,6 +57,125 @@ class TestFieldOptions(unittest.TestCase):
             bc.gpu_table_from(bc.load_config(path))
 
 
+class TestWorkloadOptions(unittest.TestCase):
+    """The no-K, waves and sampling options of upstream's SAW examples."""
+
+    WAVES = {
+        "ae3d_file": "ae.npy",
+        "max_dB_normal_by_B0": 5e-3,
+        "minor_radius_m": 1.7,
+    }
+
+    def test_no_k_only_when_the_config_says_so(self) -> None:
+        self.assertFalse(bc.no_k({}))
+        self.assertTrue(bc.no_k({"no_K": True}))
+
+    def test_seeded_sampling_by_default(self) -> None:
+        self.assertEqual(bc.Sampling.from_config({}), bc.Sampling("seeded", None))
+        cfg = {"sampling": {"scheme": "global_seed", "population": 100}}
+        self.assertEqual(bc.Sampling.from_config(cfg), bc.Sampling("global_seed", 100))
+
+    def test_bad_sampling_fails_loudly(self) -> None:
+        for section, message in (
+            ({"scheme": "global"}, "not one of"),
+            ({"scheme": "global_seed"}, "needs a population"),
+            ({"scheme": "seeded", "population": 100}, "needs a population"),
+            ({"scheme": "seeded", "seed": 1}, "unknown key"),
+        ):
+            with (
+                self.subTest(section=section),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                bc.Sampling.from_config({"sampling": section})
+
+    def test_waves_only_when_configured(self) -> None:
+        self.assertIsNone(bc.Perturbation.from_config({}))
+        waves = bc.Perturbation.from_config({"perturbation": self.WAVES})
+        self.assertEqual(waves, bc.Perturbation("ae.npy", 5e-3, 1.7))
+
+    def test_misspelt_wave_key_fails_loudly(self) -> None:
+        section = {**self.WAVES, "minor_radius": 1.7}
+        with self.assertRaisesRegex(ValueError, "minor_radius"):
+            bc.Perturbation.from_config({"perturbation": section})
+
+    def test_inconsistent_workloads_fail_before_any_leg(self) -> None:
+        waves = {"perturbation": self.WAVES}
+        for cfg, message in (
+            ({"no_K": True}, "enforce_vacuum: false"),
+            ({**waves, "gpu_table_from": "radial_interpolant"}, "interpolated_field"),
+            ({**waves, "enforce_vacuum": False}, "vacuum .* or no-K"),
+        ):
+            with self.subTest(cfg=cfg), self.assertRaisesRegex(ValueError, message):
+                bc.validate_workload(cfg)
+        bc.validate_workload({**waves, "enforce_vacuum": False, "no_K": True})
+        bc.validate_workload(waves)
+
+    def test_every_config_passes_workload_validation(self) -> None:
+        for path in BENCH_DIR.glob("*.yaml"):
+            with self.subTest(config=path.name):
+                bc.validate_workload(bc.load_config(path))
+
+    def test_perturbed_equations_follow_the_equilibrium(self) -> None:
+        self.assertEqual(bc.perturbed_mode("vac"), "gc_vac")
+        self.assertEqual(bc.perturbed_mode("nok"), "gc_noK")
+        with self.assertRaisesRegex(ValueError, "vacuum or no-K"):
+            bc.perturbed_mode("")
+
+    def test_magnetic_moments_from_the_speed(self) -> None:
+        class Field:
+            """|B| = 2 T everywhere."""
+
+            def set_points(self, points: np.ndarray) -> None:
+                self.n = len(points)
+
+            def modB(self) -> np.ndarray:  # noqa: N802 (firm3d's name)
+                return np.full((self.n, 1), 2.0)
+
+        vpar = np.array([0.0, 3.0, -5.0])
+        stand_in = Field()  # duck-typed for the two methods magnetic_moments calls
+        mus = bc.magnetic_moments(stand_in, np.zeros((3, 3)), vpar, 5.0)  # pyright: ignore[reportArgumentType]
+        np.testing.assert_allclose(mus, [25.0 / 4.0, 16.0 / 4.0, 0.0])
+
+
+class TestGlobalSeedSampling(unittest.TestCase):
+    """An ensemble of upstream's SAW examples' sampling is its population's first n."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cfg = {
+            "boozmn_file": str(
+                BENCH_DIR.parent / "examples/inputs/boozmn_aten_rescaled_low_res.nc"
+            ),
+            "interpolation": {"resolution": 5, "degree": 3},
+        }
+        cls.bri, cls.field = bc.build_field(cfg)
+        cls.cfg = {
+            "seed": 1800,
+            "sampling": {"scheme": "global_seed", "population": 50},
+        }
+
+    def test_ensemble_is_the_population_prefix(self) -> None:
+        points, vpar = bc.sample_ensemble(self.field, 20, self.cfg, 1e7)
+        all_points, all_vpar = bc.sample_ensemble(self.field, 50, self.cfg, 1e7)
+        np.testing.assert_array_equal(points, all_points[:20])
+        np.testing.assert_array_equal(vpar, all_vpar[:20])
+
+    def test_drawing_only_n_would_change_the_speeds(self) -> None:
+        # why the whole population is drawn: positions alone are a prefix
+        np.random.seed(1800)  # the scheme's own legacy global generator
+        points = bc.initialize_position_profile(self.field, 20, bc.reactivity)
+        vpar = np.random.uniform(-1e7, 1e7, (20,))
+        ensemble_points, ensemble_vpar = bc.sample_ensemble(
+            self.field, 20, self.cfg, 1e7
+        )
+        np.testing.assert_array_equal(points, ensemble_points)
+        self.assertFalse(np.allclose(vpar, ensemble_vpar))
+
+    def test_ensemble_larger_than_the_population_fails(self) -> None:
+        with self.assertRaisesRegex(ValueError, "population of 50"):
+            bc.sample_ensemble(self.field, 51, self.cfg, 1e7)
+
+
 class TestLossClassification(unittest.TestCase):
     """Survivors that end on float32(tmax) must not count as lost."""
 

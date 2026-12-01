@@ -15,11 +15,13 @@ from ruamel.yaml import YAML
 from firm3d.field.boozermagneticfield import (
     BoozerRadialInterpolant,
     InterpolatedBoozerField,
+    ShearAlfvenWavesSuperposition,
 )
 from firm3d.field.tracing_helpers import (
     initialize_position_profile,
     initialize_velocity_uniform,
 )
+from firm3d.saw.ae3d import AE3DEigenvector
 from firm3d.util.functions import sigmav
 
 
@@ -112,6 +114,16 @@ def enforce_vacuum(cfg: dict[str, Any]) -> bool:
     return bool(cfg.get("enforce_vacuum", True))
 
 
+def no_k(cfg: dict[str, Any]) -> bool:
+    """Whether the equilibrium drops K, keeping the other finite-beta terms.
+
+    ``no_K: true`` builds the radial interpolant with ``no_K=True``, as
+    upstream's gpu_saw_nok_tracing example does, so the tracers integrate the
+    no-K equations; it needs ``enforce_vacuum: false``. Absent, it is false.
+    """
+    return bool(cfg.get("no_K", False))
+
+
 def gpu_table_from(cfg: dict[str, Any]) -> str:
     """What the Metal leg tabulates its field from, one of GPU_TABLE_SOURCES.
 
@@ -139,7 +151,7 @@ def build_field(
 
     The vacuum field is enforced unless the config says otherwise
     (enforce_vacuum), so that the CPU and GPU tracers integrate the same
-    equations.
+    equations; ``no_K`` drops K from a finite-beta one.
 
     Parameters
     ----------
@@ -160,6 +172,7 @@ def build_field(
         cfg["boozmn_file"],
         int(interp["degree"]),
         enforce_vacuum=enforce_vacuum(cfg),
+        no_K=no_k(cfg),
         comm=comm,
     )
     # comm goes to the radial interpolant only, as in the upstream examples:
@@ -175,6 +188,239 @@ def build_field(
         nzeta_interp=res,
     )
     return bri, field
+
+
+def reactivity(s: np.ndarray) -> np.ndarray:
+    """D-T fusion reactivity profile of the birth distribution, unnormalised.
+
+    Bader et al., Nucl. Fusion 61, 116060 (2021), as upstream's examples:
+    density 1 - s^5 for both species, temperature 11.5 (1 - s) keV.
+    """
+    n_d = 1.0 - s**5
+    temperature_kev = 11.5 * (1.0 - s)
+    return n_d * n_d * sigmav(temperature_kev)
+
+
+SAMPLING_SCHEMES = ("seeded", "global_seed")
+SAMPLING_KEYS = {"scheme", "population"}
+
+
+@dataclass(frozen=True)
+class Sampling:
+    """How a benchmark samples its particles (its config's ``sampling``).
+
+    ``seeded`` (the default) passes the seed to firm3d's samplers, as
+    upstream's Boozer examples do, so an ensemble of n is the first n of any
+    larger one. ``global_seed`` reproduces upstream's SAW examples, which
+    seed numpy's global generator once and then draw all positions, then all
+    parallel speeds: the speeds of the first n particles then depend on how
+    many positions were drawn before them, so the whole example population is
+    drawn and the ensemble is its first n.
+    """
+
+    scheme: str
+    population: int | None  # particles the example draws (global_seed only)
+
+    @classmethod
+    def from_config(cls, cfg: dict[str, Any]) -> "Sampling":
+        """The config's sampling; a missing section is ``seeded``.
+
+        Raises
+        ------
+        ValueError
+            On an unknown key or scheme, or a population missing from (or
+            given to) the scheme that needs (or ignores) it.
+        """
+        section = cfg.get("sampling", {"scheme": "seeded"})
+        if unknown := set(section) - SAMPLING_KEYS:
+            raise ValueError(f"sampling: unknown key(s) {sorted(unknown)}")
+        scheme = section.get("scheme")
+        if scheme not in SAMPLING_SCHEMES:
+            raise ValueError(
+                f"sampling: scheme {scheme!r} is not one of "
+                f"{', '.join(SAMPLING_SCHEMES)}"
+            )
+        population = section.get("population")
+        if (scheme == "global_seed") != (population is not None):
+            raise ValueError(
+                "sampling: the global_seed scheme needs a population, and only it"
+            )
+        return cls(scheme, None if population is None else int(population))
+
+
+def sample_ensemble(
+    field: InterpolatedBoozerField,
+    nparticles: int,
+    cfg: dict[str, Any],
+    velocity: float,
+    comm: Any = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """A benchmark's ensemble of nparticles, sampled as its config says.
+
+    Parameters
+    ----------
+    field : InterpolatedBoozerField
+        The equilibrium positions are sampled in.
+    nparticles : int
+        Ensemble size.
+    cfg : dict[str, Any]
+        Parsed benchmark config (``seed``, optional ``sampling``).
+    velocity : float
+        Speed [m/s]; parallel speeds are uniform in [-velocity, velocity].
+    comm : MPI communicator or None
+        For the seeded scheme, which samples on rank 0 and broadcasts. The
+        global_seed scheme draws on every rank alike, needing no
+        communication, as the numpy global generator is seeded per process.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        (nparticles, 3) Boozer positions and (nparticles,) parallel speeds.
+
+    Raises
+    ------
+    ValueError
+        If the ensemble is larger than the global_seed population.
+    """
+    sampling = Sampling.from_config(cfg)
+    seed = int(cfg["seed"])
+    if sampling.scheme == "seeded":
+        return sample_particles(field, nparticles, seed, velocity, comm=comm)
+    population = sampling.population
+    if population is None or nparticles > population:
+        raise ValueError(f"{nparticles} particles from a population of {population}")
+    np.random.seed(seed)  # the legacy global generator, as the examples use
+    points = initialize_position_profile(field, population, reactivity)
+    if points is None:  # only a non-root rank given a communicator gets None
+        raise RuntimeError(f"sampling {population} positions returned nothing")
+    vpar = np.random.uniform(-velocity, velocity, (population,))
+    return points[:nparticles], vpar[:nparticles]
+
+
+PERTURBATION_KEYS = {"ae3d_file", "max_dB_normal_by_B0", "minor_radius_m"}
+
+
+@dataclass(frozen=True)
+class Perturbation:
+    """Shear Alfven waves on the equilibrium (a config's ``perturbation``).
+
+    The waves of an AE3D eigenvector, scaled as upstream's SAW examples do.
+    """
+
+    ae3d_file: str  # .npy eigenvector, relative to the benchmarks directory
+    # peak normal field perturbation over B0 (config key max_dB_normal_by_B0, as
+    # upstream names it), dimensionless
+    max_db_normal_by_b0: float
+    minor_radius_m: float  # minor radius the eigenvector is scaled by [m]
+
+    @classmethod
+    def from_config(cls, cfg: dict[str, Any]) -> "Perturbation | None":
+        """The config's waves, or None for an unperturbed benchmark.
+
+        Raises
+        ------
+        ValueError
+            If the section's keys are not exactly PERTURBATION_KEYS.
+        """
+        section = cfg.get("perturbation")
+        if section is None:
+            return None
+        if set(section) != PERTURBATION_KEYS:
+            raise ValueError(
+                f"perturbation: needs exactly {sorted(PERTURBATION_KEYS)}, "
+                f"got {sorted(section)}"
+            )
+        return cls(
+            ae3d_file=str(section["ae3d_file"]),
+            max_db_normal_by_b0=float(section["max_dB_normal_by_B0"]),
+            minor_radius_m=float(section["minor_radius_m"]),
+        )
+
+
+def build_waves(
+    cfg: dict[str, Any], field: InterpolatedBoozerField
+) -> ShearAlfvenWavesSuperposition | None:
+    """The config's waves on the interpolated equilibrium, or None.
+
+    The caller must keep ``field`` alive as long as the waves: they return
+    it (with its field type) only while its Python object exists.
+    """
+    perturbation = Perturbation.from_config(cfg)
+    if perturbation is None:
+        return None
+    return ShearAlfvenWavesSuperposition.from_ae3d(
+        eigenvector=AE3DEigenvector.load_from_numpy(filename=perturbation.ae3d_file),
+        B0=field,
+        max_dB_normal_by_B0=perturbation.max_db_normal_by_b0,
+        minor_radius_meters=perturbation.minor_radius_m,
+    )
+
+
+# the CPU perturbed tracer's equations per equilibrium type; the GPU has wave
+# kernels for these two only
+PERTURBED_MODES = {"vac": "gc_vac", "nok": "gc_noK"}
+
+
+def perturbed_mode(field_type: str) -> str:
+    """The CPU perturbed tracer's mode for an equilibrium's field type.
+
+    Raises
+    ------
+    ValueError
+        For a field type without a wave kernel (finite beta with K).
+    """
+    if field_type not in PERTURBED_MODES:
+        raise ValueError(
+            f"waves on a {field_type!r} equilibrium: the GPU traces them on a "
+            "vacuum or no-K one only (enforce_vacuum, or no_K)"
+        )
+    return PERTURBED_MODES[field_type]
+
+
+def magnetic_moments(
+    field: InterpolatedBoozerField,
+    points: np.ndarray,
+    vpar: np.ndarray,
+    velocity: float,
+) -> np.ndarray:
+    """Each particle's magnetic moment at its start, from the speed [m/s].
+
+    mu = (v^2 - vpar^2) / (2 |B|), per unit mass, as upstream's SAW examples
+    compute it; the waves conserve it while they change the energy.
+
+    Returns
+    -------
+    np.ndarray
+        (nparticles,) magnetic moments [m^2 s^-2 T^-1].
+    """
+    field.set_points(np.ascontiguousarray(points))
+    return (velocity**2 - vpar**2) / (2.0 * field.modB()[:, 0])
+
+
+def validate_workload(cfg: dict[str, Any]) -> None:
+    """Fail on a loss config's workload options before any leg runs.
+
+    Raises
+    ------
+    ValueError
+        On an unknown GPU table source, sampling or perturbation section,
+        no_K without enforce_vacuum: false, or waves with a GPU table not
+        taken from the interpolated field (the waves' equilibrium).
+    """
+    gpu_table_from(cfg)
+    Sampling.from_config(cfg)
+    if no_k(cfg) and enforce_vacuum(cfg):
+        raise ValueError("no_K: true needs enforce_vacuum: false")
+    if Perturbation.from_config(cfg) is not None:
+        if gpu_table_from(cfg) != "interpolated_field":
+            raise ValueError(
+                "with waves the GPU tabulates their equilibrium, the "
+                "interpolated field: gpu_table_from must be interpolated_field"
+            )
+        if not (enforce_vacuum(cfg) or no_k(cfg)):
+            raise ValueError(
+                "waves need a vacuum (enforce_vacuum) or no-K (no_K) equilibrium"
+            )
 
 
 def sample_particles(
@@ -194,12 +440,6 @@ def sample_particles(
         (nparticles, 3) Boozer positions and (nparticles,) parallel speeds,
         both float64. Deterministic in (field, nparticles, seed).
     """
-
-    def reactivity(s: np.ndarray) -> np.ndarray:
-        n_d = 1.0 - s**5
-        temperature_kev = 11.5 * (1.0 - s)
-        return n_d * n_d * sigmav(temperature_kev)
-
     points = initialize_position_profile(
         field, nparticles, reactivity, comm=comm, seed=seed
     )

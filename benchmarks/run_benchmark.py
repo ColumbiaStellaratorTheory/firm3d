@@ -65,7 +65,7 @@ def main() -> None:
     config_path = Path(args.config).resolve()
     cfg = bc.load_config(config_path)
     kind = kinds.KINDS[kinds.kind_of(cfg)]
-    bc.gpu_table_from(cfg)  # a bad value fails now, not after the CPU leg
+    bc.validate_workload(cfg)  # a bad option fails now, not after the CPU leg
     at_launch = preflight(args.allow_dirty)
     # the code and inputs the run starts from; edits made while it runs must
     # not change what it records

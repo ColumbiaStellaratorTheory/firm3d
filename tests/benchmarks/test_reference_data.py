@@ -5,7 +5,8 @@ its reference run's file (reference_runs.py), which is only right if the
 benchmark samples the same particles in the same order. This checks it for
 every benchmark with a reference whose data are on this machine; elsewhere
 the test skips, saying so. It builds each equilibrium and samples the full
-validation ensemble, a few seconds per benchmark.
+validation ensemble (or, for upstream's global-seed sampling, its whole
+population), a few seconds per benchmark.
 """
 
 import unittest
@@ -37,9 +38,7 @@ class TestBenchmarksSampleTheReferenceParticles(unittest.TestCase):
                 with self.subTest(reference=ref.name, benchmark=benchmark):
                     _, field = bc.build_field(cfg)
                     velocity = bc.particle(cfg).velocity
-                    points, vpar = bc.sample_particles(
-                        field, n, int(cfg["seed"]), velocity
-                    )
+                    points, vpar = bc.sample_ensemble(field, n, cfg, velocity)
                     np.testing.assert_array_equal(points, data.starts[:, :3])
                     # parallel speeds [m/s] agree to the last bit of the speed
                     # scale, not bitwise: the scaling to [-velocity, velocity]
