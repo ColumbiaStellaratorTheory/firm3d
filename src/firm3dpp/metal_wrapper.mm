@@ -19,6 +19,8 @@
 #import <Metal/Metal.h>
 
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -56,6 +58,15 @@ constexpr int n_interpolants(int rhs_id) {
         return 10;
     }
     return rhs_id == RHS_BOOZER_VACUUM ? 6 : rhs_id == RHS_CARTESIAN_VACUUM ? 7 : 12;
+}
+
+// Flux functions among the interpolants, in slots 4 onwards; must match
+// n_flux_functions in metal_kernel.metal.
+constexpr int n_flux_functions(int rhs_id) {
+    if (rhs_id == RHS_BOOZER_VACUUM_SAW || rhs_id == RHS_BOOZER_NOK_SAW) {
+        return 6;
+    }
+    return rhs_id == RHS_BOOZER_VACUUM ? 2 : rhs_id == RHS_BOOZER ? 5 : 0;
 }
 
 // Must match the struct of the same name in metal_kernel.metal.
@@ -256,13 +267,65 @@ id<MTLBuffer> make_buffer(id<MTLDevice> device, size_t bytes, const void* data,
     return buffer;
 }
 
+// The kernels interpolate a Boozer table's flux functions (G, I, iota and
+// their s derivatives) in s alone, from the cells at theta = zeta = 0, so
+// throw unless each takes the same value, to within float32 rounding, at
+// every theta and zeta. Checks the nodes on every third grid line in theta
+// and zeta (each cell's corner, node (ii, 0, 0)), which costs about 1/16 of
+// a pass over those functions' share of the table.
+void check_flux_functions(const float* data, size_t n_floats,
+                          const TraceParams& params) {
+    const int n_flux = n_flux_functions(params.rhs_id);
+    if (n_flux == 0) {
+        return;
+    }
+    const int n = n_interpolants(params.rhs_id);
+    const size_t n_x1 = ((size_t)params.grid_ranges[2] - 1) / 3;
+    const size_t n_x2 = params.n_x2, n_x3 = params.n_x3;
+    const size_t needed = 64 * (size_t)n * n_x1 * n_x2 * n_x3;
+    if (n_floats < needed) {
+        throw std::runtime_error(
+            "The field table holds " + std::to_string(n_floats) +
+            " values, fewer than the " + std::to_string(needed) + " its grid of " +
+            std::to_string(n_x1) + " x " + std::to_string(n_x2) + " x " +
+            std::to_string(n_x3) + " cells with " + std::to_string(n) +
+            " interpolants needs");
+    }
+    const char* names[6] = {"G", "dG/ds", "I", "dI/ds", "iota", "diota/ds"};
+    const bool vacuum = params.rhs_id == RHS_BOOZER_VACUUM;
+    for (size_t i = 0; i < n_x1; ++i) {
+        for (int f = 0; f < n_flux; ++f) {
+            const size_t zz = 4 + f;
+            const float* ref = data + 64 * n * (i * n_x2 * n_x3) + 64 * zz;
+            for (size_t jk = 1; jk < n_x2 * n_x3; ++jk) {
+                const float* cell = ref + 64 * n * jk;
+                for (int ii = 0; ii < 4; ++ii) {
+                    const float a = ref[16 * ii], b = cell[16 * ii];
+                    const float tol = 4 * FLT_EPSILON * fmaxf(fabsf(a), fabsf(b));
+                    if (!(fabsf(a - b) <= tol)) {
+                        const char* name = vacuum && f == 1 ? "iota" : names[f];
+                        throw std::runtime_error(
+                            std::string("The field table's ") + name +
+                            " varies over the flux surface in radial cell " +
+                            std::to_string(i) + " (" + std::to_string(a) + " vs " +
+                            std::to_string(b) +
+                            "); the Metal backend needs it to be a flux function");
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The field table is the one large input, passed again on every launch, so
 // the GPU reads it in place when Metal allows that: memory that starts on a
 // page boundary and spans whole pages, as CatapultBoozerField allocates its
 // table. Any other array is copied. The caller holds the array for the whole
-// launch, and the kernels only read it.
-id<MTLBuffer> table_buffer(id<MTLDevice> device, py::array_t<float>& quad_pts) {
+// launch, and the kernels only read it. params must hold the grid and rhs_id.
+id<MTLBuffer> table_buffer(id<MTLDevice> device, py::array_t<float>& quad_pts,
+                           const TraceParams& params) {
     const float* data = quad_pts.data();
+    check_flux_functions(data, (size_t)quad_pts.size(), params);
     const size_t bytes = quad_pts.size() * sizeof(float);
     const size_t page = (size_t)getpagesize();
     id<MTLBuffer> buffer = nil;
@@ -458,7 +521,7 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
 
         id<MTLBuffer> state_b = make_buffer(ctx.device, 4*n*sizeof(float),
                                             state.data(), "the particle state");
-        id<MTLBuffer> quad_b = table_buffer(ctx.device, quad_pts);
+        id<MTLBuffer> quad_b = table_buffer(ctx.device, quad_pts, params);
         id<MTLBuffer> derivs_b = make_buffer(
             ctx.device,
             (size_t)nblocks*PARTICLES_PER_BLOCK*7*N_DERIV_OUTPUTS*sizeof(float),
@@ -761,7 +824,7 @@ py::array_t<float> test_gpu_interpolation<float>(py::array_t<float> quad_pts,
         params.nparticles = n_points;
         params.rhs_id = rhs_id;
 
-        id<MTLBuffer> quad_b = table_buffer(ctx.device, quad_pts);
+        id<MTLBuffer> quad_b = table_buffer(ctx.device, quad_pts, params);
         id<MTLBuffer> loc_b = make_buffer(ctx.device, 3*(size_t)n_points*sizeof(float),
                                           loc_arr, "the evaluation points");
         id<MTLBuffer> out_b = make_buffer(ctx.device,
@@ -815,7 +878,7 @@ static py::array_t<float> derivatives_on_gpu(py::array_t<float>& quad_pts,
         int nblocks = n_points / PARTICLES_PER_BLOCK + 1;
         vector<float> minus_one(n, -1.0f);
 
-        id<MTLBuffer> quad_b = table_buffer(ctx.device, quad_pts);
+        id<MTLBuffer> quad_b = table_buffer(ctx.device, quad_pts, params);
         id<MTLBuffer> state_b = make_buffer(ctx.device, 4*n*sizeof(float),
                                             init_pos.data(), "the particle state");
         id<MTLBuffer> t_b = make_buffer(ctx.device, n*sizeof(float), nullptr, "t");

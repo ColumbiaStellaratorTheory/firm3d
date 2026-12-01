@@ -15,6 +15,7 @@ from firm3d.catapult.field import (
     CatapultCartesianField,
     CatapultPerturbedBoozerField,
 )
+from firm3d.catapult.utils import boozer_interpolant
 from firm3d.catapult.tracing import (
     save_trajectories_boozer_gpu,
     trace_particles_boozer_gpu,
@@ -1146,6 +1147,84 @@ class TestMetalFieldTable(unittest.TestCase):
         paths = re.findall(r"field table: \d+ bytes, ([a-z ]+)", stderr)
         self.assertEqual(paths, ["read in place", "copied"], stderr)
         np.testing.assert_array_equal(copied, in_place)
+
+
+@unittest.skipUnless(HAS_METAL, "Metal backend not available")
+class TestMetalFluxFunctions(unittest.TestCase):
+    """
+    The kernels interpolate the flux functions (G, I, iota and their s
+    derivatives) in s alone, from the cells at theta = zeta = 0, so the
+    wrapper refuses a table in which one varies over a flux surface, and one
+    too short for its grid, rather than trace a different field.
+    """
+
+    RES = 6
+    POINTS = 16
+
+    def table(self, vacuum: bool) -> tuple[np.ndarray, tuple, str]:
+        """A small float32 table of upstream's layout, its ranges and kind."""
+        _, field, nfp = get_field(
+            "examples/inputs/boozmn_aten_rescaled_low_res.nc", self.RES, vacuum
+        )
+        srange, trange, zrange, quad_info, _ = boozer_interpolant(
+            field,
+            nfp,
+            self.RES,
+            self.RES,
+            self.RES,
+            vacuum=vacuum,
+            dtype=np.float32,  # pyright: ignore[reportArgumentType]
+        )
+        ranges = tuple(
+            np.asarray(r, dtype=np.float64) for r in (srange, trange, zrange)
+        )
+        return quad_info, ranges, "boozer_vacuum" if vacuum else "boozer"
+
+    def interpolate(
+        self, quad_info: np.ndarray, ranges: tuple, kind: str
+    ) -> np.ndarray:
+        stz = sample_test_points(self.POINTS).astype(np.float32)
+        return firm3dpp.test_gpu_interpolation(
+            np.ascontiguousarray(quad_info), *ranges, stz, kind, self.POINTS
+        )
+
+    def perturbed(self, quad_info: np.ndarray, slot: int) -> np.ndarray:
+        """A copy whose slot varies at one corner node away from theta = zeta = 0."""
+        out = quad_info.copy()
+        window = 2 * self.RES * self.RES + 3 * self.RES + 1  # cell (2, 3, 1)
+        # relative to the slot's scale, so that a slot that is zero
+        # throughout (I in a vacuum-like equilibrium) changes too
+        scale = float(np.abs(quad_info[:, slot]).max()) or 1.0
+        out[window, slot, 16 * 1] += 1e-3 * scale  # node (1, 0, 0)
+        return out
+
+    def test_flux_surface_constant_table_interpolates(self):
+        quad_info, ranges, kind = self.table(vacuum=False)
+        self.assertTrue(np.all(np.isfinite(self.interpolate(quad_info, ranges, kind))))
+
+    def test_varying_flux_function_refused(self):
+        for vacuum, slot, name in [
+            (True, 4, "G"),
+            (True, 5, "iota"),
+            (False, 7, "dI/ds"),
+            (False, 8, "iota"),
+        ]:
+            with self.subTest(vacuum=vacuum, name=name):
+                quad_info, ranges, kind = self.table(vacuum)
+                with self.assertRaisesRegex(
+                    RuntimeError, f"table's {re.escape(name)} varies over the flux"
+                ):
+                    self.interpolate(self.perturbed(quad_info, slot), ranges, kind)
+
+    def test_surface_quantity_may_vary(self):
+        # |B| (slot 0) is not a flux function: the same perturbation passes
+        quad_info, ranges, kind = self.table(vacuum=True)
+        self.interpolate(self.perturbed(quad_info, 0), ranges, kind)
+
+    def test_short_table_refused(self):
+        quad_info, ranges, kind = self.table(vacuum=True)
+        with self.assertRaisesRegex(RuntimeError, "fewer than"):
+            self.interpolate(quad_info[:-1], ranges, kind)
 
 
 @unittest.skipUnless(HAS_METAL, "Metal backend not available")

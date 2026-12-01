@@ -102,6 +102,29 @@ inline int n_interpolants(int rhs_id) {
     return rhs_id == RHS_CARTESIAN_VACUUM ? 7 : 12;
 }
 
+// Flux functions among a Boozer table's interpolants: G and iota (vacuum);
+// G, dG/ds, I, dI/ds and iota (general); those and diota/ds (SAW). They
+// always occupy slots 4 .. 4 + n_flux_functions - 1, after |B| and its three
+// derivatives. A flux function takes the same value at every theta and zeta,
+// so its tricubic interpolant equals the cubic in s alone through the values
+// of the cell at theta = zeta = 0; interpolate reads them there, which keeps
+// the cache footprint to the other interpolants plus one cell per s. The
+// wrapper checks the table before every launch (check_flux_functions).
+inline int n_flux_functions(int rhs_id) {
+    if (rhs_id == RHS_BOOZER_VACUUM) {
+        return 2;
+    }
+    if (is_saw(rhs_id)) {
+        return 6;
+    }
+    return rhs_id == RHS_BOOZER ? 5 : 0;
+}
+
+// Table slot of the zz-th interpolant that varies over the flux surface.
+inline int surface_slot(int rhs_id, int zz) {
+    return zz < 4 ? zz : zz + n_flux_functions(rhs_id);
+}
+
 // Number of threads in this SIMD-group (== threadgroup) for which pred holds;
 // the Metal equivalent of CUDA __syncthreads_count for a 32-thread block.
 inline uint tg_count(bool pred) {
@@ -109,9 +132,11 @@ inline uint tg_count(bool pred) {
     return popcount((simd_vote::vote_t)v & 0xFFFFFFFFul);
 }
 
-// Tricubic interpolation of n components at each particle's precomputed cell
-// and shape-function values; a port of cuda_kernel.cu::interpolate. Eight
-// threads cooperate per particle and reduce with SIMD shuffles.
+// Tricubic interpolation of the n table components at each particle's
+// precomputed cell and shape-function values; a port of
+// cuda_kernel.cu::interpolate. Eight threads cooperate per particle and
+// reduce with SIMD shuffles. Flux functions are interpolated in s alone
+// (see n_flux_functions).
 inline void interpolate(int n,
                         threadgroup float* out,
                         device const float* data,
@@ -120,6 +145,8 @@ inline void interpolate(int n,
                         threadgroup const bool* is_valid,
                         constant TraceParams& P,
                         uint tid) {
+    const int n_flux = n_flux_functions(P.rhs_id);
+    const int n_surface = n - n_flux;
     for (int p = tid / 8; p < PARTICLES_PER_BLOCK; p += THREADS_PER_BLOCK / 8) {
         const int i = cell_index_start[3*p];
         const int j = cell_index_start[3*p + 1];
@@ -139,7 +166,8 @@ inline void interpolate(int n,
 
         const bool p_valid = is_valid[p];
 
-        for (int zz = 0; zz < n; ++zz) {
+        for (int z = 0; z < n_surface; ++z) {
+            const int zz = surface_slot(P.rhs_id, z);
             float local_val = 0.0f;
             if (p_valid) {
                 for (int ii = 0; ii < 4; ++ii) {
@@ -157,6 +185,23 @@ inline void interpolate(int n,
                 out[PARTICLES_PER_BLOCK*zz + p] = local_val;
             }
         }
+    }
+
+    // flux functions: one thread per (particle, function), the cubic in s
+    // through nodes (ii, 0, 0) of cell (i, 0, 0)
+    for (int task = tid; task < PARTICLES_PER_BLOCK*n_flux; task += THREADS_PER_BLOCK) {
+        const int p = task % PARTICLES_PER_BLOCK;
+        const int zz = 4 + task / PARTICLES_PER_BLOCK;
+        if (!is_valid[p]) {
+            continue;
+        }
+        const int i = cell_index_start[3*p];
+        const int base = 64*n*(i*P.n_x2*P.n_x3) + 64*zz;
+        float val = 0.0f;
+        for (int ii = 0; ii < 4; ++ii) {
+            val += shape_fun_vals[ii*PARTICLES_PER_BLOCK + p] * data[base + 16*ii];
+        }
+        out[PARTICLES_PER_BLOCK*zz + p] = val;
     }
 }
 
