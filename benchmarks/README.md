@@ -11,12 +11,14 @@ from every contributor's Mac are filed here and plotted together.
 <!-- make_plots:at-a-glance -->
 | Benchmark | Machine | Speedup, GPU over CPU | Physics, GPU against CPU |
 | --- | --- | --- | --- |
-| [Alpha losses](alpha-loss-wistell-a-v2.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 8.2× (5,000 × 10 ms) | markers lost -2% (95% CI -13% to +10%) |
+| [Alpha losses](alpha-loss-wistell-a-v2.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 7.9× (5,000 × 10 ms) | markers lost -2% (95% CI -13% to +10%) |
 | [Alpha losses](alpha-loss-wistell-a-v2.md) | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 8.4× (5,000 × 10 ms) | markers lost +9% (95% CI -7% to +20%) |
-| [Conservation](conservation-qh-v2.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 6.3× at the GPU's best (1.0× with builds) | best median drift 1.7e-07 CPU, 1.9e-06 GPU |
+| [Conservation](conservation-qh-v2.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 6.0× at the GPU's best (1.0× with builds) | best median drift 1.7e-07 CPU, 1.9e-06 GPU |
 | [Conservation](conservation-qh-v2.md) | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 6.2× at the GPU's best (0.8× with builds) | best median drift 1.7e-07 CPU, 1.9e-06 GPU |
-| [Upstream Boozer finite-beta](upstream-boozer-finitebeta.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 19.1× (10,000 × 10 ms) | markers lost +1% (95% CI -5% to +6%) |
-| [Upstream Boozer vacuum](upstream-boozer-vacuum.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 25.7× (10,000 × 10 ms) | markers lost -1% (95% CI -6% to +5%) |
+| [Upstream Boozer finite-beta](upstream-boozer-finitebeta.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 16.3× (10,000 × 10 ms) | markers lost +1% (95% CI -5% to +6%) |
+| [Upstream Boozer vacuum](upstream-boozer-vacuum.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 21.8× (10,000 × 10 ms) | markers lost -1% (95% CI -6% to +5%) |
+| [Upstream SAW](upstream-saw.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 20.2× (10,000 × 10 ms) | markers lost +1% (95% CI -4% to +6%) |
+| [Upstream SAW no-K](upstream-saw-nok.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 27.8× (10,000 × 10 ms) | markers lost -3% (95% CI -6% to +1%) |
 <!-- /make_plots:at-a-glance -->
 
 One row per benchmark and machine. Speedups are wall-time ratios, CPU (MPI,

@@ -15,7 +15,7 @@ first benchmark's page.
 <!-- make_plots:summary -->
 | Machine | CPU ranks | 10,000 × 1 ms: CPU / GPU | Speedup | 5,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 31.5 s / 3.6 s | 8.7× | 159.6 s / 19.4 s | 8.2× | 43 / 42 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 30.6 s / 3.5 s | 8.7× | 151.5 s / 19.1 s | 7.9× | 43 / 42 |
 | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 | 36.1 s / 4.0 s | 9.1× | 181.4 s / 21.7 s | 8.4× | 43 / 47 |
 <!-- /make_plots:summary -->
 

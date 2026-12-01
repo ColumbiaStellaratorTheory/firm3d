@@ -29,7 +29,7 @@ the last bit.
 <!-- make_plots:summary -->
 | Machine | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 360.7 s / 16.8 s | 21.4× | 627.6 s / 32.9 s | 19.1× | 1071 / 1077 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 291.8 s / 18.6 s | 15.7× | 597.8 s / 36.6 s | 16.3× | 1071 / 1077 |
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-boozer-finitebeta/scaling.png)
