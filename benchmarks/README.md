@@ -31,9 +31,11 @@ backend's one-off field build to a single trace, the worst case.
 | [p_η conservation, QH field](conservation-qh-v2.md) | accuracy against a ground truth |
 | [Upstream's Boozer vacuum example](upstream-boozer-vacuum.md) | speed and loss statistics |
 | [Upstream's Boozer finite-beta example](upstream-boozer-finitebeta.md) | speed and loss statistics |
+| [Upstream's shear-Alfven-wave example](upstream-saw.md) | speed and loss statistics |
+| [Upstream's shear-Alfven-wave no-K example](upstream-saw-nok.md) | speed and loss statistics |
 
-The last two copy the workloads of examples that upstream firm3d's GPU CI
-runs as regression tests, so that Metal is measured on the cases upstream
+The upstream ones copy the workloads of examples that upstream firm3d's GPU
+CI runs as regression tests, so that Metal is measured on the cases upstream
 checks its CUDA backend on.
 
 All of them pin the traced particle in their config. The first two supersede
