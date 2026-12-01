@@ -33,6 +33,7 @@ import bench_common as bc
 import kinds
 import physics_check as phys
 import plots_conservation
+import reference_runs as refs
 from plot_common import (
     ALPHA,
     C_CPU,
@@ -86,7 +87,7 @@ def main(names: list[str]) -> None:
         if kinds.kind_of(cfg) == "conservation":
             tables = plots_conservation.plot(series, cfg, outdir)
         else:
-            tables = plot_loss(series, cfg, outdir)
+            tables = plot_loss(series, cfg, outdir, bench_dir.name)
         headlines.append(tables.headline)
         print(f"{bench_dir.name}: {len(series)} machine(s) -> {outdir}\n")
         for table in tables.page.values():
@@ -166,17 +167,27 @@ def glance_table(headlines: list[dict[tuple[str | int, ...], Headline]]) -> str:
     return "\n".join(lines)
 
 
-def plot_loss(series: list[Series], cfg: dict[str, Any], outdir: Path) -> Tables:
-    """Loss benchmark: physics check, three figures, tables, and headline."""
+def plot_loss(
+    series: list[Series], cfg: dict[str, Any], outdir: Path, benchmark: str
+) -> Tables:
+    """Loss benchmark: physics check, three figures, tables, and headline.
+
+    A benchmark with a reference run (references/) whose data are on this
+    machine also gets its "reference" table.
+    """
     checks = physics_checks(series, cfg)
     scaling_plot(series, cfg, outdir)
     validation_plot(series, cfg, outdir)
     gpu_machines_plot(series, cfg, outdir)
+    page = {
+        "summary": summary_table(series),
+        "physics": phys.table([s.label for s in series], checks),
+    }
+    reference = reference_table(series, cfg, benchmark)
+    if reference is not None:
+        page["reference"] = reference
     return Tables(
-        page={
-            "summary": summary_table(series),
-            "physics": phys.table([s.label for s in series], checks),
-        },
+        page=page,
         headline=dict(
             headline(s, loss_glance_columns(s, check, cfg))
             for s, check in zip(series, checks, strict=True)
@@ -206,6 +217,33 @@ def loss_glance_columns(
             f"{b.loss_change:+.0%} ({lo:+.0%} to {hi:+.0%})"
         ),
     }
+
+
+def reference_table(
+    series: list[Series], cfg: dict[str, Any], benchmark: str
+) -> str | None:
+    """Each machine's traces against the benchmark's reference run, if any.
+
+    Returns None when no run in references/ covers the benchmark, or
+    when the run's data are not on this machine; the latter warns, since the
+    page's comparison then stays as last written.
+    """
+    ref = refs.reference_for(benchmark, refs.load_references(BENCH_DIR / "references"))
+    if ref is None:
+        return None
+    val = cfg["validation"]
+    data = refs.load_traces(ref, benchmark, int(val["nparticles"]))
+    if data is None:
+        warn(
+            f"{benchmark}: {ref.name}'s data are not in {ref.data_dir}; "
+            "the page's reference comparison is left as last written"
+        )
+        return None
+    traces = [
+        (final_states(s.run, "cpu"), final_states(s.run, "metal")) for s in series
+    ]
+    labels = [s.label for s in series]
+    return refs.table(ref, data, labels, traces, float(val["tmax_s"]))
 
 
 def final_states(run: Run, leg: str) -> np.ndarray:

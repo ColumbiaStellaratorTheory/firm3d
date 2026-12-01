@@ -1,0 +1,195 @@
+"""Runs of other codes that loss benchmarks are compared with, particle by particle.
+
+Each file in references/ describes one reference run, named by the file: where
+its data lie, and which of its files holds the traces of which benchmark's
+workload. A reference file is a
+CSV with one row per particle, in the benchmark's sampling order: start state
+(``s_start, t_start, z_start, vpar_start``) and, per trace, the time the trace
+ended and its end state (``last_time_dbl, s_end_dbl, ...``, ``..._flt``). A
+benchmark's validation ensemble of n particles is the first n rows: the
+benchmark samples with the reference run's seed, so its particles are the
+reference's (tests/benchmarks/test_reference_data.py checks this wherever the
+data are present).
+
+The data are not in the repository, so a reference may be unavailable on a
+machine; ``load_traces`` then returns None, and make_plots leaves the page's
+comparison as last written.
+"""
+
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+from textwrap import wrap
+from typing import Any
+
+import numpy as np
+
+import bench_common as bc
+import physics_check as phys
+
+REFERENCES_DIR = Path(__file__).resolve().parent / "references"
+REFERENCE_KEYS = {"label", "description", "data_dir", "particle_data"}
+# trace name -> suffix of its CSV columns
+TRACES = {"double": "dbl", "single": "flt"}
+# CSV columns of a trace's end, in the order of the benchmarks' final states
+# (t, s, theta, zeta, vpar)
+END_COLUMNS = ("last_time", "s_end", "t_end", "z_end", "vpar_end")
+START_COLUMNS = ("s_start", "t_start", "z_start", "vpar_start")
+PROSE_WIDTH = (
+    76  # characters per line of the notes below the table, as the pages' prose
+)
+
+
+@dataclass(frozen=True)
+class Reference:
+    """One reference run, as its file in references/ describes it."""
+
+    name: str
+    label: str  # what the pages call the code, e.g. "CUDA"
+    description: str
+    data_dir: Path
+    particle_data: dict[str, str]  # benchmark -> CSV file name in data_dir
+
+    @classmethod
+    def from_entry(cls, name: str, entry: dict[str, Any]) -> "Reference":
+        """Build from a reference file's content; a missing or unknown key raises.
+
+        Raises
+        ------
+        ValueError
+            If the entry's keys are not exactly REFERENCE_KEYS.
+        """
+        keys = set(entry)
+        if keys != REFERENCE_KEYS:
+            missing, unknown = REFERENCE_KEYS - keys, keys - REFERENCE_KEYS
+            raise ValueError(
+                f"reference {name!r}: missing {sorted(missing)}, "
+                f"unknown {sorted(unknown)}"
+            )
+        return cls(
+            name=name,
+            label=str(entry["label"]),
+            description=" ".join(str(entry["description"]).split()),
+            data_dir=Path(entry["data_dir"]).expanduser(),
+            particle_data={str(k): str(v) for k, v in entry["particle_data"].items()},
+        )
+
+
+@dataclass(frozen=True)
+class ReferenceTraces:
+    """A reference run's first n particles of one benchmark."""
+
+    path: Path  # the CSV they were read from
+    sha256: str  # of that CSV, so that a page records exactly which data it used
+    starts: np.ndarray  # (n, 4) s, theta, zeta, vpar at the start
+    traces: dict[str, np.ndarray]  # TRACES name -> (n, 5) final states
+
+
+def load_references(directory: Path = REFERENCES_DIR) -> list[Reference]:
+    """Every reference run described in a directory (none if it is absent)."""
+    return [
+        Reference.from_entry(path.stem, bc.load_config(path))
+        for path in sorted(directory.glob("*.yaml"))
+    ]
+
+
+def reference_for(benchmark: str, references: list[Reference]) -> Reference | None:
+    """The reference run of a benchmark, if it has one.
+
+    Raises
+    ------
+    ValueError
+        If more than one reference run covers the benchmark (a page holds one
+        comparison).
+    """
+    matches = [r for r in references if benchmark in r.particle_data]
+    if len(matches) > 1:
+        names = ", ".join(r.name for r in matches)
+        raise ValueError(f"{benchmark}: several reference runs ({names})")
+    return matches[0] if matches else None
+
+
+def load_traces(ref: Reference, benchmark: str, n: int) -> ReferenceTraces | None:
+    """The first n particles of a benchmark's reference file, or None if absent.
+
+    Raises
+    ------
+    ValueError
+        If the file holds fewer than n particles, or lacks a column.
+    """
+    path = ref.data_dir / ref.particle_data[benchmark]
+    if not path.is_file():
+        return None
+    with open(path) as f:
+        header = f.readline().strip().split(",")
+    columns = {name: i for i, name in enumerate(header)}
+    needed = [*START_COLUMNS] + [
+        f"{c}_{suffix}" for suffix in TRACES.values() for c in END_COLUMNS
+    ]
+    if missing := [c for c in needed if c not in columns]:
+        raise ValueError(f"{path.name}: no column(s) {', '.join(missing)}")
+    rows = np.loadtxt(path, delimiter=",", skiprows=1, max_rows=n, ndmin=2)
+    if len(rows) < n:
+        raise ValueError(
+            f"{path.name}: {len(rows)} particles, the benchmark traces {n}"
+        )
+    return ReferenceTraces(
+        path=path,
+        sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+        starts=rows[:, [columns[c] for c in START_COLUMNS]],
+        traces={
+            name: rows[:, [columns[f"{c}_{suffix}"] for c in END_COLUMNS]]
+            for name, suffix in TRACES.items()
+        },
+    )
+
+
+def table(
+    ref: Reference,
+    data: ReferenceTraces,
+    labels: list[str],
+    traces: list[tuple[np.ndarray, np.ndarray]],
+    tmax: float,
+) -> str:
+    """Markdown comparison of each machine's traces with the reference run's.
+
+    Parameters
+    ----------
+    ref, data : Reference, ReferenceTraces
+        The reference run and its first n particles of this benchmark.
+    labels : list[str]
+        Machine labels, one per entry of ``traces``.
+    traces : list[tuple[np.ndarray, np.ndarray]]
+        Per machine, its (CPU, GPU) validation final states, (n, 5) each.
+    tmax : float
+        Validation tracing time [s].
+
+    Returns
+    -------
+    str
+        A table (cells as physics_check.describe), then a line comparing the
+        reference's own double and single traces, the scale of disagreement
+        roundoff alone produces, and a line naming the data used.
+    """
+    double, single = data.traces["double"], data.traces["single"]
+    lab = ref.label
+    rows = [
+        f"| Machine | {lab} double vs CPU | {lab} double vs GPU "
+        f"| {lab} single vs GPU |",
+        "| --- | --- | --- | --- |",
+    ]
+    for label, (cpu, gpu) in zip(labels, traces, strict=True):
+        cells = [
+            phys.describe(phys.compare(a, b, tmax))
+            for a, b in ((double, cpu), (double, gpu), (single, gpu))
+        ]
+        rows.append(f"| {label} | {' | '.join(cells)} |")
+    floor = phys.describe(phys.compare(double, single, tmax))
+    n = len(double)
+    notes = [
+        f"{lab} double vs {lab} single, the same {n:,} particles: {floor}.",
+        f"Reference: the first {n:,} particles of `{data.path.name}` "
+        f"(sha256 `{data.sha256[:12]}`), {ref.description}.",
+    ]
+    wrapped = [wrap(note, PROSE_WIDTH, break_on_hyphens=False) for note in notes]
+    return "\n\n".join(["\n".join(rows), *("\n".join(lines) for lines in wrapped)])

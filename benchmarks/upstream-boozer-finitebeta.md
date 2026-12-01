@@ -74,3 +74,31 @@ One run of the example on NERSC Perlmutter (NVIDIA A100 80 GB,
 The ensemble is ten times this benchmark's largest, so compare loss
 fractions, not counts, and expect this benchmark's to scatter about
 upstream's by roughly ±0.6 percentage points (95%).
+
+### Particle by particle
+
+This benchmark's alphas are the first of upstream's, so each machine's
+traces can be set against upstream's own, marker by marker, with the
+comparisons of the table above. Every pair of codes, including the two
+double-precision ones, disagrees on some fates: at 10 ms roundoff decides
+them. The line below the table gives upstream's own double-against-single
+disagreement, the scale to read the others against.
+
+<!-- make_plots:reference -->
+| Machine | CUDA double vs CPU | CUDA double vs GPU | CUDA single vs GPU |
+| --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 759 fates differ (400 / 359), p 0.15; losses -4% (95% CI -9% to +1%); loss time ×0.997, p 0.91 | 773 fates differ (404 / 369), p 0.22; losses -3% (95% CI -8% to +2%); loss time ×1.000, p 0.92 | 746 fates differ (380 / 366), p 0.63; losses -1% (95% CI -6% to +4%); loss time ×1.001, p 0.22 |
+
+CUDA double vs CUDA single, the same 10,000 particles: 769 fates differ (395
+/ 374), p 0.47; losses -2% (95% CI -7% to +3%); loss time ×0.999, p 0.081.
+
+Reference: the first 10,000 particles of
+`gpu_boozer_finitebeta_tracing_particle_data.csv` (sha256 `b183ebc68e74`),
+upstream firm3d's GPU examples on NERSC Perlmutter (NVIDIA A100 80 GB,
+FIRM3D_GPU_BENCHMARK=1, 100,000 alphas), firm3d branch full-orbit at
+15b55288, each traced in double and in single precision.
+<!-- /make_plots:reference -->
+
+Upstream's data are not in this repository, so only the maintainer can
+regenerate this comparison; `references/perlmutter-a100.yaml` says
+which run it is.

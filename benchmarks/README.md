@@ -173,6 +173,7 @@ No GitHub account? Zip the run folders and send them to the maintainer.
 | `make_plots.py` | figures and page tables from every run |
 | `plot_common.py`, `plots_conservation.py` | plotting by kind |
 | `physics_check.py` | marker-by-marker loss comparison |
+| `references/`, `reference_runs.py` | runs of other codes (upstream's CUDA) that pages compare with, marker by marker; their data stay off the repository |
 | `results/<benchmark>/` | one folder per run |
 | `results/archive/` | runs never plotted; each folder's README says why |
 

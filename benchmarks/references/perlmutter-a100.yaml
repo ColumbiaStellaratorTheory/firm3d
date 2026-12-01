@@ -1,0 +1,19 @@
+# A run of another code that loss benchmarks are compared with, particle by
+# particle (reference_runs.py): what it was, where its data lie, and which of
+# its files holds the traces of which benchmark. The file's name is the run's.
+#
+# The data are not in the repository: they are not ours to publish, so they
+# stay on the maintainer's machine for now. Where they are missing,
+# make_plots.py warns and leaves each page's comparison as last written.
+
+# what the pages call the code, before "double" or "single"
+label: CUDA
+description: >-
+  upstream firm3d's GPU examples on NERSC Perlmutter (NVIDIA A100 80 GB,
+  FIRM3D_GPU_BENCHMARK=1, 100,000 alphas), firm3d branch full-orbit at
+  15b55288, each traced in double and in single precision
+data_dir: ~/Datasets/FIRM3D_GPU_Benchmark_results
+# benchmark -> the run's per-particle CSV for that benchmark's workload
+particle_data:
+  upstream-boozer-vacuum: gpu_boozer_vacuum_tracing_particle_data.csv
+  upstream-boozer-finitebeta: gpu_boozer_finitebeta_tracing_particle_data.csv
