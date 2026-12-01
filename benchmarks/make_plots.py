@@ -240,8 +240,13 @@ def reference_table(
 
 
 def final_states(run: Run, leg: str) -> np.ndarray:
-    """(nparticles, 5) validation final states of leg "cpu" or "metal"."""
-    return np.load(bc.final_states_path(run.folder / f"{leg}.json"))["final_states"]
+    """(nparticles, 5) validation final states of leg "cpu" or "metal".
+
+    CPU legs traced under shear Alfven waves before 2026-12-01 also filed the
+    perturbed integrator's time state as a sixth column, column 0 to rounding.
+    """
+    states = np.load(bc.final_states_path(run.folder / f"{leg}.json"))["final_states"]
+    return states[:, :5]
 
 
 def physics_checks(

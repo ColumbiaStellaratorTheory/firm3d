@@ -100,7 +100,9 @@ def make_tracer(
             mode=mode,
             forget_exact_path=True,
         )
-        return res_tys
+        # The perturbed integrator carries time as a fifth state, which it
+        # appends as a sixth column; keep (t, s, theta, zeta, vpar).
+        return [ty[:, :5] for ty in res_tys]
 
     return trace_waves
 
