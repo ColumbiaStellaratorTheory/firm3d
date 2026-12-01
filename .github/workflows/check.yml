@@ -26,7 +26,7 @@ jobs:
             libnetcdf-dev libhdf5-dev libnetcdf-c++4-dev libgsl-dev \
             nlohmann-json3-dev pkg-config
 
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.1
         with:
           enable-cache: true
 
