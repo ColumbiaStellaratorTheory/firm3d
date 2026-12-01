@@ -1,0 +1,58 @@
+# The fork's own checks: the same list as local verification, scoped as the
+# configs scope it (pyrightconfig.json, .markdownlint-cli2.jsonc). Upstream's
+# ci.yml stays as upstream wrote it so merges from upstream stay clean.
+#
+# Metal needs Apple GPU hardware, which hosted runners do not expose, so
+# tests/field/test_metal.py skips here; the benchmark tooling tests run.
+name: Check
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build libboost-all-dev libopenmpi-dev \
+            libnetcdf-dev libhdf5-dev libnetcdf-c++4-dev libgsl-dev \
+            nlohmann-json3-dev pkg-config
+
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Build and install firm3d with the dev extras
+        run: uv sync --locked --extra dev --python 3.12
+        env:
+          NETCDF_DIR: /usr
+          HDF5_DIR: /usr
+          GSL_DIR: /usr
+
+      - name: Lockfile matches pyproject.toml
+        run: uv lock --check
+
+      - name: Ruff format
+        run: uv run --no-sync ruff format --check .
+
+      - name: Ruff lint
+        run: uv run --no-sync ruff check .
+
+      # simsopt is not a declared dependency; test_metal.py's type
+      # annotations need it.
+      - name: Pyright
+        run: uv run --no-sync --with simsopt==1.11.1 pyright
+
+      - name: Tests
+        run: uv run --no-sync pytest tests/benchmarks tests/field/test_metal.py
+
+      - name: Markdown
+        run: npx --yes markdownlint-cli2 "**/*.md"
