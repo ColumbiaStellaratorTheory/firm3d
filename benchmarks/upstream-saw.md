@@ -26,7 +26,7 @@ run, parallel speeds to the last bit.
 <!-- make_plots:summary -->
 | Machine | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 553.0 s / 28.2 s | 19.6× | 1090.8 s / 54.1 s | 20.2× | 1220 / 1231 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 586.8 s / 13.4 s | 43.7× | 1154.8 s / 24.7 s | 46.8× | 1220 / 1233 |
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-saw/scaling.png)
@@ -46,7 +46,7 @@ run, parallel speeds to the last bit.
 <!-- make_plots:physics -->
 | Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
 | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 899 fates differ (444 / 455), p 0.74; losses +1% (95% CI -4% to +6%); loss time ×1.001, p 0.16 | reference | reference |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 921 fates differ (454 / 467), p 0.69; losses +1% (95% CI -4% to +6%); loss time ×1.001, p 0.8 | reference | reference |
 <!-- /make_plots:physics -->
 
 The comparisons are those described on the
@@ -83,7 +83,7 @@ disagreement, the scale to read the others against.
 <!-- make_plots:reference -->
 | Machine | CUDA double vs CPU | CUDA double vs GPU | CUDA single vs GPU |
 | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 928 fates differ (464 / 464), p 1; losses +0% (95% CI -5% to +5%); loss time ×1.000, p 0.48 | 893 fates differ (441 / 452), p 0.74; losses +1% (95% CI -4% to +6%); loss time ×1.000, p 0.44 | 910 fates differ (453 / 457), p 0.92; losses +0% (95% CI -5% to +5%); loss time ×1.000, p 0.47 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 928 fates differ (464 / 464), p 1; losses +0% (95% CI -5% to +5%); loss time ×1.000, p 0.48 | 937 fates differ (462 / 475), p 0.7; losses +1% (95% CI -4% to +6%); loss time ×1.000, p 0.15 | 886 fates differ (440 / 446), p 0.87; losses +0% (95% CI -4% to +5%); loss time ×1.000, p 0.11 |
 
 CUDA double vs CUDA single, the same 10,000 particles: 919 fates differ (456
 / 463), p 0.84; losses +1% (95% CI -4% to +6%); loss time ×1.000, p 0.017.

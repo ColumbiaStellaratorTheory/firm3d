@@ -15,7 +15,7 @@ first benchmark's page.
 <!-- make_plots:summary -->
 | Machine | CPU ranks | 10,000 × 1 ms: CPU / GPU | Speedup | 5,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 30.6 s / 3.5 s | 8.7× | 151.5 s / 19.1 s | 7.9× | 43 / 42 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 32.8 s / 2.3 s | 14.2× | 162.8 s / 12.7 s | 12.8× | 43 / 48 |
 | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 | 36.1 s / 4.0 s | 9.1× | 181.4 s / 21.7 s | 8.4× | 43 / 47 |
 <!-- /make_plots:summary -->
 
@@ -36,8 +36,8 @@ first benchmark's page.
 <!-- make_plots:physics -->
 | Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
 | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 7 fates differ (4 / 3), p 1; losses -2% (95% CI -13% to +10%); loss time ×1.002, p 0.027 | reference | reference |
-| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 fates differ (3 / 7), p 0.34; losses +9% (95% CI -7% to +20%); loss time ×1.002, p 0.0026 | 13 fates differ (4 / 9), p 0.27; losses +12% (95% CI -7% to +25%); loss time ×1.000, p 0.55 | identical |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 7 fates differ (1 / 6), p 0.12; losses +12% (95% CI -3% to +16%); loss time ×1.001, p 0.38 | reference | reference |
+| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 fates differ (3 / 7), p 0.34; losses +9% (95% CI -7% to +20%); loss time ×1.002, p 0.0026 | 9 fates differ (5 / 4), p 1; losses -2% (95% CI -14% to +11%); loss time ×1.000, p 0.96 | identical |
 <!-- /make_plots:physics -->
 
 The comparisons are those described on the

@@ -15,7 +15,7 @@ those on the first benchmark's page.
 <!-- make_plots:summary -->
 | Machine | CPU ranks | Best median drift, CPU | Best median drift, GPU | Tracing to the GPU's best, CPU / GPU | Speedup | With field builds |
 | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 1.7e-07 (64³, tol 1e-10) | 1.9e-06 (32³, tol 1e-8) | 3.35 s (16³, tol 1e-8) / 0.56 s (32³, tol 1e-8) | 6.0× | 1.0× |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 1.7e-07 (64³, tol 1e-10) | 1.9e-06 (32³, tol 1e-8) | 3.54 s (32³, tol 1e-8) / 0.37 s (32³, tol 1e-8) | 9.6× | 1.1× |
 | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 | 1.7e-07 (64³, tol 1e-10) | 1.9e-06 (32³, tol 1e-8) | 4.10 s (32³, tol 1e-8) / 0.67 s (32³, tol 1e-8) | 6.2× | 0.8× |
 <!-- /make_plots:summary -->
 
@@ -34,7 +34,7 @@ time.*
 | Machine | GPU drifts vs reference GPU | CPU drifts vs reference CPU |
 | --- | --- | --- |
 | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | reference | reference |
-| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | median ratio ×1.000, p 0.00052 | identical |
+| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | median ratio ×1.000, p 0.0024 | identical |
 <!-- /make_plots:agreement -->
 
 The comparison is the one described on the
