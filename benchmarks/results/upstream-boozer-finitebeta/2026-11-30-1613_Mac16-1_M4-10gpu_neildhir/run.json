@@ -1,0 +1,137 @@
+{
+  "benchmark": "upstream-boozer-finitebeta",
+  "kind": "loss",
+  "run_id": "2026-11-30-1613_Mac16-1_M4-10gpu_neildhir",
+  "created": "2026-11-30T16:13:05-08:00",
+  "tag": "neildhir",
+  "machine": {
+    "model_name": "MacBook Pro",
+    "model_identifier": "Mac16,1",
+    "chip": "Apple M4",
+    "cpu_cores": 10,
+    "cpu_performance_cores": 4,
+    "cpu_efficiency_cores": 6,
+    "gpu_cores": 10,
+    "memory_gb": 16,
+    "macos": "27.2.1",
+    "macos_build": "26B131"
+  },
+  "mpi_ranks": 10,
+  "conditions_at_launch": {
+    "power_source": "AC Power",
+    "low_power_mode": false,
+    "thermal_state": "nominal",
+    "load_average": 26.17236328125
+  },
+  "legs": {
+    "cpu": {
+      "conditions_before": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 18.47607421875
+      },
+      "conditions_after": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 21.884765625
+      },
+      "duration_s": 1127.6094982624054
+    },
+    "metal": {
+      "conditions_before": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 10.9375
+      },
+      "conditions_after": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 5.66357421875
+      },
+      "duration_s": 63.65886402130127
+    }
+  },
+  "fingerprints": {
+    "config": "62ad9d48320cf187dc4b17e4a9e5585fb6b5499e5aeafa84ce96197abcd076e0",
+    "equilibrium": "db75a8ee4992d38d5345d2ab3eaa910ace908f6afbd206ec45f5c33436f5deab",
+    "metal_sources": "3b92ad1c9c3b6ef969db3cc05f9f0f3c0148138827dd00e80237197d4bd45ac3"
+  },
+  "software": {
+    "commit": "20a0defeffcaa96446873eed7add68285689fec0",
+    "dirty": false,
+    "python": "3.12.14",
+    "mpi": "mpiexec (Open MPI) 5.0.11"
+  },
+  "config": {
+    "kind": "loss",
+    "description": "fusion-birth alphas, ARIES-CS finite-beta field (upstream's example)",
+    "glance_title": "Upstream Boozer finite-beta",
+    "boozmn_file": "../examples/inputs/boozmn_ariescs_low_res.nc",
+    "enforce_vacuum": false,
+    "gpu_table_from": "radial_interpolant",
+    "particle": {
+      "mass_kg": 6.644657345e-27,
+      "charge_C": 3.204353268e-19,
+      "energy_J": 5.639661751679999e-13
+    },
+    "interpolation": {
+      "resolution": 15,
+      "degree": 3
+    },
+    "tracing": {
+      "tmax_s": 0.01,
+      "tol": 1e-06
+    },
+    "scaling_nparticles": [
+      100,
+      500,
+      1000,
+      5000
+    ],
+    "validation": {
+      "nparticles": 10000,
+      "tmax_s": 0.01,
+      "tmin_s": 1e-05
+    },
+    "seed": 1
+  },
+  "sanity": {
+    "passed": true,
+    "checks": [
+      {
+        "workload": "100 x 0.01 s",
+        "n_lost_cpu": 8,
+        "n_lost_metal": 7,
+        "passed": true
+      },
+      {
+        "workload": "500 x 0.01 s",
+        "n_lost_cpu": 50,
+        "n_lost_metal": 41,
+        "passed": true
+      },
+      {
+        "workload": "1000 x 0.01 s",
+        "n_lost_cpu": 100,
+        "n_lost_metal": 96,
+        "passed": true
+      },
+      {
+        "workload": "5000 x 0.01 s",
+        "n_lost_cpu": 524,
+        "n_lost_metal": 517,
+        "passed": true
+      },
+      {
+        "workload": "10000 x 0.01 s (validation)",
+        "n_lost_cpu": 1071,
+        "n_lost_metal": 1077,
+        "passed": true
+      }
+    ]
+  }
+}
