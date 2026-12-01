@@ -15,7 +15,7 @@
 kind: loss # selects the leg scripts, sanity check, and plots
 
 description: fusion-birth alphas, ARIES-CS no-K field with shear Alfven waves (upstream's example) # plot subtitle
-glance_title: Upstream SAW no-K # heads this benchmark's README at-a-glance columns
+glance_title: Upstream SAW no-K # names this benchmark's rows in the README at-a-glance table
 
 boozmn_file: ../examples/inputs/boozmn_ariescs_low_res.nc # relative to this directory; run from here
 enforce_vacuum: false # keep the finite-beta terms ...

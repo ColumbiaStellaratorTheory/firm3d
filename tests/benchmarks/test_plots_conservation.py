@@ -59,8 +59,9 @@ class TestAtGpuBest(unittest.TestCase):
         cmp = pcons.at_gpu_best(conservation_run(cpu, self.gpu))
         self.assertIsNone(cmp.cpu)
         self.assertIsNone(cmp.speedup)
-        columns = pcons.glance_columns(cmp, "10")
-        self.assertIn("—", columns.values())
+        speedup, physics = pcons.glance_cells(cmp, "10")
+        self.assertEqual(speedup, "—")
+        self.assertIn("best median drift", physics)
 
 
 class TestCpuRanks(unittest.TestCase):
@@ -81,9 +82,7 @@ class TestCpuRanks(unittest.TestCase):
         gpu = [cell(32, 1e-8, 0.8, 2e-6)]
         cmp = pcons.at_gpu_best(conservation_run([cell(16, 1e-8, 3.0, 1e-6)], gpu))
         speedups = [
-            pcons.glance_columns(cmp, ranks)[
-                "Conservation: speedup at the GPU's best (with builds)"
-            ]
+            pcons.glance_cells(cmp, ranks)[0]
             for ranks in ("10", "5 of 8 cores, memory-capped")
         ]
         self.assertNotIn("CPU on", speedups[0])

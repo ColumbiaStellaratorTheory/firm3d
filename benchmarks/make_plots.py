@@ -88,7 +88,8 @@ def main(names: list[str]) -> None:
             tables = plots_conservation.plot(series, cfg, outdir)
         else:
             tables = plot_loss(series, cfg, outdir, bench_dir.name)
-        headlines.append(tables.headline)
+        title = f"[{tables.glance_title}]({bench_dir.name}.md)"
+        headlines.append((title, tables.headline))
         print(f"{bench_dir.name}: {len(series)} machine(s) -> {outdir}\n")
         for table in tables.page.values():
             print(f"{table}\n")
@@ -138,32 +139,26 @@ def fill_page(path: Path, tables: dict[str, str]) -> None:
     path.write_text(text)
 
 
-def glance_table(headlines: list[dict[tuple[str | int, ...], Headline]]) -> str:
-    """Markdown table: one row per machine, headline columns of every benchmark.
+GLANCE_HEADER = (
+    "| Benchmark | Machine | Speedup, GPU over CPU | Physics, GPU against CPU |"
+)
 
-    Machines are ordered by their first run of any benchmark and named as in
-    their latest, since a label carries the macOS version, which can change
-    between benchmarks; a machine that has not run a benchmark shows "—" in
-    its columns.
+
+def glance_table(
+    benchmarks: list[tuple[str, dict[tuple[str | int, ...], Headline]]],
+) -> str:
+    """Markdown table: one row per benchmark and machine.
+
+    Each benchmark contributes its title and, per machine, a speedup and a
+    physics cell that say what they measure, so a new benchmark adds rows
+    rather than columns. Benchmarks keep the order given; within one, the
+    machines follow their first run of it, each named as the run its numbers
+    come from names it.
     """
-    columns: list[str] = []
-    rows: dict[tuple[str | int, ...], list[Headline]] = {}
-    for benchmark in headlines:
-        for key, h in benchmark.items():
-            rows.setdefault(key, []).append(h)
-            columns += [c for c in h.columns if c not in columns]
-    lines = [
-        "| Machine | " + " | ".join(columns) + " |",
-        "| --- " * (len(columns) + 1) + "|",
-    ]
-    for entries in sorted(rows.values(), key=lambda e: min(h.first_run for h in e)):
-        cells = {c: v for h in entries for c, v in h.columns.items()}
-        latest = max(entries, key=lambda h: h.run_created)
-        lines.append(
-            f"| {latest.label} | "
-            + " | ".join(cells.get(c, "—") for c in columns)
-            + " |"
-        )
+    lines = [GLANCE_HEADER, "| --- | --- | --- | --- |"]
+    for title, rows in benchmarks:
+        for h in sorted(rows.values(), key=lambda h: h.first_run):
+            lines.append(f"| {title} | {h.label} | {h.speedup} | {h.physics} |")
     return "\n".join(lines)
 
 
@@ -189,34 +184,32 @@ def plot_loss(
     return Tables(
         page=page,
         headline=dict(
-            headline(s, loss_glance_columns(s, check, cfg))
+            headline(s, *loss_glance_cells(s, check, cfg))
             for s, check in zip(series, checks, strict=True)
         ),
+        glance_title=cfg.get("glance_title", "Alpha losses"),
     )
 
 
-def loss_glance_columns(
+def loss_glance_cells(
     s: Series, check: phys.MachineCheck, cfg: dict[str, Any]
-) -> dict[str, str]:
-    """A machine's loss-benchmark columns of the at-a-glance table.
+) -> tuple[str, str]:
+    """A machine's speedup and physics cells of a loss benchmark's glance row.
 
-    The columns are titled by the config's ``glance_title``, so that two loss
-    benchmarks get columns of their own; configs written before the key
-    existed are titled "Alpha losses".
+    The speedup is the validation ensemble's, which the cell names; the
+    physics is the GPU's change in markers lost against the CPU, with its
+    95% interval. The row's title is the config's ``glance_title`` ("Alpha
+    losses" for configs written before the key existed).
     """
-    title = cfg.get("glance_title", "Alpha losses")
     val = cfg["validation"]
     v_cpu, v_gpu = s.run.cpu["validation"], s.run.metal["validation"]
     b = check.backends
     lo, hi = b.loss_change_ci
-    return {
-        f"{title}: speedup, {val['nparticles']:,} × {val['tmax_s'] * 1e3:g} ms": (
-            f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}×"
-        ),
-        f"{title}: GPU vs CPU markers lost (95% CI)": (
-            f"{b.loss_change:+.0%} ({lo:+.0%} to {hi:+.0%})"
-        ),
-    }
+    workload = f"{val['nparticles']:,} × {val['tmax_s'] * 1e3:g} ms"
+    return (
+        f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}× ({workload})",
+        f"markers lost {b.loss_change:+.0%} (95% CI {lo:+.0%} to {hi:+.0%})",
+    )
 
 
 def reference_table(

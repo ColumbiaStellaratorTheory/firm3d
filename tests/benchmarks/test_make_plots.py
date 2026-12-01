@@ -76,34 +76,32 @@ class TestDefaultBenchmarks(unittest.TestCase):
 
 
 class TestGlanceTable(unittest.TestCase):
-    def test_rows_by_first_run_and_dashes_for_missing_benchmarks(self) -> None:
-        early = datetime.fromisoformat("2026-11-01T10:00:00+00:00")
-        late = datetime.fromisoformat("2026-11-03T10:00:00+00:00")
-        loss: dict[tuple[str | int, ...], Headline] = {
-            ("a",): Headline(late, "Mac A", {"Loss": "6.7×"}, late)
-        }
-        conservation: dict[tuple[str | int, ...], Headline] = {
-            ("a",): Headline(late, "Mac A", {"Drift": "2e-6"}, late),
-            ("b",): Headline(early, "Mac B", {"Drift": "3e-6"}, early),
-        }
-        lines = mp.glance_table([loss, conservation]).splitlines()
-        self.assertEqual(lines[0], "| Machine | Loss | Drift |")
-        self.assertEqual(lines[2], "| Mac B | — | 3e-6 |")
-        self.assertEqual(lines[3], "| Mac A | 6.7× | 2e-6 |")
-        self.assertEqual(len(lines), 4)  # a bare table, no markdownlint comments
+    EARLY = datetime.fromisoformat("2026-11-01T10:00:00+00:00")
+    LATE = datetime.fromisoformat("2026-11-03T10:00:00+00:00")
 
-    def test_row_named_as_in_the_latest_run(self) -> None:
-        # the label carries the macOS version, upgraded between the two runs
-        early = datetime.fromisoformat("2026-11-01T10:00:00+00:00")
-        late = datetime.fromisoformat("2026-11-03T10:00:00+00:00")
+    def test_one_row_per_benchmark_and_machine(self) -> None:
         loss: dict[tuple[str | int, ...], Headline] = {
-            ("a",): Headline(early, "Mac A · macOS 26", {"Loss": "6.7×"}, early)
+            ("a",): Headline(self.LATE, "Mac A", "6.7×", "lost +1%")
         }
         conservation: dict[tuple[str | int, ...], Headline] = {
-            ("a",): Headline(early, "Mac A · macOS 27", {"Drift": "2e-6"}, late)
+            ("a",): Headline(self.LATE, "Mac A", "5.0×", "drift 2e-6"),
+            ("b",): Headline(self.EARLY, "Mac B", "4.0×", "drift 3e-6"),
         }
-        lines = mp.glance_table([loss, conservation]).splitlines()
-        self.assertEqual(lines[2], "| Mac A · macOS 27 | 6.7× | 2e-6 |")
+        lines = mp.glance_table([("Loss", loss), ("Cons", conservation)]).splitlines()
+        self.assertEqual(lines[0], mp.GLANCE_HEADER)
+        # benchmarks in the order given; within one, machines by first run
+        self.assertEqual(lines[2], "| Loss | Mac A | 6.7× | lost +1% |")
+        self.assertEqual(lines[3], "| Cons | Mac B | 4.0× | drift 3e-6 |")
+        self.assertEqual(lines[4], "| Cons | Mac A | 5.0× | drift 2e-6 |")
+        self.assertEqual(len(lines), 5)  # a bare table: no blank cells, no comments
+
+    def test_a_new_benchmark_adds_rows_not_columns(self) -> None:
+        rows: dict[tuple[str | int, ...], Headline] = {
+            ("a",): Headline(self.EARLY, "Mac A", "6.7×", "lost +1%")
+        }
+        lines = mp.glance_table([(f"B{i}", rows) for i in range(6)]).splitlines()
+        self.assertEqual(len(lines), 2 + 6)
+        self.assertTrue(all(line.count("|") == 5 for line in lines))
 
 
 class TestEndToEnd(unittest.TestCase):
@@ -180,9 +178,10 @@ class TestEndToEnd(unittest.TestCase):
         cons_page = (self.root / "cons-bench.md").read_text()
         self.assertIn("identical", cons_page)  # same synthetic drifts on both machines
         glance = (self.root / "README.md").read_text()
-        self.assertIn("Alpha losses: speedup", glance)
-        self.assertIn("Conservation: best median drift", glance)
-        self.assertEqual(glance.count("| MacBook"), 2)
+        self.assertIn("| [Alpha losses](loss-bench.md) | MacBook", glance)
+        self.assertIn("| [Conservation](cons-bench.md) | MacBook", glance)
+        self.assertIn("best median drift", glance)
+        self.assertEqual(glance.count("| MacBook"), 4)  # 2 benchmarks x 2 machines
         self.assertEqual(glance.count("memory-capped"), 1)  # only the capped Mac
 
     def test_biased_gpu_is_not_graded(self) -> None:
@@ -190,9 +189,9 @@ class TestEndToEnd(unittest.TestCase):
 
 
 class TestTwoLossBenchmarks(unittest.TestCase):
-    """Each loss benchmark gets at-a-glance columns of its own."""
+    """Each loss benchmark gets at-a-glance rows of its own, named by its title."""
 
-    def test_glance_titles_keep_their_columns_apart(self) -> None:
+    def test_glance_titles_name_their_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             results = root / "results"
@@ -212,10 +211,10 @@ class TestTwoLossBenchmarks(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 mp.main([])
-            header = (root / "README.md").read_text().splitlines()[1]
-        self.assertIn("| Alpha losses: speedup", header)
-        self.assertIn("| Upstream losses: speedup", header)
-        self.assertEqual(header.count("markers lost"), 2)
+            glance = (root / "README.md").read_text()
+        self.assertIn("| [Alpha losses](untitled.md) |", glance)
+        self.assertIn("| [Upstream losses](titled.md) |", glance)
+        self.assertEqual(glance.count("markers lost"), 2)
 
 
 if __name__ == "__main__":

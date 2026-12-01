@@ -9,18 +9,24 @@ from every contributor's Mac are filed here and plotted together.
 ## At a glance
 
 <!-- make_plots:at-a-glance -->
-| Machine | Alpha losses: speedup, 5,000 × 10 ms | Alpha losses: GPU vs CPU markers lost (95% CI) | Conservation: best median drift, CPU / GPU | Conservation: speedup at the GPU's best (with builds) | Upstream Boozer finite-beta: speedup, 10,000 × 10 ms | Upstream Boozer finite-beta: GPU vs CPU markers lost (95% CI) | Upstream Boozer vacuum: speedup, 10,000 × 10 ms | Upstream Boozer vacuum: GPU vs CPU markers lost (95% CI) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 8.2× | -2% (-13% to +10%) | 1.7e-07 / 1.9e-06 | 6.3× (1.0×) | 19.1× | +1% (-5% to +6%) | 25.7× | -1% (-6% to +5%) |
-| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 8.4× | +9% (-7% to +20%) | 1.7e-07 / 1.9e-06 | 6.2× (0.8×) | — | — | — | — |
+| Benchmark | Machine | Speedup, GPU over CPU | Physics, GPU against CPU |
+| --- | --- | --- | --- |
+| [Alpha losses](alpha-loss-wistell-a-v2.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 8.2× (5,000 × 10 ms) | markers lost -2% (95% CI -13% to +10%) |
+| [Alpha losses](alpha-loss-wistell-a-v2.md) | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 8.4× (5,000 × 10 ms) | markers lost +9% (95% CI -7% to +20%) |
+| [Conservation](conservation-qh-v2.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 6.3× at the GPU's best (1.0× with builds) | best median drift 1.7e-07 CPU, 1.9e-06 GPU |
+| [Conservation](conservation-qh-v2.md) | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 6.2× at the GPU's best (0.8× with builds) | best median drift 1.7e-07 CPU, 1.9e-06 GPU |
+| [Upstream Boozer finite-beta](upstream-boozer-finitebeta.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 19.1× (10,000 × 10 ms) | markers lost +1% (95% CI -5% to +6%) |
+| [Upstream Boozer vacuum](upstream-boozer-vacuum.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 25.7× (10,000 × 10 ms) | markers lost -1% (95% CI -6% to +5%) |
 <!-- /make_plots:at-a-glance -->
 
-Speedups are wall-time ratios, CPU (MPI, one rank per physical core) over
-GPU; a CPU leg capped below that by memory is marked, since fewer ranks
-flatter the GPU. The loss
-interval is the 95% range of the GPU's change in markers lost, relative
-to the CPU. Drift is the change of a conserved momentum, normalised as on
-the [conservation page](conservation-qh.md); "with builds" charges each
+One row per benchmark and machine. Speedups are wall-time ratios, CPU (MPI,
+one rank per physical core) over GPU, for the workload in brackets; a CPU
+leg capped below that by memory is marked, since fewer ranks flatter the
+GPU. For the loss benchmarks, the physics is the GPU's change in markers
+lost relative to the CPU, with its 95% interval; their pages compare the
+markers one by one. For conservation, it is each backend's best median
+drift of a conserved momentum, normalised as on the
+[conservation page](conservation-qh.md); "with builds" charges each
 backend's one-off field build to a single trace, the worst case.
 
 ## Benchmarks

@@ -72,12 +72,12 @@ class Series:
 
 @dataclass(frozen=True)
 class Headline:
-    """One machine's at-a-glance numbers from one benchmark."""
+    """One machine's row of one benchmark in the at-a-glance table."""
 
-    first_run: datetime  # of the machine: orders the at-a-glance table
-    label: str
-    columns: dict[str, str]  # column title -> cell
-    run_created: datetime  # of the run the numbers come from
+    first_run: datetime  # of the machine on this benchmark: orders its rows
+    label: str  # the machine, as the run the numbers come from names it
+    speedup: str  # the speedup cell, saying what was timed
+    physics: str  # the physics cell, saying what was compared
 
 
 @dataclass(frozen=True)
@@ -86,17 +86,19 @@ class Tables:
 
     ``page`` maps a marker name in <benchmark>.md to the Markdown table that
     belongs between its markers; ``headline`` holds, per machine (keyed by
-    Run.machine_key), its columns of the at-a-glance table in README.md.
+    Run.machine_key), its row of the at-a-glance table in README.md, whose
+    rows ``glance_title`` names.
     """
 
     page: dict[str, str]
     headline: dict[tuple[str | int, ...], Headline]
+    glance_title: str
 
 
-def headline(series: Series, columns: dict[str, str]) -> tuple[tuple, Headline]:
-    """One machine's at-a-glance entry, keyed for Tables.headline."""
+def headline(series: Series, speedup: str, physics: str) -> tuple[tuple, Headline]:
+    """One machine's at-a-glance row, keyed for Tables.headline."""
     return series.run.machine_key, Headline(
-        series.first_run, series.label, columns, series.run.created
+        series.first_run, series.label, speedup, physics
     )
 
 

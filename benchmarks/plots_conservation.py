@@ -12,7 +12,7 @@ Writes to plots/<benchmark>/:
 Returns the tables for conservation-qh.md (each machine's best accuracy per
 backend and the speedup at the GPU's best accuracy; how each machine's
 per-marker drifts compare with the first, reference, machine's) and each
-machine's at-a-glance columns for README.md.
+machine's at-a-glance row for README.md.
 """
 
 from dataclasses import dataclass
@@ -76,15 +76,16 @@ class AtGpuBest:
 
 
 def plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> Tables:
-    """Both figures, the page's tables, and the at-a-glance columns."""
+    """Both figures, the page's tables, and the at-a-glance rows."""
     drift_vs_tolerance_plot(series, cfg, outdir)
     work_precision_plot(series, cfg, outdir)
     return Tables(
         page={"summary": summary_table(series), "agreement": agreement_table(series)},
         headline=dict(
-            headline(s, glance_columns(at_gpu_best(s.run), cpu_ranks(s.run)))
+            headline(s, *glance_cells(at_gpu_best(s.run), cpu_ranks(s.run)))
             for s in series
         ),
+        glance_title=cfg.get("glance_title", "Conservation"),
     )
 
 
@@ -99,24 +100,29 @@ def at_gpu_best(run: Run) -> AtGpuBest:
     return AtGpuBest(best_cell(cpu), best_gpu, fastest_reaching(cpu, target), fast_gpu)
 
 
-def glance_columns(cmp: AtGpuBest, ranks: str) -> dict[str, str]:
-    """A machine's conservation columns of the at-a-glance table.
+def glance_cells(cmp: AtGpuBest, ranks: str) -> tuple[str, str]:
+    """A machine's speedup and physics cells of a conservation glance row.
 
-    A speedup against a memory-capped CPU leg (see cpu_ranks) says so,
-    since fewer CPU ranks flatter the GPU.
+    The speedup is at the GPU's best accuracy, also with each backend's
+    field build charged to one trace; "—" when the CPU never reaches that
+    accuracy. A speedup against a memory-capped CPU leg (see cpu_ranks) says
+    so, since fewer CPU ranks flatter the GPU. The physics is each backend's
+    best median drift.
     """
     if cmp.speedup is None or cmp.speedup_with_builds is None:
         speedup = "—"
     else:
-        speedup = f"{cmp.speedup:.1f}× ({cmp.speedup_with_builds:.1f}×)"
+        speedup = (
+            f"{cmp.speedup:.1f}× at the GPU's best "
+            f"({cmp.speedup_with_builds:.1f}× with builds)"
+        )
         if ranks.endswith("memory-capped"):
             speedup += f", CPU on {ranks}"
-    return {
-        "Conservation: best median drift, CPU / GPU": (
-            f"{cmp.best_cpu['drift']['p50']:.1e} / {cmp.best_gpu['drift']['p50']:.1e}"
-        ),
-        "Conservation: speedup at the GPU's best (with builds)": speedup,
-    }
+    physics = (
+        f"best median drift {cmp.best_cpu['drift']['p50']:.1e} CPU, "
+        f"{cmp.best_gpu['drift']['p50']:.1e} GPU"
+    )
+    return speedup, physics
 
 
 def drift_vs_tolerance_plot(

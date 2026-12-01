@@ -14,7 +14,7 @@
 kind: loss # selects the leg scripts, sanity check, and plots
 
 description: fusion-birth alphas, ARIES-CS vacuum field (upstream's example) # plot subtitle
-glance_title: Upstream Boozer vacuum # heads this benchmark's README at-a-glance columns
+glance_title: Upstream Boozer vacuum # names this benchmark's rows in the README at-a-glance table
 
 boozmn_file: ../examples/inputs/boozmn_ariescs_low_res.nc # relative to this directory; run from here
 enforce_vacuum: true # trace the vacuum (gc_vac) equations, as the example does

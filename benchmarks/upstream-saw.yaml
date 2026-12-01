@@ -14,7 +14,7 @@
 kind: loss # selects the leg scripts, sanity check, and plots
 
 description: fusion-birth alphas, ATEN vacuum field with shear Alfven waves (upstream's example) # plot subtitle
-glance_title: Upstream SAW # heads this benchmark's README at-a-glance columns
+glance_title: Upstream SAW # names this benchmark's rows in the README at-a-glance table
 
 boozmn_file: ../examples/inputs/boozmn_aten_rescaled.nc # relative to this directory; run from here
 enforce_vacuum: true # the vacuum equations (CPU mode gc_vac, Metal's vacuum wave kernel), as the example
