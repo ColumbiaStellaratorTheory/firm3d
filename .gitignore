@@ -74,3 +74,6 @@ src/firm3d/_version.py
 examples/**/particle_data.csv
 examples/**/*_results.json
 examples/**/trajectories.h5
+
+# booz_xform output that upstream tests write into the working directory
+/boozmn.nc
