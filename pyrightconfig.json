@@ -1,0 +1,13 @@
+{
+  "include": [
+    "benchmarks",
+    "tests/benchmarks",
+    "tests/field/test_metal.py"
+  ],
+  "extraPaths": ["benchmarks"],
+  "typeCheckingMode": "standard",
+  "pythonVersion": "3.11",
+  "reportMissingTypeStubs": false,
+  "venvPath": ".",
+  "venv": ".venv"
+}

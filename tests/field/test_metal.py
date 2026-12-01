@@ -153,8 +153,10 @@ class TestMetalTracingBoozerVacuum(unittest.TestCase):
 
     def test_interpolant(self):
         # column-scale normalized, as in CATAPULTField.test_precision; CUDA
-        # measures single-vs-double at 2e-6 to 1e-5 on an A100
-        f32 = self.field.compute_gpu_interpolant(self.stz, dtype=np.float32)
+        # measures single-vs-double at 2e-6 to 1e-5 on an A100. (The ignores
+        # here and below: pyright types upstream's unannotated dtype=np.float64
+        # parameter as float64 only, though upstream passes np.float32 too.)
+        f32 = self.field.compute_gpu_interpolant(self.stz, dtype=np.float32)  # pyright: ignore[reportArgumentType]
         self.assertEqual(f32.dtype, np.float32)
         cpu = self.field.compute_cpu_interpolant(self.stz)
         scale = np.max(np.abs(cpu), axis=0) + 1e-16
@@ -163,7 +165,10 @@ class TestMetalTracingBoozerVacuum(unittest.TestCase):
 
     def test_derivatives(self):
         f32 = self.field.compute_gpu_derivatives(
-            self.stz, self.vpar_init, self.VELOCITY, dtype=np.float32
+            self.stz,
+            self.vpar_init,
+            self.VELOCITY,
+            dtype=np.float32,  # pyright: ignore[reportArgumentType]
         )
         self.assertEqual(f32.dtype, np.float32)
         cpu = self.field.compute_cpu_derivatives(

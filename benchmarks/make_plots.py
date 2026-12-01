@@ -152,7 +152,6 @@ def glance_table(headlines: list[dict[tuple[str | int, ...], Headline]]) -> str:
             rows.setdefault(key, []).append(h)
             columns += [c for c in h.columns if c not in columns]
     lines = [
-        "<!-- markdownlint-disable MD013 -->",
         "| Machine | " + " | ".join(columns) + " |",
         "| --- " * (len(columns) + 1) + "|",
     ]
@@ -164,7 +163,6 @@ def glance_table(headlines: list[dict[tuple[str | int, ...], Headline]]) -> str:
             + " | ".join(cells.get(c, "—") for c in columns)
             + " |"
         )
-    lines.append("<!-- markdownlint-enable MD013 -->")
     return "\n".join(lines)
 
 
@@ -317,19 +315,13 @@ def gpu_machines_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -
 
 
 def summary_table(series: list[Series]) -> str:
-    """Markdown table of each machine's headline numbers.
-
-    Wrapped in markdownlint comments that lift the line-length rule: the
-    full machine labels are the point of the table and do not fit in 80
-    columns.
-    """
+    """Markdown table of each machine's headline numbers."""
     first = series[0].run
     big_cpu = first.cpu["scaling"][-1]
     val = first.cpu["validation"]
     big = f"{big_cpu['nparticles']:,} × {big_cpu['tmax_s'] * 1e3:g} ms"
     valid = f"{val['nparticles']:,} × {val['tmax_s'] * 1e3:g} ms"
     rows = [
-        "<!-- markdownlint-disable MD013 -->",
         f"| Machine | CPU ranks | {big}: CPU / GPU | Speedup "
         f"| {valid}: CPU / GPU | Speedup | Lost, CPU / GPU |",
         "| --- | --- | --- | --- | --- | --- | --- |",
@@ -345,7 +337,6 @@ def summary_table(series: list[Series]) -> str:
             f"| {c_val['wall_s'] / g_val['wall_s']:.1f}× "
             f"| {c_val['n_lost']} / {g_val['n_lost']} |"
         )
-    rows.append("<!-- markdownlint-enable MD013 -->")
     return "\n".join(rows)
 
 

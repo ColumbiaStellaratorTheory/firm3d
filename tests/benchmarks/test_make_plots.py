@@ -87,10 +87,10 @@ class TestGlanceTable(unittest.TestCase):
             ("b",): Headline(early, "Mac B", {"Drift": "3e-6"}, early),
         }
         lines = mp.glance_table([loss, conservation]).splitlines()
-        self.assertEqual(lines[1], "| Machine | Loss | Drift |")
-        self.assertEqual(lines[3], "| Mac B | — | 3e-6 |")
-        self.assertEqual(lines[4], "| Mac A | 6.7× | 2e-6 |")
-        self.assertEqual(lines[0], "<!-- markdownlint-disable MD013 -->")
+        self.assertEqual(lines[0], "| Machine | Loss | Drift |")
+        self.assertEqual(lines[2], "| Mac B | — | 3e-6 |")
+        self.assertEqual(lines[3], "| Mac A | 6.7× | 2e-6 |")
+        self.assertEqual(len(lines), 4)  # a bare table, no markdownlint comments
 
     def test_row_named_as_in_the_latest_run(self) -> None:
         # the label carries the macOS version, upgraded between the two runs
@@ -103,7 +103,7 @@ class TestGlanceTable(unittest.TestCase):
             ("a",): Headline(early, "Mac A · macOS 27", {"Drift": "2e-6"}, late)
         }
         lines = mp.glance_table([loss, conservation]).splitlines()
-        self.assertEqual(lines[3], "| Mac A · macOS 27 | 6.7× | 2e-6 |")
+        self.assertEqual(lines[2], "| Mac A · macOS 27 | 6.7× | 2e-6 |")
 
 
 class TestEndToEnd(unittest.TestCase):
@@ -212,7 +212,7 @@ class TestTwoLossBenchmarks(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 mp.main([])
-            header = (root / "README.md").read_text().splitlines()[2]
+            header = (root / "README.md").read_text().splitlines()[1]
         self.assertIn("| Alpha losses: speedup", header)
         self.assertIn("| Upstream losses: speedup", header)
         self.assertEqual(header.count("markers lost"), 2)

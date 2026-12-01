@@ -1,0 +1,19 @@
+{
+  "config": {
+    // Tables are exempt: their rows cannot be wrapped, and the benchmark
+    // pages' generated tables run far past any line limit.
+    "MD013": { "line_length": 120, "tables": false }
+  },
+  // Lint only this fork's Markdown. Upstream firm3d's pages (README, docs,
+  // paper) keep upstream's own conventions, so that merges from upstream
+  // never carry lint-only edits.
+  "ignores": [
+    ".venv/**",
+    "node_modules/**",
+    "build/**",
+    "thirdparty/**",
+    "README.md",
+    "docs/**",
+    "paper/**"
+  ]
+}

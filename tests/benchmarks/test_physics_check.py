@@ -115,7 +115,7 @@ class TestTable(unittest.TestCase):
         self.assertIn("30 fates differ (0 / 30)", other_row)
         self.assertNotIn("FAIL", text)
         self.assertNotIn("| Check |", text)
-        self.assertTrue(text.startswith("<!-- markdownlint-disable MD013 -->"))
+        self.assertTrue(text.startswith("| Machine |"))  # a bare table
 
     def test_describe_agreeing_fates(self) -> None:
         a = final_states(N, TMAX, 0.05)

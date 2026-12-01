@@ -58,12 +58,10 @@ data.
 ## Results
 
 <!-- make_plots:summary -->
-<!-- markdownlint-disable MD013 -->
 | Machine | CPU ranks | Best median drift, CPU | Best median drift, GPU | Tracing to the GPU's best, CPU / GPU | Speedup | With field builds |
 | --- | --- | --- | --- | --- | --- | --- |
 | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 1.7e-07 (64³, tol 1e-10) | 1.9e-06 (32³, tol 1e-8) | 3.43 s (16³, tol 1e-8) / 0.85 s (32³, tol 1e-8) | 4.0× | 0.9× |
 | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 | 1.7e-07 (64³, tol 1e-10) | 1.9e-06 (32³, tol 1e-8) | 4.54 s (32³, tol 1e-8) / 0.92 s (32³, tol 1e-8) | 4.9× | 0.9× |
-<!-- markdownlint-enable MD013 -->
 <!-- /make_plots:summary -->
 
 On the M4:
@@ -117,12 +115,10 @@ bitwise identical between them.
 ## Agreement across machines
 
 <!-- make_plots:agreement -->
-<!-- markdownlint-disable MD013 -->
 | Machine | GPU drifts vs reference GPU | CPU drifts vs reference CPU |
 | --- | --- | --- |
 | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | reference | reference |
 | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | median ratio ×1.000, p 0.00032 | identical |
-<!-- markdownlint-enable MD013 -->
 <!-- /make_plots:agreement -->
 
 Every machine traces the same markers, so its per-marker drifts can be

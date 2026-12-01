@@ -199,11 +199,9 @@ def table(labels: list[str], checks: list[MachineCheck]) -> str:
     McNemar's p, the relative change in markers lost (second against
     first) with its CONFIDENCE interval, and the median loss-time ratio
     (second / first) of markers lost in both with the Wilcoxon signed-rank
-    p. Wrapped in markdownlint comments lifting the line-length rule: the
-    full machine labels do not fit in 80 columns.
+    p.
     """
     rows = [
-        "<!-- markdownlint-disable MD013 -->",
         "| Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |",
         "| --- | --- | --- | --- |",
     ]
@@ -213,7 +211,6 @@ def table(labels: list[str], checks: list[MachineCheck]) -> str:
             for c in (check.backends, check.gpu_vs_reference, check.cpu_vs_reference)
         ]
         rows.append(f"| {label} | {' | '.join(cells)} |")
-    rows.append("<!-- markdownlint-enable MD013 -->")
     return "\n".join(rows)
 
 

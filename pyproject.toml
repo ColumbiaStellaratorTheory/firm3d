@@ -25,6 +25,7 @@ dev = [
     "mpi4py>=3.0.3",
     "pytest",
     "pytest-cov",
+    "pyright==1.1.414",
     "ruff==0.15.10"
 ]
 docs = [

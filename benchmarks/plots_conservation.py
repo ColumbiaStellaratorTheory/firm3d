@@ -215,11 +215,9 @@ def front(times: np.ndarray, drifts: np.ndarray) -> tuple[list[float], list[floa
 def summary_table(series: list[Series]) -> str:
     """Markdown table: best accuracy per backend, speedup at the GPU's best.
 
-    See AtGpuBest. Wrapped in markdownlint comments lifting the line-length
-    rule, like the other tables.
+    See AtGpuBest.
     """
     rows = [
-        "<!-- markdownlint-disable MD013 -->",
         "| Machine | CPU ranks | Best median drift, CPU | Best median drift, GPU "
         "| Tracing to the GPU's best, CPU / GPU | Speedup | With field builds |",
         "| --- | --- | --- | --- | --- | --- | --- |",
@@ -240,7 +238,6 @@ def summary_table(series: list[Series]) -> str:
             f"| {cmp.best_gpu['drift']['p50']:.1e} ({cell_name(cmp.best_gpu)}) "
             f"| {timing} |"
         )
-    rows.append("<!-- markdownlint-enable MD013 -->")
     return "\n".join(rows)
 
 
@@ -252,7 +249,6 @@ def agreement_table(series: list[Series]) -> str:
     the Wilcoxon signed-rank p for a systematic difference.
     """
     rows = [
-        "<!-- markdownlint-disable MD013 -->",
         "| Machine | GPU drifts vs reference GPU | CPU drifts vs reference CPU |",
         "| --- | --- | --- |",
     ]
@@ -266,7 +262,6 @@ def agreement_table(series: list[Series]) -> str:
                 for leg in ("metal", "cpu")
             ]
         rows.append(f"| {s.label} | {' | '.join(cells)} |")
-    rows.append("<!-- markdownlint-enable MD013 -->")
     return "\n".join(rows)
 
 
