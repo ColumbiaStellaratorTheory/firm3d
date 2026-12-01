@@ -10,10 +10,15 @@ from typing import TYPE_CHECKING
 import numpy as np
 import firm3dpp
 
-from firm3d.catapult.field import CatapultBoozerField, CatapultCartesianField
+from firm3d.catapult.field import (
+    CatapultBoozerField,
+    CatapultCartesianField,
+    CatapultPerturbedBoozerField,
+)
 from firm3d.catapult.tracing import (
     save_trajectories_boozer_gpu,
     trace_particles_boozer_gpu,
+    trace_particles_boozer_perturbed_gpu,
     trace_particles_cartesian_gpu,
 )
 from firm3d.field.boozermagneticfield import (
@@ -21,11 +26,15 @@ from firm3d.field.boozermagneticfield import (
     BoozerRadialInterpolant,
     BoozerSplineField,
     InterpolatedBoozerField,
+    ShearAlfvenHarmonic,
+    ShearAlfvenWavesSuperposition,
 )
 from firm3d.field.tracing import (
     MaxToroidalFluxStoppingCriterion,
     trace_particles_boozer,
+    trace_particles_boozer_perturbed,
 )
+from firm3d.saw.ae3d import AE3DEigenvector
 from firm3d.trajectory_helpers import compute_peta
 from firm3d.util.constants import (
     ALPHA_PARTICLE_CHARGE as CHARGE,
@@ -813,6 +822,246 @@ def run_fresh_interpreter(script: str, env: dict[str, str]) -> tuple[np.ndarray,
         if proc.returncode != 0:
             raise AssertionError(proc.stderr)
         return np.load(out), proc.stderr
+
+
+AE_FILE = "examples/tracing_with_AE/ae.npy"  # upstream's SAW eigenmode
+
+
+def ae_waves(equilibrium: InterpolatedBoozerField) -> ShearAlfvenWavesSuperposition:
+    """Upstream's SAW tests' and examples' waves on an equilibrium."""
+    return ShearAlfvenWavesSuperposition.from_ae3d(
+        eigenvector=AE3DEigenvector.load_from_numpy(filename=AE_FILE),
+        B0=equilibrium,
+        max_dB_normal_by_B0=5e-3,
+        minor_radius_meters=1.7,
+    )
+
+
+def assert_perturbed_tracing_matches_cpu(
+    test: unittest.TestCase,
+    saw: ShearAlfvenWavesSuperposition,
+    res: int,
+    stz: np.ndarray,
+    vpar: np.ndarray,
+    mode: str,
+) -> None:
+    """
+    As assert_tracing_matches_cpu, in a field with waves: Metal single
+    precision against the CPU's double precision perturbed tracer, each
+    particle traced on the CPU to the time the kernel reached, within a
+    factor of the CPU's own spread between tolerances 1e-8 and 1e-9. Both
+    start at the waves' phase at t = 0 and take mu per particle.
+    """
+    tmax = 1e-6
+    velocity = np.sqrt(2 * ENERGY / MASS)
+    saw.B0.set_points(np.ascontiguousarray(stz))
+    mus = (velocity**2 - vpar**2) / (2 * saw.B0.modB()[:, 0])
+
+    cfield = CatapultPerturbedBoozerField(saw, res, res, res, precision="single")
+    res_tys, _ = trace_particles_boozer_perturbed_gpu(
+        cfield,
+        stz,
+        vpar,
+        mus,
+        tmax=tmax,
+        mass=MASS,
+        charge=CHARGE,
+        Ekin=ENERGY,
+        tol=1e-8,
+    )
+    out_gpu = final_states(res_tys)
+    survived = out_gpu[:, 0] >= 0.999 * tmax
+    test.assertTrue(survived.any())
+
+    def run_cpu(i, tol):
+        res_tys, _ = trace_particles_boozer_perturbed(
+            saw,
+            stz[i : i + 1],
+            vpar[i : i + 1],
+            mus[i : i + 1],
+            tmax=float(out_gpu[i, 0]),
+            mass=MASS,
+            charge=CHARGE,
+            Ekin=ENERGY,
+            abstol=tol,
+            reltol=tol,
+            stopping_criteria=[MaxToroidalFluxStoppingCriterion(1.0)],
+            mode=mode,
+            forget_exact_path=True,
+        )
+        return final_states(res_tys)[0]
+
+    idx = np.where(survived)[0]
+    out_cpu = np.array([run_cpu(i, 1e-8) for i in idx])
+    reference = np.array([run_cpu(i, 1e-9) for i in idx])
+
+    columns = [1, 2, 4]
+    diff = out_gpu[idx][:, columns] - out_cpu[:, columns]
+    ref = reference[:, columns] - out_cpu[:, columns]
+    test.assertTrue(np.any(diff != 0), "Metal single matched CPU double exactly")
+    factor = 10.0
+    for c in range(diff.shape[1]):
+        for q in (50, 90):
+            got = np.percentile(np.abs(diff[:, c]), q)
+            expected = np.percentile(np.abs(ref[:, c]), q)
+            test.assertLessEqual(
+                got,
+                factor * expected + 1e-12,
+                f"column {columns[c]}, p{q}: {got:.3e} exceeds "
+                f"{factor} x {expected:.3e}",
+            )
+
+
+@unittest.skipUnless(HAS_METAL, "Metal backend not available")
+class TestMetalTracingBoozerVacuumSAW(unittest.TestCase):
+    """
+    The shear-Alfven-wave kernel on a vacuum equilibrium against the CPU,
+    in single precision, as upstream's TestGPUTracingBoozerVacuumSAW does
+    for CUDA: the tabulated equilibrium, the right-hand side with the waves
+    at random times (their phase), and traced states at the orbits' own
+    sensitivity level.
+    """
+
+    filename = "examples/inputs/boozmn_aten_rescaled_low_res.nc"
+    mode = "gc_vac"  # the CPU tracer's equations for this kernel
+    field_type = "boozer_saw_vacuum"
+
+    def equilibrium(self) -> InterpolatedBoozerField:
+        bri = BoozerRadialInterpolant(self.filename, 3, enforce_vacuum=True)
+        self.bri = bri  # the interpolant must outlive the field
+        res = self.res
+        return InterpolatedBoozerField(
+            bri, 3, ns_interp=res, ntheta_interp=res, nzeta_interp=res
+        )
+
+    def setUp(self):
+        self.res = 15
+        # held, not just passed on: the waves hand back their equilibrium as
+        # this Python object (with its field_type) only while it is alive
+        self.B0 = self.equilibrium()
+        self.saw = ae_waves(self.B0)
+        self.stz = sample_test_points(n_test_pts)
+        self.VELOCITY = np.sqrt(2 * ENERGY / MASS)
+        self.vpar = np.random.default_rng(1).uniform(
+            -self.VELOCITY, self.VELOCITY, n_test_pts
+        )
+        # the waves' phase: random times over 51 wave periods
+        self.time = np.random.default_rng(2).uniform(0.0, 1e-3, n_test_pts)
+        self.field = CATAPULTField(
+            self.saw,
+            ns=self.res,
+            ntheta=self.res,
+            nzeta=self.res,
+            nfp=self.bri.nfp,
+            saw_filename=AE_FILE,
+        )
+
+    def gpu_derivatives(self, time: np.ndarray) -> np.ndarray:
+        # the ignore: see TestMetalTracingBoozerVacuum.test_interpolant
+        f32 = self.field.compute_gpu_derivatives(
+            self.stz,
+            self.vpar,
+            self.VELOCITY,
+            time=time,
+            dtype=np.float32,  # pyright: ignore[reportArgumentType]
+        )
+        self.assertEqual(f32.dtype, np.float32)
+        return f32.astype(np.float64)
+
+    def test_selects_saw_kernel(self):
+        self.assertEqual(self.field.field_type, self.field_type)
+
+    def test_interpolant(self):
+        # the ignore: see TestMetalTracingBoozerVacuum.test_interpolant
+        f32 = self.field.compute_gpu_interpolant(self.stz, dtype=np.float32)  # pyright: ignore[reportArgumentType]
+        cpu = self.field.compute_cpu_interpolant(self.stz)
+        self.assertEqual(f32.shape, cpu.shape)
+        scale = np.max(np.abs(cpu), axis=0) + 1e-16
+        self.assertLess(np.max(np.abs(cpu - f32.astype(np.float64)) / scale), 1e-4)
+
+    def test_derivatives(self):
+        cpu = self.field.compute_cpu_derivatives(
+            self.stz, self.vpar, self.VELOCITY, time=self.time
+        )
+        scale = np.max(np.abs(cpu), axis=0) + 1e-16
+        error = np.abs(cpu - self.gpu_derivatives(self.time)) / scale
+        tolerance = 1e-3
+        self.assertLess(error.max(), tolerance)
+        # and the comparison sees the waves: half a period later they flip
+        # sign, which moves the right-hand side far beyond the tolerance
+        shifted = self.gpu_derivatives(self.time + np.pi / self.saw.get_wave(0).omega)
+        self.assertGreater(np.max(np.abs(cpu - shifted) / scale), 10 * tolerance)
+
+    def test_double_precision_raises(self):
+        inside = self.stz[:, 0] < 1.0
+        stz, vpar = self.stz[inside][:8], self.vpar[inside][:8]
+        cfield = CatapultPerturbedBoozerField(
+            self.saw, self.res, self.res, self.res, precision="double"
+        )
+        with self.assertRaisesRegex(RuntimeError, "single precision"):
+            trace_particles_boozer_perturbed_gpu(
+                cfield, stz, vpar, np.ones(len(stz)), tmax=1e-8, Ekin=ENERGY, tol=1e-8
+            )
+
+    def test_tracing_against_cpu(self):
+        inside = self.stz[:, 0] < 1.0
+        assert_perturbed_tracing_matches_cpu(
+            self,
+            self.saw,
+            self.res,
+            self.stz[inside][:64],
+            self.vpar[inside][:64],
+            self.mode,
+        )
+
+    def test_nonzero_phase_refused(self):
+        # the kernels take no per-harmonic phase (upstream PR #84 adds one):
+        # Metal refuses a phased wave rather than trace it without its phase
+        wave = self.saw.get_wave(0)
+        s = list(wave.phihat.get_s_basis())
+        phased = ShearAlfvenWavesSuperposition(
+            [
+                ShearAlfvenHarmonic(
+                    (s, [wave.phihat(x) for x in s]),
+                    wave.Phim,
+                    wave.Phin,
+                    wave.omega,
+                    0.5,
+                    self.saw.B0,
+                )
+            ]
+        )
+        with self.assertRaisesRegex(NotImplementedError, "nonzero phase"):
+            CatapultPerturbedBoozerField(phased, 5, 5, 5, precision="single")
+
+
+@unittest.skipUnless(HAS_METAL, "Metal backend not available")
+class TestMetalTracingBoozerNoKSAW(TestMetalTracingBoozerVacuumSAW):
+    """
+    All checks of the vacuum SAW class on a genuine no-K equilibrium (finite
+    beta, K dropped), which selects the no-K wave kernel; the CPU traces it
+    with its gc_noK equations.
+    """
+
+    filename = "examples/inputs/boozmn_ariescs_low_res.nc"
+    mode = "gc_noK"
+    field_type = "boozer_saw_nok"
+
+    def equilibrium(self) -> InterpolatedBoozerField:
+        bri = BoozerRadialInterpolant(self.filename, 3, no_K=True)
+        self.bri = bri
+        res = self.res
+        return InterpolatedBoozerField(
+            bri, 3, ns_interp=res, ntheta_interp=res, nzeta_interp=res
+        )
+
+    def test_selects_saw_kernel(self):
+        super().test_selects_saw_kernel()
+        cfield = CatapultPerturbedBoozerField(
+            self.saw, self.res, self.res, self.res, precision="single"
+        )
+        self.assertEqual(cfield.field_type, "nok")
+        self.assertFalse(cfield.vacuum)
 
 
 @unittest.skipUnless(HAS_METAL, "Metal backend not available")

@@ -1,7 +1,8 @@
 // Metal compute kernels for CATAPULT guiding-center tracing on Apple GPUs.
 //
-// This is a single-precision port of the Boozer-coordinate and vacuum
-// Cartesian kernels in cuda_kernel.cu (the kernels named *_boozer serve both).
+// This is a single-precision port of the Boozer-coordinate (equilibrium and
+// shear-Alfven-wave) and vacuum Cartesian kernels in cuda_kernel.cu (the
+// kernels named *_boozer serve all of them).
 // The numerics (tricubic Lagrange interpolation, adaptive
 // Dormand-Prince 5 stepping, stellarator-symmetry handling) follow the CUDA
 // implementation line for line; differences are structural:
@@ -35,6 +36,11 @@ constant int RHS_BOOZER = 1;        // 12 interpolants
 // 7 interpolants: B and grad|B| in cylindrical components, then the signed
 // distance to the boundary (positive inside)
 constant int RHS_CARTESIAN_VACUUM = 2;
+// shear Alfven waves on a vacuum and on a no-K equilibrium; both read the 10
+// interpolants modB, dmodB/ds, dmodB/dtheta, dmodB/dzeta, G, dG/ds, I, dI/ds,
+// iota, diota/ds
+constant int RHS_BOOZER_VACUUM_SAW = 3;
+constant int RHS_BOOZER_NOK_SAW = 4;
 constant int MAX_INTERPOLANTS = 12;
 // the guiding-center state is (x1, x2, zeta, vpar) in Boozer coordinates,
 // (x, y, z, vpar) in Cartesian ones
@@ -56,6 +62,11 @@ struct TraceParams {
     int rhs_id;
     int max_steps;       // DP5 steps per dispatch in the trace kernel
     int rescale_abstol;  // bool: rescale atol for the vpar component
+    // shear Alfven waves (SAW rhs_ids only)
+    float inv_psi0;       // 1/psi0, computed in double on the host as in CUDA
+    float saw_srange[4];  // radial grid of the wave profiles: start, end, n_pts, spacing
+    float saw_omega;      // the waves' angular frequency [rad/s]
+    int saw_nharmonics;
 };
 
 // position weights for Dormand-Prince 5 timesteps
@@ -77,9 +88,16 @@ constant float bhat_wgts[7] = {
     -17253.0/339200.0, 22.0/525.0, -1.0/40.0
 };
 
+inline bool is_saw(int rhs_id) {
+    return rhs_id == RHS_BOOZER_VACUUM_SAW || rhs_id == RHS_BOOZER_NOK_SAW;
+}
+
 inline int n_interpolants(int rhs_id) {
     if (rhs_id == RHS_BOOZER_VACUUM) {
         return 6;
+    }
+    if (is_saw(rhs_id)) {
+        return 10;
     }
     return rhs_id == RHS_CARTESIAN_VACUUM ? 7 : 12;
 }
@@ -284,6 +302,356 @@ inline void rhs_cartesian_vacuum(int deriv_id,
         -mu[0]*(B_x*GradAbsB_x + B_y*GradAbsB_y + B_z*GradAbsB_z)/AbsB;
 }
 
+// The wave data buffer of the SAW kernels: the harmonics' poloidal mode
+// numbers m, then their toroidal mode numbers n (both exact small integers
+// stored as float), then the radial profiles phihat, row-major (n_pts rows
+// of saw_nharmonics), as cuda_kernel.cu's saw_m, saw_n and saw_phihats.
+inline int saw_m(device const float* saw, int i) { return (int)saw[i]; }
+inline int saw_n(device const float* saw, int i, int nh) { return (int)saw[nh + i]; }
+inline float saw_phihat(device const float* saw, int offset, int i, int nh) {
+    return saw[2*nh + offset + i];
+}
+
+// The radial bracket of s in the wave profiles' uniform grid, as upstream's
+// saw_radial_stencil (PR #105) computes it to match the CPU's Phihat: linear
+// between knots, both endpoints included; below the grid's start or above
+// its end the profiles hold their end value with zero slope (offset ==
+// offset_next). False only for a degenerate grid, which carries no wave.
+// CUDA brackets in double; Apple GPUs have none, so this is float.
+inline bool saw_radial_stencil(float s, constant TraceParams& P,
+                               thread int& offset, thread int& offset_next,
+                               thread float& s_diff, thread float& interval) {
+    const float s_min = P.saw_srange[0];
+    const float s_max = P.saw_srange[1];
+    const int ns = (int)P.saw_srange[2];
+    const float ds = P.saw_srange[3];
+    const int nh = P.saw_nharmonics;
+    offset = 0;
+    offset_next = 0;
+    s_diff = 0.0f;
+    interval = 0.0f;
+    if (!isfinite(s) || ns < 2 || !(ds > 0.0f)) {
+        return false;
+    }
+    if (s < s_min) {
+        return true;
+    }
+    if (s > s_max) {
+        offset = (ns - 1)*nh;
+        offset_next = offset;
+        return true;
+    }
+    // interior, both endpoints included: align against the knots themselves
+    // so that a point on a knot selects the interval it starts
+    const float s_index = (s - s_min) / ds;
+    int i = (s_index >= (float)(ns - 2)) ? (ns - 2) : max(0, (int)s_index);
+    if (i < ns - 2 && s >= s_min + (float)(i + 1)*ds) {
+        ++i;
+    } else if (i > 0 && s < s_min + (float)i*ds) {
+        --i;
+    }
+    const float s_left = s_min + (float)i*ds;
+    const float s_right = (i + 1 == ns - 1) ? s_max : s_min + (float)(i + 1)*ds;
+    offset = i*nh;
+    offset_next = (i + 1)*nh;
+    s_diff = s - s_left;
+    interval = s_right - s_left;
+    return true;
+}
+
+// The radial slope of harmonic i's profile in its bracket (zero outside the grid).
+inline float saw_slope(float left, float right, int offset, int offset_next,
+                       float interval) {
+    return (offset == offset_next || !(interval > 0.0f)) ? 0.0f
+                                                         : (right - left) / interval;
+}
+
+// Guiding-center RHS in a vacuum Boozer field with shear Alfven waves; a port
+// of cuda_kernel.cu::rhs_GC_BoozerVacuumSAW. Called by all 32 threads: four
+// per particle share its harmonics and reduce with SIMD shuffles, as in CUDA.
+// Pointers are the block's, not offset by particle.
+inline void rhs_boozer_vacuum_saw(int deriv_id,
+                                  device float* derivs,
+                                  threadgroup const float* x_temp,
+                                  threadgroup const float* block_interpolants,
+                                  threadgroup const bool* symmetry_exploited,
+                                  threadgroup const float* mu,
+                                  threadgroup const bool* is_valid,
+                                  device const float* saw,
+                                  constant TraceParams& P,
+                                  uint tid) {
+    const int lane = tid % 4;
+    const int nh = P.saw_nharmonics;
+
+    for (int p = tid / 4; p < PARTICLES_PER_BLOCK; p += THREADS_PER_BLOCK / 4) {
+        const bool valid = is_valid[p];
+        float time = x_temp[p];
+        float x1 = x_temp[1*PARTICLES_PER_BLOCK + p];
+        float x2 = x_temp[2*PARTICLES_PER_BLOCK + p];
+
+        float s = sqrt(x1*x1 + x2*x2);
+        float inv_s = 1.0f / s;
+        float cos_theta = x1*inv_s;
+        float sin_theta = x2*inv_s;
+        float theta = atan2(x2, x1);
+
+        float zeta = x_temp[3*PARTICLES_PER_BLOCK + p];
+        float v_par = x_temp[4*PARTICLES_PER_BLOCK + p];
+
+        float modB = block_interpolants[0*PARTICLES_PER_BLOCK + p];
+        float dmodBdpsi = block_interpolants[1*PARTICLES_PER_BLOCK + p] * P.inv_psi0;
+        float dmodBdtheta = block_interpolants[2*PARTICLES_PER_BLOCK + p];
+        float dmodBdzeta = block_interpolants[3*PARTICLES_PER_BLOCK + p];
+        float G = block_interpolants[4*PARTICLES_PER_BLOCK + p];
+        float iota = block_interpolants[8*PARTICLES_PER_BLOCK + p];
+        float diotadpsi = block_interpolants[9*PARTICLES_PER_BLOCK + p] * P.inv_psi0;
+        float mu_val = mu[p];
+
+        float sign = symmetry_exploited[p] ? -1.0f : 1.0f;
+        dmodBdtheta *= sign;
+        dmodBdzeta *= sign;
+
+        float dphidpsi = 0.0f;
+        float dphidtheta = 0.0f;
+        float dphidzeta = 0.0f;
+        float dalphadpsi_G = 0.0f;
+        float dalphadtheta_G = 0.0f;
+        float alphadot_G = 0.0f;
+
+        int offset, offset_next;
+        float s_diff, interval;
+        if (valid && saw_radial_stencil(s, P, offset, offset_next, s_diff, interval)) {
+            for (int i = lane; i < nh; i += 4) {
+                float left_phihat = saw_phihat(saw, offset, i, nh);
+                float right_phihat = saw_phihat(saw, offset_next, i, nh);
+                float s_slope = saw_slope(left_phihat, right_phihat, offset, offset_next,
+                                          interval);
+                int m = saw_m(saw, i);
+                int n = saw_n(saw, i, nh);
+
+                float iota_mn = iota*m - n;
+                float dalpha_fac_dpsi = diotadpsi*m;
+
+                float pt_cos;
+                float pt_sin = sincos(m*theta - n*zeta + P.saw_omega*time, pt_cos);
+
+                float phihat_i = left_phihat + s_slope*s_diff;
+                float phi_i = phihat_i*pt_sin;
+                float dphidpsi_i = s_slope*pt_sin*P.inv_psi0;
+                float dphidtheta_i = phihat_i*pt_cos*m;
+                float dphidzeta_i = -phihat_i*pt_cos*n;
+
+                float alphadot_i = -phihat_i*pt_cos*iota_mn;
+                float dalphadpsi_i = -dphidpsi_i*iota_mn - phi_i*dalpha_fac_dpsi;
+                float dalphadtheta_i = -dphidtheta_i*iota_mn;
+
+                dphidpsi += dphidpsi_i;
+                dphidtheta += dphidtheta_i;
+                dphidzeta += dphidzeta_i;
+                alphadot_G += alphadot_i;
+                dalphadpsi_G += dalphadpsi_i;
+                dalphadtheta_G += dalphadtheta_i;
+            }
+        }
+        float inv_omega = 1.0f / P.saw_omega;
+        dalphadtheta_G *= inv_omega;
+        dalphadpsi_G *= inv_omega;
+
+        // reduce across the 4 threads of the particle (every lane takes part)
+        for (ushort offset_r = 2; offset_r > 0; offset_r /= 2) {
+            dphidpsi += simd_shuffle_down(dphidpsi, offset_r);
+            dphidtheta += simd_shuffle_down(dphidtheta, offset_r);
+            dphidzeta += simd_shuffle_down(dphidzeta, offset_r);
+            alphadot_G += simd_shuffle_down(alphadot_G, offset_r);
+            dalphadpsi_G += simd_shuffle_down(dalphadpsi_G, offset_r);
+            dalphadtheta_G += simd_shuffle_down(dalphadtheta_G, offset_r);
+        }
+
+        if (lane == 0 && valid) {
+            float vpar_over_modB = v_par / modB;
+            float vpar_modB_over_G = v_par*modB / G;
+            float fak1_over_q = P.mass*(v_par*vpar_over_modB + mu_val) / P.charge;
+
+            float iota_minus_dalphadpsi_G = iota - dalphadpsi_G;
+
+            float sdot = (-dmodBdtheta*fak1_over_q + dalphadtheta_G*vpar_modB_over_G
+                          - dphidtheta) * P.inv_psi0;
+            float tdot = dmodBdpsi*fak1_over_q + iota_minus_dalphadpsi_G*vpar_modB_over_G
+                       + dphidpsi;
+
+            derivs[(4*deriv_id + 0)*PARTICLES_PER_BLOCK + p] = sdot*cos_theta - x2*tdot;
+            derivs[(4*deriv_id + 1)*PARTICLES_PER_BLOCK + p] = sdot*sin_theta + x1*tdot;
+            derivs[(4*deriv_id + 2)*PARTICLES_PER_BLOCK + p] = vpar_modB_over_G;
+            derivs[(4*deriv_id + 3)*PARTICLES_PER_BLOCK + p] =
+                -modB/(G*P.mass) * (P.mass*mu_val*(dmodBdzeta + dalphadtheta_G*dmodBdpsi
+                                                   + dmodBdtheta*iota_minus_dalphadpsi_G)
+                                    + P.charge*(alphadot_G + dalphadtheta_G*dphidpsi
+                                                + iota_minus_dalphadpsi_G*dphidtheta
+                                                + dphidzeta))
+                + vpar_over_modB*(dmodBdtheta*dphidpsi - dmodBdpsi*dphidtheta);
+        }
+    }
+}
+
+// Guiding-center RHS in a no-K Boozer field with shear Alfven waves; a port of
+// cuda_kernel.cu::rhs_GC_BoozerNoKSAW, threaded as rhs_boozer_vacuum_saw.
+inline void rhs_boozer_nok_saw(int deriv_id,
+                               device float* derivs,
+                               threadgroup const float* x_temp,
+                               threadgroup const float* block_interpolants,
+                               threadgroup const bool* symmetry_exploited,
+                               threadgroup const float* mu,
+                               threadgroup const bool* is_valid,
+                               device const float* saw,
+                               constant TraceParams& P,
+                               uint tid) {
+    const int lane = tid % 4;
+    const int nh = P.saw_nharmonics;
+
+    for (int p = tid / 4; p < PARTICLES_PER_BLOCK; p += THREADS_PER_BLOCK / 4) {
+        const bool valid = is_valid[p];
+        float time = x_temp[p];
+        float x1 = x_temp[1*PARTICLES_PER_BLOCK + p];
+        float x2 = x_temp[2*PARTICLES_PER_BLOCK + p];
+
+        float s = sqrt(x1*x1 + x2*x2);
+        float inv_s = 1.0f / s;
+        float theta = atan2(x2, x1);
+        float cos_theta = x1*inv_s;
+        float sin_theta = x2*inv_s;
+        float zeta = x_temp[3*PARTICLES_PER_BLOCK + p];
+        float v_par = x_temp[4*PARTICLES_PER_BLOCK + p];
+
+        float modB = block_interpolants[0*PARTICLES_PER_BLOCK + p];
+        float dmodBdpsi = block_interpolants[1*PARTICLES_PER_BLOCK + p] * P.inv_psi0;
+        float dmodBdtheta = block_interpolants[2*PARTICLES_PER_BLOCK + p];
+        float dmodBdzeta = block_interpolants[3*PARTICLES_PER_BLOCK + p];
+        float G = block_interpolants[4*PARTICLES_PER_BLOCK + p];
+        float dGdpsi = block_interpolants[5*PARTICLES_PER_BLOCK + p] * P.inv_psi0;
+        float I = block_interpolants[6*PARTICLES_PER_BLOCK + p];
+        float dIdpsi = block_interpolants[7*PARTICLES_PER_BLOCK + p] * P.inv_psi0;
+        float iota = block_interpolants[8*PARTICLES_PER_BLOCK + p];
+        float diotadpsi = block_interpolants[9*PARTICLES_PER_BLOCK + p] * P.inv_psi0;
+        float mu_val = mu[p];
+
+        float sign = symmetry_exploited[p] ? -1.0f : 1.0f;
+        dmodBdtheta *= sign;
+        dmodBdzeta *= sign;
+
+        float dphidpsi = 0.0f;
+        float dphidtheta = 0.0f;
+        float dphidzeta = 0.0f;
+        float alpha = 0.0f;
+        float dalphadpsi = 0.0f;
+        float dalphadtheta = 0.0f;
+        float dalphadzeta = 0.0f;
+        float alphadot = 0.0f;
+
+        float G_iotaI = G + iota*I;
+        float inv_G_iotaI = 1.0f / G_iotaI;
+        float dG_iotaI_dpsi = dGdpsi + diotadpsi*I + iota*dIdpsi;
+        float inv_omega = 1.0f / P.saw_omega;
+        float inv_GiotaI_saw_omega = inv_G_iotaI*inv_omega;
+
+        int offset, offset_next;
+        float s_diff, interval;
+        if (valid && saw_radial_stencil(s, P, offset, offset_next, s_diff, interval)) {
+            for (int i = lane; i < nh; i += 4) {
+                float left_phihat = saw_phihat(saw, offset, i, nh);
+                float right_phihat = saw_phihat(saw, offset_next, i, nh);
+                float s_slope = saw_slope(left_phihat, right_phihat, offset, offset_next,
+                                          interval);
+                int m = saw_m(saw, i);
+                int n = saw_n(saw, i, nh);
+
+                float iota_mn = iota*m - n;
+                float alpha_fac = iota_mn*inv_GiotaI_saw_omega;
+                float dalpha_fac_dpsi = diotadpsi*m*inv_GiotaI_saw_omega
+                                      - alpha_fac*inv_G_iotaI*dG_iotaI_dpsi;
+
+                float pt_cos;
+                float pt_sin = sincos(m*theta - n*zeta + P.saw_omega*time, pt_cos);
+
+                float phihat_i = left_phihat + s_slope*s_diff;
+                float phihat_sin = phihat_i*pt_sin;
+                float phihat_cos = phihat_i*pt_cos;
+
+                float dphidpsi_i = s_slope*pt_sin*P.inv_psi0;
+                float dphidtheta_i = phihat_cos*m;
+                float dphidzeta_i = -phihat_cos*n;
+
+                float alpha_i = -phihat_sin*alpha_fac;
+                float alphadot_i = -phihat_cos*iota_mn;
+                float dalphadpsi_i = -dphidpsi_i*alpha_fac - phihat_sin*dalpha_fac_dpsi;
+                float dalphadtheta_i = -dphidtheta_i*alpha_fac;
+                float dalphadzeta_i = -dphidzeta_i*alpha_fac;
+
+                dphidpsi += dphidpsi_i;
+                dphidtheta += dphidtheta_i;
+                dphidzeta += dphidzeta_i;
+                alpha += alpha_i;
+                alphadot += alphadot_i;
+                dalphadpsi += dalphadpsi_i;
+                dalphadtheta += dalphadtheta_i;
+                dalphadzeta += dalphadzeta_i;
+            }
+            alphadot *= inv_G_iotaI;
+        }
+
+        // reduce across the 4 threads of the particle (every lane takes part)
+        for (ushort offset_r = 2; offset_r > 0; offset_r /= 2) {
+            dphidpsi += simd_shuffle_down(dphidpsi, offset_r);
+            dphidtheta += simd_shuffle_down(dphidtheta, offset_r);
+            dphidzeta += simd_shuffle_down(dphidzeta, offset_r);
+            alpha += simd_shuffle_down(alpha, offset_r);
+            alphadot += simd_shuffle_down(alphadot, offset_r);
+            dalphadpsi += simd_shuffle_down(dalphadpsi, offset_r);
+            dalphadtheta += simd_shuffle_down(dalphadtheta, offset_r);
+            dalphadzeta += simd_shuffle_down(dalphadzeta, offset_r);
+        }
+
+        if (lane == 0 && valid) {
+            float vpar_over_modB = v_par / modB;
+            float fak1 = P.mass*(v_par*vpar_over_modB + mu_val);
+            float iota_minus_alpha_dGdpsi = iota - alpha*dGdpsi;
+            float alpha_dIdpsi = alpha*dIdpsi;
+
+            float denom = 1.0f / (P.charge*(G + I*iota_minus_alpha_dGdpsi + alpha*G*dIdpsi)
+                                  + P.mass*vpar_over_modB*(-dGdpsi*I + G*dIdpsi));
+
+            float sdot = (-G*dphidtheta*P.charge + I*dphidzeta*P.charge
+                          + modB*P.charge*v_par*(dalphadtheta*G - dalphadzeta*I)
+                          + (-dmodBdtheta*G + dmodBdzeta*I)*fak1) * P.inv_psi0*denom;
+            float tdot = (G*P.charge*dphidpsi
+                          + modB*P.charge*v_par*(-dalphadpsi*G + iota_minus_alpha_dGdpsi)
+                          - dGdpsi*P.mass*v_par*v_par + dmodBdpsi*G*fak1) * denom;
+
+            derivs[(4*deriv_id + 0)*PARTICLES_PER_BLOCK + p] = sdot*cos_theta - x2*tdot;
+            derivs[(4*deriv_id + 1)*PARTICLES_PER_BLOCK + p] = sdot*sin_theta + x1*tdot;
+
+            float one_dalphadpsiI_alphadIdpsi = 1.0f + dalphadpsi*I + alpha_dIdpsi;
+            derivs[(4*deriv_id + 2)*PARTICLES_PER_BLOCK + p] =
+                (-I*(dmodBdpsi*P.mass*mu_val + dphidpsi*P.charge)
+                 + modB*P.charge*v_par*one_dalphadpsiI_alphadIdpsi
+                 + P.mass*v_par*vpar_over_modB*(modB*dIdpsi - dmodBdpsi*I)) * denom;
+            derivs[(4*deriv_id + 3)*PARTICLES_PER_BLOCK + p] =
+                (modB*P.charge/P.mass * (-P.mass*mu_val*(dmodBdzeta*one_dalphadpsiI_alphadIdpsi
+                                         + dmodBdpsi*(dalphadtheta*G - dalphadzeta*I)
+                                         + dmodBdtheta*(iota_minus_alpha_dGdpsi - dalphadpsi*G))
+                                        - P.charge*(alphadot*(G + I*iota_minus_alpha_dGdpsi
+                                                              + G*alpha_dIdpsi)
+                                                    + (dalphadtheta*G - dalphadzeta*I)*dphidpsi
+                                                    + (iota_minus_alpha_dGdpsi - dalphadpsi*G)*dphidtheta
+                                                    + one_dalphadpsiI_alphadIdpsi*dphidzeta))
+                 + P.charge*vpar_over_modB*((dmodBdtheta*G - dmodBdzeta*I)*dphidpsi
+                                            + dmodBdpsi*(I*dphidzeta - G*dphidtheta))
+                 + v_par*(P.mass*mu_val*(dmodBdtheta*dGdpsi - dmodBdzeta*dIdpsi)
+                          + P.charge*(alphadot*(dGdpsi*I - G*dIdpsi) + dGdpsi*dphidtheta
+                                      - dIdpsi*dphidzeta))) * denom;
+        }
+    }
+}
+
 // Interpolate the field at the precomputed cells and evaluate the RHS; a port
 // of cuda_kernel.cu::calc_derivs with block_interpolants hoisted to the kernel.
 inline void calc_derivs(int deriv_id,
@@ -296,6 +664,7 @@ inline void calc_derivs(int deriv_id,
                         threadgroup const float* mu,
                         threadgroup const bool* is_valid,
                         threadgroup float* block_interpolants,
+                        device const float* saw,
                         constant TraceParams& P,
                         uint tid) {
     int n = n_interpolants(P.rhs_id);
@@ -303,7 +672,13 @@ inline void calc_derivs(int deriv_id,
                 is_valid, P, tid);
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    if (tid < (uint)PARTICLES_PER_BLOCK && is_valid[tid]) {
+    if (P.rhs_id == RHS_BOOZER_VACUUM_SAW) { // uniform: every thread takes part
+        rhs_boozer_vacuum_saw(deriv_id, derivs, x_temp, block_interpolants,
+                              symmetry_exploited, mu, is_valid, saw, P, tid);
+    } else if (P.rhs_id == RHS_BOOZER_NOK_SAW) {
+        rhs_boozer_nok_saw(deriv_id, derivs, x_temp, block_interpolants,
+                           symmetry_exploited, mu, is_valid, saw, P, tid);
+    } else if (tid < (uint)PARTICLES_PER_BLOCK && is_valid[tid]) {
         if (P.rhs_id == RHS_BOOZER_VACUUM) {
             rhs_boozer_vacuum(deriv_id, derivs + tid, x_temp + tid,
                               block_interpolants + tid, symmetry_exploited + tid,
@@ -475,13 +850,15 @@ inline void dp5_one_step(int deriv_id,
                          threadgroup const bool* is_valid,
                          threadgroup float* interp_pt,
                          threadgroup float* block_interpolants,
+                         device const float* saw,
                          constant TraceParams& P,
                          uint tid) {
     build_state(deriv_id, x_temp, symmetry_exploited, cell_index_start, shape_fun_vals,
                 state, derivs, t, dt, is_valid, interp_pt, P, tid);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     calc_derivs(deriv_id, derivs, quadpts_arr, x_temp, symmetry_exploited,
-                cell_index_start, shape_fun_vals, mu, is_valid, block_interpolants, P, tid);
+                cell_index_start, shape_fun_vals, mu, is_valid, block_interpolants, saw,
+                P, tid);
     // derivs is device memory, written by one thread per particle and read by
     // the four threads of its state variables in the next stage and in
     // adjust_time; a threadgroup-only fence would not order it (CUDA's
@@ -726,6 +1103,7 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
                          device const float* dtmax_g [[buffer(7)]],
                          device uchar* has_left_g [[buffer(8)]],
                          constant TraceParams& P [[buffer(9)]],
+                         device const float* saw [[buffer(10)]],
                          uint tid [[thread_index_in_threadgroup]],
                          uint bid [[threadgroup_position_in_grid]]) {
     uint idx = tid + bid*PARTICLES_PER_BLOCK;
@@ -790,12 +1168,13 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         if (tg_count(needs_stage0[tid % PARTICLES_PER_BLOCK]) > 0) {
             dp5_one_step(0, x_temp, block_derivs, quadpts_arr, cell_index_start,
                          shape_fun_vals, block_t, block_dt, symmetry_exploited, state,
-                         block_mu, needs_stage0, interp_pt, block_interpolants, P, tid);
+                         block_mu, needs_stage0, interp_pt, block_interpolants, saw, P,
+                         tid);
         }
         for (int stage = 1; stage < 7; ++stage) {
             dp5_one_step(stage, x_temp, block_derivs, quadpts_arr, cell_index_start,
                          shape_fun_vals, block_t, block_dt, symmetry_exploited, state,
-                         block_mu, is_active, interp_pt, block_interpolants, P, tid);
+                         block_mu, is_active, interp_pt, block_interpolants, saw, P, tid);
         }
         adjust_time(block_t, block_dt, block_tmax, state, block_derivs, x_temp,
                     has_left, block_dtmax, is_valid_arr, block_interpolants, P, tid);
@@ -893,6 +1272,7 @@ kernel void test_derivs_boozer(device const float* quadpts_arr [[buffer(0)]],
                                device const float* mu_g [[buffer(5)]],
                                device const float* dt_g [[buffer(6)]],
                                constant TraceParams& P [[buffer(7)]],
+                               device const float* saw [[buffer(8)]],
                                uint tid [[thread_index_in_threadgroup]],
                                uint bid [[threadgroup_position_in_grid]]) {
     uint idx = tid + bid*PARTICLES_PER_BLOCK;
@@ -931,7 +1311,7 @@ kernel void test_derivs_boozer(device const float* quadpts_arr [[buffer(0)]],
     threadgroup_barrier(mem_flags::mem_threadgroup);
     calc_derivs(0, block_derivs, quadpts_arr, x_temp, symmetry_exploited,
                 cell_index_start, shape_fun_vals, block_mu, is_valid_arr,
-                block_interpolants, P, tid);
+                block_interpolants, saw, P, tid);
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
     if (is_valid) {

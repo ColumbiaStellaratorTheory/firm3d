@@ -6,6 +6,7 @@ __all__ = [
 
 import mmap
 
+import firm3dpp
 import numpy as np
 
 from firm3d.catapult.utils import (
@@ -183,6 +184,17 @@ class CatapultPerturbedBoozerField(_CatapultBoozerTable):
         )
         self.quad_info, self.quad_pts = _page_aligned_table(quad_info)
         waves = [perturbed_field.get_wave(i) for i in range(len(perturbed_field))]
+        # The kernels take no per-harmonic phase (upstream PR #84 adds one).
+        # CUDA ignores a nonzero phase; the Metal backend refuses it rather
+        # than trace a different wave than the CPU would.
+        if getattr(firm3dpp, "gpu_backend", None) == "metal":
+            phased = [i for i, wave in enumerate(waves) if wave.phase != 0]
+            if phased:
+                raise NotImplementedError(
+                    f"harmonics {phased} have a nonzero phase, which the GPU "
+                    "kernels do not support yet; the Metal backend refuses them "
+                    "rather than trace them without it"
+                )
         self.saw_nharmonics = len(waves)
         self.saw_omega = waves[0].omega
         saw_s = waves[0].phihat.get_s_basis()

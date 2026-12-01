@@ -1,8 +1,10 @@
 // Metal host code for the CATAPULT kernels on Apple GPUs.
 //
 // Implements the same entry points as the CUDA host code in cuda_kernel.cu
-// (boozer_gpu_tracing, test_gpu_interpolation, test_derivatives_boozer) for
-// float only: Apple GPUs have no FP64, so the double specializations throw.
+// (boozer_gpu_tracing, boozer_saw_gpu_tracing, boozer_saw_nok_gpu_tracing,
+// cartesian_gpu_tracing, test_gpu_interpolation and the test_derivatives_*
+// family) for float only: Apple GPUs have no FP64, so the double
+// specializations throw.
 // The kernels are compiled at runtime from the embedded MSL source, which
 // needs no Xcode Metal toolchain on the build machine. Buffers use the
 // shared storage mode, so on Apple Silicon host and GPU read the same
@@ -44,10 +46,15 @@ constexpr int N_DERIV_OUTPUTS = 4;
 constexpr int RHS_BOOZER_VACUUM = 0;
 constexpr int RHS_BOOZER = 1;
 constexpr int RHS_CARTESIAN_VACUUM = 2;
+constexpr int RHS_BOOZER_VACUUM_SAW = 3;
+constexpr int RHS_BOOZER_NOK_SAW = 4;
 
 // Interpolated quantities per grid point; must match n_interpolants in
 // metal_kernel.metal.
 constexpr int n_interpolants(int rhs_id) {
+    if (rhs_id == RHS_BOOZER_VACUUM_SAW || rhs_id == RHS_BOOZER_NOK_SAW) {
+        return 10;
+    }
     return rhs_id == RHS_BOOZER_VACUUM ? 6 : rhs_id == RHS_CARTESIAN_VACUUM ? 7 : 12;
 }
 
@@ -67,7 +74,16 @@ struct TraceParams {
     int rhs_id;
     int max_steps;
     int rescale_abstol;
+    float inv_psi0;
+    float saw_srange[4];
+    float saw_omega;
+    int saw_nharmonics;
 };
+
+// The wave data buffer of the SAW kernels: m, then n, then the profiles. A
+// kernel without waves never reads it, but Metal wants every declared buffer
+// bound, so it then gets this one-element stand-in.
+const vector<float> NO_WAVES = {0.0f};
 
 [[noreturn]] void throw_no_fp64(const char* name) {
     throw std::runtime_error(
@@ -349,6 +365,49 @@ T* array_ptr(py::array_t<T>& x) {
     return static_cast<T*>(x.request().ptr);
 }
 
+// Set the SAW parameters and pack the waves into the kernels' data buffer
+// (saw_m, saw_n, then saw_phihats as (n_pts, nharmonics) row-major), as the
+// CUDA host uploads them; the profile grid's spacing is computed in double,
+// as there. Throws if the arrays disagree with nharmonics or the grid.
+vector<float> pack_waves(TraceParams& params, const char* name, double saw_omega,
+                         py::array_t<double>& saw_srange, py::array_t<int>& saw_m,
+                         py::array_t<int>& saw_n, py::array_t<float>& saw_phihats,
+                         int saw_nharmonics) {
+    const double* sr = array_ptr(saw_srange);
+    const long nh = saw_nharmonics;
+    const long ns = (long)sr[2];
+    if (saw_srange.size() != 3 || nh < 0 || saw_m.size() != nh || saw_n.size() != nh ||
+        (nh > 0 && (ns < 2 || saw_phihats.size() != ns * nh))) {
+        throw std::runtime_error(
+            std::string(name) + ": the waves' arrays disagree: saw_srange needs "
+            "(start, end, n_pts) with n_pts >= 2, saw_m and saw_n "
+            "saw_nharmonics entries, and saw_phihats n_pts * saw_nharmonics");
+    }
+    params.saw_srange[0] = (float)sr[0];
+    params.saw_srange[1] = (float)sr[1];
+    params.saw_srange[2] = (float)sr[2];
+    params.saw_srange[3] = (float)((sr[1] - sr[0]) / (sr[2] - 1));
+    params.saw_omega = (float)saw_omega;
+    params.saw_nharmonics = saw_nharmonics;
+
+    vector<float> waves;
+    waves.reserve(2 * nh + saw_phihats.size() + 1);
+    const int* m_arr = array_ptr(saw_m);
+    const int* n_arr = array_ptr(saw_n);
+    for (long i = 0; i < nh; ++i) {
+        waves.push_back((float)m_arr[i]);
+    }
+    for (long i = 0; i < nh; ++i) {
+        waves.push_back((float)n_arr[i]);
+    }
+    const float* phihats = array_ptr(saw_phihats);
+    waves.insert(waves.end(), phihats, phihats + saw_phihats.size());
+    if (waves.empty()) {
+        waves.push_back(0.0f); // no harmonics: a buffer must still be bound
+    }
+    return waves;
+}
+
 } // namespace
 
 // The declarations these specializations satisfy live in tracing.h under
@@ -369,7 +428,8 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
                                   py::array_t<float>& vtang,
                                   py::array_t<double>& tmax,
                                   py::array_t<float>& dt_in,
-                                  py::array_t<float>& mu_in, int nparticles) {
+                                  py::array_t<float>& mu_in, int nparticles,
+                                  const vector<float>& waves = NO_WAVES) {
     @autoreleasepool {
         MetalContext& ctx = context();
 
@@ -414,6 +474,8 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
                                             "dtmax");
         id<MTLBuffer> left_b = make_buffer(ctx.device, n*sizeof(uint8_t), nullptr,
                                            "the loss flags");
+        id<MTLBuffer> waves_b = make_buffer(ctx.device, waves.size()*sizeof(float),
+                                            waves.data(), "the waves");
         memset(t_b.contents, 0, n*sizeof(float));
         memset(left_b.contents, 0, n*sizeof(uint8_t));
 
@@ -421,8 +483,12 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
                     @[state_b, quad_b, mu_b, dt_b, dtmax_b, t_b, derivs_b], params, 7,
                     nblocks);
 
+        // the waves sit at index 10, after the parameters at 9, which
+        // run_command sets by value; index 9 holds a stand-in buffer that
+        // setBytes then replaces
         NSArray<id<MTLBuffer>>* trace_buffers =
-            @[state_b, quad_b, derivs_b, mu_b, tmax_b, t_b, dt_b, dtmax_b, left_b];
+            @[state_b, quad_b, derivs_b, mu_b, tmax_b, t_b, dt_b, dtmax_b, left_b,
+              waves_b, waves_b];
         const float* t_host = (const float*)t_b.contents;
         const uint8_t* left_host = (const uint8_t*)left_b.contents;
         ProfileStats& prof = profile_stats();
@@ -522,6 +588,87 @@ vector<float> boozer_gpu_tracing<float>(py::array_t<float> quad_pts,
                         nparticles);
 }
 
+// Shared by boozer_saw_gpu_tracing and boozer_saw_nok_gpu_tracing: the
+// Boozer trace with waves, from given magnetic moments (mu_in), which the
+// waves leave conserved while they change the energy.
+static vector<float> saw_tracing(const char* name, int rhs_id,
+                                 py::array_t<float>& quad_pts,
+                                 py::array_t<double>& srange,
+                                 py::array_t<double>& trange,
+                                 py::array_t<double>& zrange, double saw_omega,
+                                 py::array_t<double>& saw_srange,
+                                 py::array_t<int>& saw_m, py::array_t<int>& saw_n,
+                                 py::array_t<float>& saw_phihats, int saw_nharmonics,
+                                 py::array_t<float>& stz_init, double m, double q,
+                                 double vtotal, py::array_t<float>& vtang,
+                                 py::array_t<double>& tmax, double tol,
+                                 py::array_t<float>& dt_in, py::array_t<float>& mu_in,
+                                 double psi0, int nparticles) {
+    TraceParams params = {};
+    fill_grid(params, array_ptr(srange), array_ptr(trange), array_ptr(zrange));
+    params.mass = (float)m;
+    params.charge = (float)q;
+    params.atol = (float)tol;
+    params.rtol = (float)tol;
+    params.v_total = (float)vtotal;
+    params.psi0 = (float)psi0;
+    params.inv_psi0 = (float)(1.0 / psi0);
+    params.inv_psi0_charge = (float)(1.0 / (psi0 * q));
+    params.nparticles = nparticles;
+    params.rhs_id = rhs_id;
+    params.rescale_abstol = 1;
+    vector<float> waves = pack_waves(params, name, saw_omega, saw_srange, saw_m, saw_n,
+                                     saw_phihats, saw_nharmonics);
+    return trace_on_gpu(quad_pts, params, stz_init, vtang, tmax, dt_in, mu_in,
+                        nparticles, waves);
+}
+
+template <>
+vector<float> boozer_saw_gpu_tracing<float>(
+    py::array_t<float> quad_pts, py::array_t<double> srange, py::array_t<double> trange,
+    py::array_t<double> zrange, double saw_omega, py::array_t<double> saw_srange,
+    py::array_t<int> saw_m, py::array_t<int> saw_n, py::array_t<float> saw_phihats,
+    int saw_nharmonics, py::array_t<float> stz_init, double m, double q, double vtotal,
+    py::array_t<float> vtang, py::array_t<double> tmax, double tol,
+    py::array_t<float> dt_in, py::array_t<float> mu_in, double psi0, int nparticles) {
+    return saw_tracing("boozer_saw_gpu_tracing", RHS_BOOZER_VACUUM_SAW, quad_pts, srange,
+                       trange, zrange, saw_omega, saw_srange, saw_m, saw_n, saw_phihats,
+                       saw_nharmonics, stz_init, m, q, vtotal, vtang, tmax, tol, dt_in,
+                       mu_in, psi0, nparticles);
+}
+
+template <>
+vector<float> boozer_saw_nok_gpu_tracing<float>(
+    py::array_t<float> quad_pts, py::array_t<double> srange, py::array_t<double> trange,
+    py::array_t<double> zrange, double saw_omega, py::array_t<double> saw_srange,
+    py::array_t<int> saw_m, py::array_t<int> saw_n, py::array_t<float> saw_phihats,
+    int saw_nharmonics, py::array_t<float> stz_init, double m, double q, double vtotal,
+    py::array_t<float> vtang, py::array_t<double> tmax, double tol,
+    py::array_t<float> dt_in, py::array_t<float> mu_in, double psi0, int nparticles) {
+    return saw_tracing("boozer_saw_nok_gpu_tracing", RHS_BOOZER_NOK_SAW, quad_pts,
+                       srange, trange, zrange, saw_omega, saw_srange, saw_m, saw_n,
+                       saw_phihats, saw_nharmonics, stz_init, m, q, vtotal, vtang, tmax,
+                       tol, dt_in, mu_in, psi0, nparticles);
+}
+
+template <>
+vector<double> boozer_saw_gpu_tracing<double>(
+    py::array_t<double>, py::array_t<double>, py::array_t<double>, py::array_t<double>,
+    double, py::array_t<double>, py::array_t<int>, py::array_t<int>, py::array_t<double>,
+    int, py::array_t<double>, double, double, double, py::array_t<double>,
+    py::array_t<double>, double, py::array_t<double>, py::array_t<double>, double, int) {
+    throw_no_fp64("boozer_saw_gpu_tracing");
+}
+
+template <>
+vector<double> boozer_saw_nok_gpu_tracing<double>(
+    py::array_t<double>, py::array_t<double>, py::array_t<double>, py::array_t<double>,
+    double, py::array_t<double>, py::array_t<int>, py::array_t<int>, py::array_t<double>,
+    int, py::array_t<double>, double, double, double, py::array_t<double>,
+    py::array_t<double>, double, py::array_t<double>, py::array_t<double>, double, int) {
+    throw_no_fp64("boozer_saw_nok_gpu_tracing");
+}
+
 template <>
 vector<float> cartesian_gpu_tracing<float>(py::array_t<float> quad_pts,
                                            py::array_t<double> rrange,
@@ -585,6 +732,10 @@ py::array_t<float> test_gpu_interpolation<float>(py::array_t<float> quad_pts,
             rhs_id = RHS_BOOZER;
         } else if (coordinates == "cartesian_vacuum") {
             rhs_id = RHS_CARTESIAN_VACUUM;
+        } else if (coordinates == "boozer_saw_vacuum") {
+            rhs_id = RHS_BOOZER_VACUUM_SAW;
+        } else if (coordinates == "boozer_saw_nok") {
+            rhs_id = RHS_BOOZER_NOK_SAW;
         } else {
             throw std::runtime_error("test_gpu_interpolation: coordinates '" +
                                      coordinates +
@@ -638,12 +789,15 @@ py::array_t<double> test_gpu_interpolation<double>(py::array_t<double>,
 // The RHS at nparticles phase-space points, from their positions as
 // (coordinate, angle, coordinate) and parallel speeds, with params set for the
 // field and RHS: setup computes mu, then one stage evaluates the RHS. Shared
-// by the Boozer and Cartesian test entry points.
+// by the Boozer, SAW and Cartesian test entry points; the SAW ones pass each
+// point's time (the waves' phase) and the waves, the others leave t = 0.
 static py::array_t<float> derivatives_on_gpu(py::array_t<float>& quad_pts,
                                              TraceParams params,
                                              py::array_t<float>& loc,
                                              py::array_t<float>& vpar,
-                                             int n_points) {
+                                             int n_points,
+                                             const float* time = nullptr,
+                                             const vector<float>& waves = NO_WAVES) {
     @autoreleasepool {
         MetalContext& ctx = context();
 
@@ -677,14 +831,22 @@ static py::array_t<float> derivatives_on_gpu(py::array_t<float>& quad_pts,
                                          minus_one.data(), "dt");
         id<MTLBuffer> dtmax_b = make_buffer(ctx.device, n*sizeof(float), nullptr,
                                             "dtmax");
-        memset(t_b.contents, 0, n*sizeof(float));
+        id<MTLBuffer> waves_b = make_buffer(ctx.device, waves.size()*sizeof(float),
+                                            waves.data(), "the waves");
+        if (time != nullptr) {
+            memcpy(t_b.contents, time, n*sizeof(float));
+        } else {
+            memset(t_b.contents, 0, n*sizeof(float));
+        }
 
         run_command(ctx.queue, ctx.setup,
                     @[state_b, quad_b, mu_b, dt_b, dtmax_b, t_b, derivs_b], params, 7,
                     nblocks);
+        // waves at index 8, after the parameters at 7 (see trace_on_gpu)
         run_command(ctx.queue, ctx.test_derivs,
-                    @[quad_b, state_b, t_b, out_b, derivs_b, mu_b, dt_b], params, 7,
-                    nblocks);
+                    @[quad_b, state_b, t_b, out_b, derivs_b, mu_b, dt_b, waves_b,
+                      waves_b],
+                    params, 7, nblocks);
 
         return py::array_t<float>(4*n, (const float*)out_b.contents);
     }
@@ -755,4 +917,79 @@ py::array_t<double> test_derivatives_boozer<double>(py::array_t<double>,
                                                     double, double, double, int,
                                                     bool) {
     throw_no_fp64("test_derivatives_boozer");
+}
+
+// Shared by test_derivatives_saw and test_derivatives_saw_nok: the SAW RHS at
+// given points and times, mu from v_total as the CUDA test kernels compute it.
+static py::array_t<float> saw_derivatives(
+    const char* name, int rhs_id, py::array_t<float>& quad_pts,
+    py::array_t<double>& x1_range, py::array_t<double>& x2_range,
+    py::array_t<double>& x3_range, double saw_omega, py::array_t<double>& saw_srange,
+    py::array_t<int>& saw_m, py::array_t<int>& saw_n, py::array_t<float>& saw_phihats,
+    int saw_nharmonics, py::array_t<float>& loc, py::array_t<float>& vpar,
+    py::array_t<float>& time, double v_total, double m, double q, double psi0,
+    int n_points) {
+    if (time.size() < n_points) {
+        throw std::runtime_error(std::string(name) + ": time needs one entry per point");
+    }
+    TraceParams params = {};
+    fill_grid(params, array_ptr(x1_range), array_ptr(x2_range), array_ptr(x3_range));
+    params.mass = (float)m;
+    params.charge = (float)q;
+    params.v_total = (float)v_total;
+    params.psi0 = (float)psi0;
+    params.inv_psi0 = (float)(1.0 / psi0);
+    params.inv_psi0_charge = (float)(1.0 / (psi0 * q));
+    params.nparticles = n_points;
+    params.rhs_id = rhs_id;
+    vector<float> waves = pack_waves(params, name, saw_omega, saw_srange, saw_m, saw_n,
+                                     saw_phihats, saw_nharmonics);
+    return derivatives_on_gpu(quad_pts, params, loc, vpar, n_points, array_ptr(time),
+                              waves);
+}
+
+template <>
+py::array_t<float> test_derivatives_saw<float>(
+    py::array_t<float> quad_pts, py::array_t<double> x1_range,
+    py::array_t<double> x2_range, py::array_t<double> x3_range, double saw_omega,
+    py::array_t<double> saw_srange, py::array_t<int> saw_m, py::array_t<int> saw_n,
+    py::array_t<float> saw_phihats, int saw_nharmonics, py::array_t<float> loc,
+    py::array_t<float> vpar, py::array_t<float> time, double v_total, double m, double q,
+    double psi0, int n_points) {
+    return saw_derivatives("test_derivatives_saw", RHS_BOOZER_VACUUM_SAW, quad_pts,
+                           x1_range, x2_range, x3_range, saw_omega, saw_srange, saw_m,
+                           saw_n, saw_phihats, saw_nharmonics, loc, vpar, time, v_total,
+                           m, q, psi0, n_points);
+}
+
+template <>
+py::array_t<float> test_derivatives_saw_nok<float>(
+    py::array_t<float> quad_pts, py::array_t<double> x1_range,
+    py::array_t<double> x2_range, py::array_t<double> x3_range, double saw_omega,
+    py::array_t<double> saw_srange, py::array_t<int> saw_m, py::array_t<int> saw_n,
+    py::array_t<float> saw_phihats, int saw_nharmonics, py::array_t<float> loc,
+    py::array_t<float> vpar, py::array_t<float> time, double v_total, double m, double q,
+    double psi0, int n_points) {
+    return saw_derivatives("test_derivatives_saw_nok", RHS_BOOZER_NOK_SAW, quad_pts,
+                           x1_range, x2_range, x3_range, saw_omega, saw_srange, saw_m,
+                           saw_n, saw_phihats, saw_nharmonics, loc, vpar, time, v_total,
+                           m, q, psi0, n_points);
+}
+
+template <>
+py::array_t<double> test_derivatives_saw<double>(
+    py::array_t<double>, py::array_t<double>, py::array_t<double>, py::array_t<double>,
+    double, py::array_t<double>, py::array_t<int>, py::array_t<int>, py::array_t<double>,
+    int, py::array_t<double>, py::array_t<double>, py::array_t<double>, double, double,
+    double, double, int) {
+    throw_no_fp64("test_derivatives_saw");
+}
+
+template <>
+py::array_t<double> test_derivatives_saw_nok<double>(
+    py::array_t<double>, py::array_t<double>, py::array_t<double>, py::array_t<double>,
+    double, py::array_t<double>, py::array_t<int>, py::array_t<int>, py::array_t<double>,
+    int, py::array_t<double>, py::array_t<double>, py::array_t<double>, double, double,
+    double, double, int) {
+    throw_no_fp64("test_derivatives_saw_nok");
 }

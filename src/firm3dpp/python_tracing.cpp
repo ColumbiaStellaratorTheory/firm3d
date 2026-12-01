@@ -650,10 +650,11 @@ void init_tracing(py::module_ &m){
 #endif
 
 #ifdef USE_METAL
-    // Metal backend: the Boozer and vacuum Cartesian kernels in single
-    // precision. The double overloads exist to fail with an informative
-    // error, since Apple GPUs have no FP64; SAW, collisions and the
-    // double-only timestep test bindings are not provided.
+    // Metal backend: the Boozer (equilibrium and shear-Alfven-wave) and
+    // vacuum Cartesian kernels in single precision. The double overloads
+    // exist to fail with an informative error, since Apple GPUs have no
+    // FP64; collisions and the double-only timestep test bindings are not
+    // provided.
     m.def("boozer_gpu_tracing", &boozer_gpu_tracing<float>,
         py::arg("quad_pts").noconvert(),
         py::arg("srange"),
@@ -802,6 +803,187 @@ void init_tracing(py::module_ &m){
         py::arg("n_points")
         );
 
+    // shear Alfven waves: the same signatures as the CUDA bindings above
+    m.def("boozer_saw_gpu_tracing", &boozer_saw_gpu_tracing<double>,
+        py::arg("quad_pts").noconvert(),
+        py::arg("srange"),
+        py::arg("trange"),
+        py::arg("zrange"),
+        py::arg("saw_omega"),
+        py::arg("saw_srange"),
+        py::arg("saw_m"),
+        py::arg("saw_n"),
+        py::arg("saw_phihats").noconvert(),
+        py::arg("saw_nharmonics"),
+        py::arg("stz_init").noconvert(),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("vtotal"),
+        py::arg("vtang").noconvert(),
+        py::arg("tmax"),
+        py::arg("tol"),
+        py::arg("dt_in").noconvert(),
+        py::arg("mu_in").noconvert(),
+        py::arg("psi0"),
+        py::arg("nparticles")
+        );
+
+    m.def("boozer_saw_gpu_tracing", &boozer_saw_gpu_tracing<float>,
+        py::arg("quad_pts").noconvert(),
+        py::arg("srange"),
+        py::arg("trange"),
+        py::arg("zrange"),
+        py::arg("saw_omega"),
+        py::arg("saw_srange"),
+        py::arg("saw_m"),
+        py::arg("saw_n"),
+        py::arg("saw_phihats").noconvert(),
+        py::arg("saw_nharmonics"),
+        py::arg("stz_init").noconvert(),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("vtotal"),
+        py::arg("vtang").noconvert(),
+        py::arg("tmax"),
+        py::arg("tol"),
+        py::arg("dt_in").noconvert(),
+        py::arg("mu_in").noconvert(),
+        py::arg("psi0"),
+        py::arg("nparticles")
+        );
+
+    m.def("boozer_saw_nok_gpu_tracing", &boozer_saw_nok_gpu_tracing<double>,
+        py::arg("quad_pts").noconvert(),
+        py::arg("srange"),
+        py::arg("trange"),
+        py::arg("zrange"),
+        py::arg("saw_omega"),
+        py::arg("saw_srange"),
+        py::arg("saw_m"),
+        py::arg("saw_n"),
+        py::arg("saw_phihats").noconvert(),
+        py::arg("saw_nharmonics"),
+        py::arg("stz_init").noconvert(),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("vtotal"),
+        py::arg("vtang").noconvert(),
+        py::arg("tmax"),
+        py::arg("tol"),
+        py::arg("dt_in").noconvert(),
+        py::arg("mu_in").noconvert(),
+        py::arg("psi0"),
+        py::arg("nparticles")
+        );
+
+    m.def("boozer_saw_nok_gpu_tracing", &boozer_saw_nok_gpu_tracing<float>,
+        py::arg("quad_pts").noconvert(),
+        py::arg("srange"),
+        py::arg("trange"),
+        py::arg("zrange"),
+        py::arg("saw_omega"),
+        py::arg("saw_srange"),
+        py::arg("saw_m"),
+        py::arg("saw_n"),
+        py::arg("saw_phihats").noconvert(),
+        py::arg("saw_nharmonics"),
+        py::arg("stz_init").noconvert(),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("vtotal"),
+        py::arg("vtang").noconvert(),
+        py::arg("tmax"),
+        py::arg("tol"),
+        py::arg("dt_in").noconvert(),
+        py::arg("mu_in").noconvert(),
+        py::arg("psi0"),
+        py::arg("nparticles")
+        );
+
+    m.def("test_derivatives_saw", &test_derivatives_saw<double>,
+        py::arg("quad_pts").noconvert(),
+        py::arg("srange"),
+        py::arg("trange"),
+        py::arg("zrange"),
+        py::arg("saw_omega"),
+        py::arg("saw_srange"),
+        py::arg("saw_m"),
+        py::arg("saw_n"),
+        py::arg("saw_phihats").noconvert(),
+        py::arg("saw_nharmonics"),
+        py::arg("loc").noconvert(),
+        py::arg("vpar").noconvert(),
+        py::arg("time").noconvert(),
+        py::arg("v_total"),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("psi0"),
+        py::arg("n_points")
+    );
+
+    m.def("test_derivatives_saw", &test_derivatives_saw<float>,
+        py::arg("quad_pts").noconvert(),
+        py::arg("srange"),
+        py::arg("trange"),
+        py::arg("zrange"),
+        py::arg("saw_omega"),
+        py::arg("saw_srange"),
+        py::arg("saw_m"),
+        py::arg("saw_n"),
+        py::arg("saw_phihats").noconvert(),
+        py::arg("saw_nharmonics"),
+        py::arg("loc").noconvert(),
+        py::arg("vpar").noconvert(),
+        py::arg("time").noconvert(),
+        py::arg("v_total"),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("psi0"),
+        py::arg("n_points")
+    );
+
+    m.def("test_derivatives_saw_nok", &test_derivatives_saw_nok<double>,
+        py::arg("quad_pts").noconvert(),
+        py::arg("srange"),
+        py::arg("trange"),
+        py::arg("zrange"),
+        py::arg("saw_omega"),
+        py::arg("saw_srange"),
+        py::arg("saw_m"),
+        py::arg("saw_n"),
+        py::arg("saw_phihats").noconvert(),
+        py::arg("saw_nharmonics"),
+        py::arg("loc").noconvert(),
+        py::arg("vpar").noconvert(),
+        py::arg("time").noconvert(),
+        py::arg("v_total"),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("psi0"),
+        py::arg("n_points")
+    );
+
+    m.def("test_derivatives_saw_nok", &test_derivatives_saw_nok<float>,
+        py::arg("quad_pts").noconvert(),
+        py::arg("srange"),
+        py::arg("trange"),
+        py::arg("zrange"),
+        py::arg("saw_omega"),
+        py::arg("saw_srange"),
+        py::arg("saw_m"),
+        py::arg("saw_n"),
+        py::arg("saw_phihats").noconvert(),
+        py::arg("saw_nharmonics"),
+        py::arg("loc").noconvert(),
+        py::arg("vpar").noconvert(),
+        py::arg("time").noconvert(),
+        py::arg("v_total"),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("psi0"),
+        py::arg("n_points")
+    );
+
     // CPU reference derivatives, used by the GPU tests; compiled regardless
     // of backend but only needed alongside the GPU bindings
     m.def("simsopt_derivs_boozer", &simsopt_derivs_boozer,
@@ -812,6 +994,17 @@ void init_tracing(py::module_ &m){
         py::arg("vtotal"),
         py::arg("vtang"),
         py::arg("vacuum")
+        );
+
+    m.def("simsopt_derivs_saw", &simsopt_derivs_saw,
+        py::arg("perturbed_field"),
+        py::arg("loc"),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("vtotal"),
+        py::arg("vtang"),
+        py::arg("time"),
+        py::arg("rhs")
         );
 
     m.attr("gpu_backend") = "metal";
