@@ -221,6 +221,38 @@ class TestTwoLossBenchmarks(unittest.TestCase):
         self.assertEqual(glance.count("markers lost"), 2)
 
 
+class TestPlottingNamedBenchmarks(unittest.TestCase):
+    """Plotting some benchmarks keeps the other benchmarks' glance rows."""
+
+    def test_other_rows_survive(self) -> None:
+        other = "| [Upstream SAW](upstream-saw.md) | M4 | 46.8× | markers lost +1% |"
+        later = "| [Zeta](zeta.md) | M4 | 2.0× | markers lost +0% |"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results = root / "results"
+            write_loss_run(results / "loss-bench", "m4", created="2026-11-01T10:00Z")
+            (root / "README.md").write_text(
+                "<!-- make_plots:at-a-glance -->\n"
+                f"{mp.GLANCE_HEADER}\n| --- | --- | --- | --- |\n"
+                "| [Alpha losses](loss-bench.md) | stale | 1.0× | stale |\n"
+                f"{other}\n{later}\n<!-- /make_plots:at-a-glance -->\n"
+            )
+            with (
+                mock.patch.object(mp, "RESULTS_DIR", results),
+                mock.patch.object(mp, "PLOTS_DIR", root / "plots"),
+                mock.patch.object(mp, "BENCH_DIR", root),
+                contextlib.redirect_stderr(io.StringIO()),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                mp.main(["loss-bench"])
+            glance = (root / "README.md").read_text()
+        self.assertNotIn("stale", glance)
+        rows = [line for line in glance.splitlines() if line.startswith("| [")]
+        self.assertEqual(len(rows), 3)
+        self.assertIn("loss-bench.md", rows[0])  # ordered by benchmark name
+        self.assertEqual(rows[1:], [other, later])
+
+
 class TestCollisionBenchmark(unittest.TestCase):
     """A collisional benchmark: its figures, tables, reference, and glance row."""
 

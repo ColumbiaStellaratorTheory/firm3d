@@ -25,6 +25,7 @@ python make_plots.py [benchmark ...]    (default: every benchmark in results/
                                          that no benchmark config supersedes)
 """
 
+import re
 import sys
 from pathlib import Path
 from textwrap import wrap
@@ -106,6 +107,11 @@ def main(names: list[str]) -> None:
         fill_page(BENCH_DIR / f"{bench_dir.name}.md", tables.page)
     if headlines:
         glance = glance_table(headlines)
+        if names:  # the other benchmarks keep their rows as last written
+            readme = BENCH_DIR / "README.md"
+            existing = page_section(readme, "at-a-glance") if readme.exists() else None
+            if existing is not None:
+                glance = merge_glance(existing, glance, set(names))
         print(f"at a glance:\n\n{glance}\n")
         fill_page(BENCH_DIR / "README.md", {"at-a-glance": glance})
 
@@ -147,6 +153,41 @@ def fill_page(path: Path, tables: dict[str, str]) -> None:
             continue
         text = f"{text[: i + len(start)]}\n{table}\n{text[j:]}"
     path.write_text(text)
+
+
+def page_section(path: Path, name: str) -> str | None:
+    """What lies between a page's make_plots markers of ``name``, if any."""
+    text = path.read_text()
+    start, end = f"<!-- make_plots:{name} -->", f"<!-- /make_plots:{name} -->"
+    i, j = text.find(start), text.find(end)
+    return None if i < 0 or j < i else text[i + len(start) : j].strip()
+
+
+GLANCE_BENCHMARK = re.compile(r"^\| \[[^\]]*\]\(([^)]+)\.md\) \|")
+
+
+def merge_glance(existing: str, table: str, named: set[str]) -> str:
+    """The at-a-glance table with the named benchmarks' rows replaced.
+
+    Plotting only some benchmarks must not drop the others' rows: those are
+    kept from ``existing`` (the table as last written), the named ones' come
+    from ``table``. Rows are ordered by benchmark name, as plotting every
+    benchmark orders them, keeping each benchmark's machines in order.
+    """
+    kept = [(glance_benchmark(line), line) for line in existing.splitlines()]
+    plotted = [(glance_benchmark(line), line) for line in table.splitlines()]
+    rows = [(b, line) for b, line in kept if b is not None and b not in named]
+    rows += [(b, line) for b, line in plotted if b is not None]
+    rows.sort(key=lambda row: row[0])
+    return "\n".join(
+        [GLANCE_HEADER, "| --- | --- | --- | --- |"] + [r for _, r in rows]
+    )
+
+
+def glance_benchmark(line: str) -> str | None:
+    """The benchmark a glance-table line is a row of, or None if no row."""
+    m = GLANCE_BENCHMARK.match(line)
+    return None if m is None else m.group(1)
 
 
 GLANCE_HEADER = (
