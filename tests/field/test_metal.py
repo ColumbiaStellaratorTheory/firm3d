@@ -56,6 +56,11 @@ from tests.field.test_gpu import (
     sample_test_points,
 )
 
+# The fork's code targets Python 3.11+; upstream's CI also runs 3.9 and 3.10,
+# where this module (and test_metal_collisions, which imports it) skips.
+if sys.version_info < (3, 11):
+    raise unittest.SkipTest("the Metal tests need Python 3.11+")
+
 if HAS_SIMSOPT or TYPE_CHECKING:
     from simsopt.field import InterpolatedField, SurfaceClassifier
     from simsopt.field import trace_particles as simsopt_trace_particles
