@@ -119,7 +119,7 @@ def main(config_path: Path, out_path: Path) -> None:
     """
     cfg = bc.load_config(config_path)
     species = bc.particle(cfg)
-    tol = float(cfg["tracing"]["tol"])
+    tol = bc.tracing_tol(cfg, "cpu")
     tmax = float(cfg["tracing"]["tmax_s"])
 
     results: dict = {

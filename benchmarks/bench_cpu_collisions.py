@@ -38,7 +38,7 @@ def main(config_path: Path, out_path: Path) -> None:
     """
     cfg = bc.load_config(config_path)
     species = bc.particle(cfg)
-    tol = float(cfg["tracing"]["tol"])
+    tol = bc.tracing_tol(cfg, "cpu")
     rng_seed = int(cfg["tracing"]["rng_seed"])
     backgrounds = bc.Backgrounds.from_config(cfg).thermal_backgrounds()
 

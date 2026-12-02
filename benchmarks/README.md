@@ -43,6 +43,7 @@ backend's one-off field build to a single trace, the worst case.
 | [Upstream's shear-Alfven-wave example](upstream-saw.md) | speed and loss statistics |
 | [Upstream's shear-Alfven-wave no-K example](upstream-saw-nok.md) | speed and loss statistics |
 | [Upstream's Boozer collisional example](upstream-boozer-collisional.md) | speed and final-state distributions |
+| [Upstream's Boozer collisional example, tight tolerance](upstream-boozer-collisional-tight.md) | the same, with energy-conserving tolerances |
 
 The upstream ones copy the workloads of examples that upstream firm3d's GPU
 CI runs as regression tests, so that Metal is measured on the cases upstream

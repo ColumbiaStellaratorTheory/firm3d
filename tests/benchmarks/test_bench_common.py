@@ -162,6 +162,30 @@ class TestWorkloadOptions(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "backgrounds section"):
             bc.validate_workload({"kind": "collisions"})
 
+    def test_one_tolerance_serves_both_legs(self) -> None:
+        cfg = {"tracing": {"tol": 1e-6}}
+        self.assertEqual(bc.tracing_tol(cfg, "cpu"), 1e-6)
+        self.assertEqual(bc.tracing_tol(cfg, "metal"), 1e-6)
+
+    def test_each_leg_can_have_its_own_tolerance(self) -> None:
+        cfg = {"tracing": {"tol": {"cpu": 1e-8, "metal": 1e-7}}}
+        self.assertEqual(bc.tracing_tol(cfg, "cpu"), 1e-8)
+        self.assertEqual(bc.tracing_tol(cfg, "metal"), 1e-7)
+
+    def test_a_tolerance_mapping_names_exactly_the_legs(self) -> None:
+        for tol in (
+            {"cpu": 1e-8},
+            {"cpu": 1e-8, "gpu": 1e-7},
+            {"cpu": 1e-8, "metal": 1e-7, "cuda": 1e-6},
+        ):
+            with (
+                self.subTest(tol=tol),
+                self.assertRaisesRegex(ValueError, "expected exactly"),
+            ):
+                bc.validate_workload({"tracing": {"tol": tol}})
+        with self.assertRaisesRegex(ValueError, "unknown leg"):
+            bc.tracing_tol({"tracing": {"tol": 1e-6}}, "cuda")
+
     def test_perturbed_equations_follow_the_equilibrium(self) -> None:
         self.assertEqual(bc.perturbed_mode("vac"), "gc_vac")
         self.assertEqual(bc.perturbed_mode("nok"), "gc_noK")

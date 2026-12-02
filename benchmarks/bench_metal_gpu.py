@@ -111,7 +111,7 @@ def main(config_path: Path, out_path: Path) -> None:
     cfg = bc.load_config(config_path)
     species = bc.particle(cfg)
     res = int(cfg["interpolation"]["resolution"])
-    tol = float(cfg["tracing"]["tol"])
+    tol = bc.tracing_tol(cfg, "metal")
     tmax = float(cfg["tracing"]["tmax_s"])
     seed = int(cfg["seed"])
 

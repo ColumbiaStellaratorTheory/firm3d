@@ -505,12 +505,16 @@ def validate_workload(cfg: dict[str, Any]) -> None:
     ------
     ValueError
         On an unknown GPU table source, sampling, perturbation, or
-        backgrounds section, no_K without enforce_vacuum: false, waves with a
+        backgrounds section, a tolerance mapping without exactly one entry
+        per leg, no_K without enforce_vacuum: false, waves with a
         GPU table not taken from the interpolated field (the waves'
         equilibrium), or a collisional benchmark without backgrounds.
     """
     gpu_table_from(cfg)
     Sampling.from_config(cfg)
+    if "tol" in cfg.get("tracing", {}):
+        for backend in TOL_BACKENDS:
+            tracing_tol(cfg, backend)
     if cfg.get("kind") == "collisions" or "backgrounds" in cfg:
         Backgrounds.from_config(cfg)
     if no_k(cfg) and enforce_vacuum(cfg):
@@ -525,6 +529,47 @@ def validate_workload(cfg: dict[str, Any]) -> None:
             raise ValueError(
                 "waves need a vacuum (enforce_vacuum) or no-K (no_K) equilibrium"
             )
+
+
+TOL_BACKENDS = ("cpu", "metal")  # the legs a tracing.tol mapping names
+
+
+def tracing_tol(cfg: dict[str, Any], backend: str) -> float:
+    """The ODE tolerance (abstol = reltol) a leg traces with.
+
+    tracing.tol is one number for both legs, or a mapping by leg
+    ({cpu: ..., metal: ...}) for a workload that runs each tracer at its own
+    tolerance, such as the loosest at which each conserves energy.
+
+    Parameters
+    ----------
+    cfg : dict[str, Any]
+        Benchmark config.
+    backend : str
+        The leg, one of TOL_BACKENDS.
+
+    Returns
+    -------
+    float
+        The tolerance, dimensionless.
+
+    Raises
+    ------
+    ValueError
+        If the backend is unknown, or a mapping does not name exactly the
+        legs in TOL_BACKENDS.
+    """
+    if backend not in TOL_BACKENDS:
+        raise ValueError(f"unknown leg {backend!r}: expected one of {TOL_BACKENDS}")
+    tol = cfg["tracing"]["tol"]
+    if not isinstance(tol, dict):
+        return float(tol)
+    if set(tol) != set(TOL_BACKENDS):
+        raise ValueError(
+            f"tracing.tol by leg names {sorted(tol)}: "
+            f"expected exactly {sorted(TOL_BACKENDS)}"
+        )
+    return float(tol[backend])
 
 
 def sample_particles(
