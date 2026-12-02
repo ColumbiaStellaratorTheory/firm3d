@@ -771,7 +771,7 @@ def _launch_boozer_collision(
     _check_per_particle(nparticles, parallel_speeds=parallel_speeds, tmax=tmax, dt=dt)
     _validate_parallel_speeds(parallel_speeds, vtotal)
     out = firm3dpp.boozer_collision_gpu_tracing(
-        quad_pts=cfield.quad_info,
+        quad_pts=cfield.quad_pts,
         srange=cfield.srange,
         trange=cfield.trange,
         zrange=cfield.zrange,
@@ -1012,7 +1012,15 @@ def trace_particles_cartesian_with_collisions_gpu(
             does not match ``xyz_inits`` in length or exceeds ``vtotal`` in
             magnitude; or if the profiles give an unphysical Coulomb
             logarithm.
+        NotImplementedError: On the Metal backend, which has no Cartesian
+            collisional kernel yet.
     """
+    if getattr(firm3dpp, "gpu_backend", None) == "metal":
+        raise NotImplementedError(
+            "the Metal backend does not trace Cartesian collisions yet; "
+            "trace_particles_boozer_with_collisions_gpu traces them in Boozer "
+            "coordinates"
+        )
     if not isinstance(field, CatapultCartesianField):
         raise TypeError(
             f"field must be a CatapultCartesianField, got {type(field).__name__}"
