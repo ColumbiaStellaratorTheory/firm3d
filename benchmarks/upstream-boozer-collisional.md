@@ -23,7 +23,7 @@ traces in double.
 <!-- make_plots:summary -->
 | Machine | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 109.0 s / 5.6 s | 19.3× | 209.9 s / 10.0 s | 21.1× | 1 / 1 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 107.5 s / 5.6 s | 19.1× | 198.6 s / 9.9 s | 20.1× | 1 / 1 |
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-boozer-collisional/scaling.png)
@@ -93,7 +93,7 @@ FIRM3D_GPU_BENCHMARK=1, 100,000 alphas), firm3d branch full-orbit at
 examples in double only).
 <!-- /make_plots:reference -->
 
-On the first run (M4, 2026-12-01), the Metal and CUDA traces agree in
+On the M4 (2026-12-01), the Metal and CUDA traces agree in
 every variable, the speed included (Metal minus CUDA +2.0e-4 v0, interval
 straddling zero). The CPU tracer is the one apart: it slows the alphas less
 than both GPUs, by 5.8e-4 v0 against Metal and 7.8e-4 v0 against CUDA,
