@@ -67,6 +67,11 @@ struct TraceParams {
     float saw_srange[4];  // radial grid of the wave profiles: start, end, n_pts, spacing
     float saw_omega;      // the waves' angular frequency [rad/s]
     int saw_nharmonics;
+    // Coulomb collisions (equilibrium Boozer rhs_ids only): the number of
+    // background species in the coll buffer, 0 for a collisionless trace,
+    // and the Philox key, the 64-bit seed with its low word first
+    int coll_n_species;
+    uint coll_seed[2];
 };
 
 // position weights for Dormand-Prince 5 timesteps
@@ -969,6 +974,291 @@ inline void check_has_left_cartesian(threadgroup bool* has_left,
     has_left[tid] = interpolants[6*PARTICLES_PER_BLOCK + tid] < 0.0f;
 }
 
+// ---------------------------------------------------------------------------
+// Coulomb collisions: a float32 port of collisions.h and of the kick in
+// cuda_kernel.cu (collision_kick), applied to (v, xi) after every accepted
+// orbit step. docs/metal/collisions.md gives the design and the measurement
+// behind the two places this departs from a literal port:
+//
+//  - every SI constant combination that would under- or overflow float32
+//    (q^4 is about 1e-75) is precomputed per species in double on the host
+//    and arrives rounded once, in the coll buffer;
+//  - each Milstein increment is summed before it is added to v and xi. Added
+//    term by term, the nearly constant drag K h meets a float32 v that lies
+//    on its own grid, and rounds the same way every step.
+//
+// Random numbers come from Philox4x32-10 (Salmon et al., SC'11), one stream
+// per particle keyed on the seed, with the particle index and a per-particle
+// draw counter as the counter. The counter lives in device memory between
+// dispatches, so a split trace draws what an unsplit one would. The streams
+// are not curand's: CUDA and Metal draw different numbers, and agree only
+// statistically, as any two runs of a chaotic orbit would.
+// ---------------------------------------------------------------------------
+
+// The trace kernel is specialised on this when the host builds its pipelines,
+// as cuda_kernel.cu instantiates separate collisional kernels: the
+// collisionless pipeline compiles with the kick and its bookkeeping
+// eliminated, so it keeps its registers, and therefore its occupancy. The
+// host traces collisions (P.coll_n_species > 0) on the collisional one only.
+constant bool COLLISIONAL [[function_constant(0)]];
+
+constant int COLL_MAX_SPECIES = 8;           // collisions.h
+constant float COLL_CUTOFF = 0.1f;           // collisions.h: v_cutoff / sqrt(T_min / m_a)
+constant float COLL_SUBSTEP_SAFETY = 0.05f;  // collisions.h
+constant int COLL_MAX_SUBSTEPS = 10000;      // collisions.h
+// Bound on the kick's sub-step loop. Each pass re-sizes the remaining window,
+// as solve_sde does, and the last pass (n = 1) takes all of it; this only
+// stops a runaway, by taking the rest in one sub-step.
+constant int COLL_MAX_SUBSTEP_PASSES = 4*COLL_MAX_SUBSTEPS;
+
+// The coll buffer: COLL_HEADER floats per species, then each species' profile
+// samples (n [m^-3], T [J]) interleaved. Must match pack_backgrounds in
+// metal_wrapper.mm.
+constant int COLL_HEADER = 9;
+constant int COLL_GAMMA = 0;     // q_a^2 q_b^2 / (4 pi eps0^2 m_a^2) [m^6 s^-4]
+constant int COLL_DEBYE = 1;     // q_b^2 / eps0 [C^2 m / F]
+constant int COLL_TWO_OVER_MB = 2; // 2 / m_b [1/kg]
+constant int COLL_BCL = 3;       // |q_a q_b| / (4 pi eps0 m_r) [m^3 s^-2]
+constant int COLL_BQM = 4;       // hbar / (2 m_r) [m^2/s]
+constant int COLL_S_MIN = 5;     // profile grid start
+constant int COLL_DS = 6;        // profile grid spacing
+constant int COLL_N_POINTS = 7;  // profile samples (exact in float32)
+constant int COLL_OFFSET = 8;    // index of the first sample in the buffer
+
+struct CollCoefficients {
+    float D_par;      // m^2/s^3
+    float dD_par_dv;  // m/s^2
+    float nu_D;       // 1/s
+    float K;          // m/s^2
+    float v_cutoff;   // m/s
+};
+
+// One Philox4x32-10 block: 10 rounds of the bijection on ctr, with the key
+// bumped by the Weyl constants between rounds.
+inline uint4 philox4x32_10(uint4 ctr, uint2 key) {
+    const uint M0 = 0xD2511F53u, M1 = 0xCD9E8D57u;
+    const uint W0 = 0x9E3779B9u, W1 = 0xBB67AE85u;
+    for (int round = 0; round < 10; ++round) {
+        if (round > 0) {
+            key.x += W0;
+            key.y += W1;
+        }
+        const uint hi0 = mulhi(M0, ctr.x), lo0 = M0*ctr.x;
+        const uint hi1 = mulhi(M1, ctr.z), lo1 = M1*ctr.z;
+        ctr = uint4(hi1 ^ ctr.y ^ key.x, lo1, hi0 ^ ctr.w ^ key.y, lo0);
+    }
+    return ctr;
+}
+
+// Draw number `draw` of particle `stream`'s pair of standard normals: Box-Muller
+// on the block's first two words, with u1 in (0, 1] so the log is finite.
+inline float2 normal_pair(uint draw, uint stream, constant TraceParams& P) {
+    const uint4 r = philox4x32_10(uint4(draw, 0u, stream, 0u),
+                                  uint2(P.coll_seed[0], P.coll_seed[1]));
+    const float u1 = (float)((r.x >> 8) + 1u) * 0x1p-24f;
+    const float u2 = (float)(r.y >> 8) * 0x1p-24f;
+    const float radius = sqrt(-2.0f*log(u1));
+    const float angle = 2.0f*M_PI_F*u2;
+    return float2(radius*cos(angle), radius*sin(angle));
+}
+
+// erf(x) and the Chandrasekhar function G(x) = (erf x - x erf' x) / (2 x^2)
+// with G'(x) = erf' x - 2 G / x, for x >= 0. Below x = 1 both come from their
+// Taylor series, which spares G the cancellation of erf x against x erf' x
+// (a factor 40 at x = 0.2, the alphas' speed against thermal electrons).
+// Above it, erf = 1 - erfc with the Chebyshev erfc of Numerical Recipes
+// (relative error below 1.2e-7), and G from its definition, where the
+// cancellation is at most a factor 2. erf is accurate to 2e-7, G to 3e-7.
+inline void chandrasekhar(float x, thread float& erf_x, thread float& G,
+                          thread float& Gp) {
+    const float two_over_sqrt_pi = 1.1283791670955126f;
+    const float y = x*x;
+    const float two_exp = two_over_sqrt_pi*exp(-y);
+    if (x == 0.0f) {
+        erf_x = 0.0f;
+        G = 0.0f;
+        Gp = two_over_sqrt_pi / 3.0f;
+        return;
+    }
+    if (x < 1.0f) {
+        // erf x = (2/sqrt(pi)) x sum_n (-1)^n y^n / (n! (2n + 1)), n = 0 .. 10
+        float e = 1.31225329638028058e-08f;
+        e = e*y - 1.45038522231504685e-07f;
+        e = e*y + 1.45891690009337058e-06f;
+        e = e*y - 1.32275132275132281e-05f;
+        e = e*y + 1.06837606837606838e-04f;
+        e = e*y - 7.57575757575757575e-04f;
+        e = e*y + 4.62962962962962937e-03f;
+        e = e*y - 2.38095238095238082e-02f;
+        e = e*y + 1.00000000000000006e-01f;
+        e = e*y - 3.33333333333333315e-01f;
+        e = e*y + 1.00000000000000000e+00f;
+        // G = (2/sqrt(pi)) x sum_n (-1)^(n+1) n y^(n-1) / (n! (2n + 1)), n = 1 .. 12
+        float g = -1.00208433541766882e-09f;
+        g = g*y + 1.19814431408634308e-08f;
+        g = g*y - 1.31225329638028058e-07f;
+        g = g*y + 1.30534670008354224e-06f;
+        g = g*y - 1.16713352007469646e-05f;
+        g = g*y + 9.25925925925925880e-05f;
+        g = g*y - 6.41025641025641025e-04f;
+        g = g*y + 3.78787878787878798e-03f;
+        g = g*y - 1.85185185185185175e-02f;
+        g = g*y + 7.14285714285714246e-02f;
+        g = g*y - 2.00000000000000011e-01f;
+        g = g*y + 3.33333333333333315e-01f;
+        erf_x = two_over_sqrt_pi*x*e;
+        G = two_over_sqrt_pi*x*g;
+    } else {
+        // erfc x = t exp(-x^2 + P(t)), t = 1 / (1 + x/2)
+        const float t = 1.0f / (1.0f + 0.5f*x);
+        float p = 0.17087277f;
+        p = p*t - 0.82215223f;
+        p = p*t + 1.48851587f;
+        p = p*t - 1.13520398f;
+        p = p*t + 0.27886807f;
+        p = p*t - 0.18628806f;
+        p = p*t + 0.09678418f;
+        p = p*t + 0.37409196f;
+        p = p*t + 1.00002368f;
+        p = p*t - 1.26551223f;
+        erf_x = 1.0f - t*exp(-y + p);
+        G = (erf_x - x*two_exp) / (2.0f*y);
+    }
+    Gp = two_exp - 2.0f*G / x;
+}
+
+// Collision coefficients of a test particle (mass P.mass, charge in the
+// species constants) of speed v at flux label s, summed over the species in
+// coll; a port of compute_collision_coefficients_core. Returns false where
+// the model is undefined (a Coulomb logarithm <= 0); then out is unset.
+inline bool collision_coefficients(float v, float s, device const float* coll,
+                                   constant TraceParams& P,
+                                   thread CollCoefficients& out) {
+    float n_b[COLL_MAX_SPECIES];
+    float T_b[COLL_MAX_SPECIES];
+    float inv_lD_sq = 0.0f;
+    float T_min = INFINITY;
+    for (int ib = 0; ib < P.coll_n_species; ++ib) {
+        device const float* h = coll + COLL_HEADER*ib;
+        const int n_pts = (int)h[COLL_N_POINTS];
+        const float lo = h[COLL_S_MIN];
+        const float ds = h[COLL_DS];
+        const float hi = lo + (n_pts - 1)*ds;
+        const float sc = clamp(s, lo, hi);
+        const int i = clamp((int)((sc - lo) / ds), 0, n_pts - 2);
+        const float w = (sc - (lo + i*ds)) / ds;
+        device const float* nT = coll + (int)h[COLL_OFFSET] + 2*i;
+        n_b[ib] = nT[0]*(1.0f - w) + nT[2]*w;
+        T_b[ib] = nT[1]*(1.0f - w) + nT[3]*w;
+        if (n_b[ib] > 0.0f && T_b[ib] > 0.0f) {
+            inv_lD_sq += n_b[ib]*h[COLL_DEBYE] / T_b[ib];
+            T_min = min(T_min, T_b[ib]);
+        }
+    }
+    const float lambda_D = inv_lD_sq > 0.0f ? 1.0f / sqrt(inv_lD_sq) : 0.0f;
+
+    out.D_par = 0.0f;
+    out.dD_par_dv = 0.0f;
+    out.nu_D = 0.0f;
+    out.K = 0.0f;
+    out.v_cutoff = T_min < INFINITY ? COLL_CUTOFF*sqrt(T_min / P.mass) : 0.0f;
+    for (int ib = 0; ib < P.coll_n_species; ++ib) {
+        if (!(n_b[ib] > 0.0f && T_b[ib] > 0.0f)) {
+            continue;
+        }
+        device const float* h = coll + COLL_HEADER*ib;
+        const float v_th_sq = h[COLL_TWO_OVER_MB]*T_b[ib];
+        const float v_th = sqrt(v_th_sq);
+        const float x = v / v_th;
+        const float v_eff_sq = v*v + v_th_sq;
+        const float bcl = h[COLL_BCL] / v_eff_sq;
+        const float bqm = h[COLL_BQM] / sqrt(v_eff_sq);
+        const float lnL = log(lambda_D / max(bcl, bqm));
+        if (!(lnL > 0.0f)) {
+            return false;
+        }
+        float erf_x, G, Gp;
+        chandrasekhar(x, erf_x, G, Gp);
+        const float gamma = n_b[ib]*lnL*h[COLL_GAMMA];
+        const float D_par_b = gamma*G / v;
+        const float dD_par_dv_b = gamma*(Gp / v_th - G / v) / v;
+        out.D_par += D_par_b;
+        out.dD_par_dv += dD_par_dv_b;
+        out.nu_D += gamma*(erf_x - G) / (v*v*v);
+        // drag Q = -gamma G m_a / T_b, then K = Q + dD_par/dv + 2 D_par / v
+        out.K += -gamma*G*P.mass / T_b[ib] + dD_par_dv_b + 2.0f*D_par_b / v;
+    }
+    return true;
+}
+
+// Sub-steps the kick over a window h needs; a port of collision_substeps.
+inline int collision_substeps(float v, thread const CollCoefficients& c, float h) {
+    if (!(h > 0.0f) || !(v > 0.0f)) {
+        return 1;
+    }
+    const float max_drift = max(c.nu_D*h, fabs(c.K)*h / v);
+    const float n_for_drift = max_drift / COLL_SUBSTEP_SAFETY;
+    const float variance = 2.0f*c.D_par*h;
+    const float spread = variance > 0.0f ? sqrt(variance) / v : 0.0f;
+    const float n_for_diffusion = (spread / COLL_SUBSTEP_SAFETY)*(spread / COLL_SUBSTEP_SAFETY);
+    const float n = clamp(max(n_for_drift, n_for_diffusion), 1.0f,
+                          (float)COLL_MAX_SUBSTEPS);
+    return (int)ceil(n);
+}
+
+// One Milstein step of (v, xi) over h; a port of milstein_collision_step
+// with each increment summed before it is added (see the section comment).
+inline void milstein_step(thread float& v, thread float& xi,
+                          thread const CollCoefficients& c, float h, float dW_v,
+                          float dW_xi) {
+    const float g_v = sqrt(2.0f*c.D_par);
+    const float g_xi = sqrt(c.nu_D*(1.0f - xi)*(1.0f + xi));
+    const float dv = c.K*h + g_v*dW_v + 0.5f*c.dD_par_dv*(dW_v*dW_v - h);
+    const float dxi = -xi*c.nu_D*h + g_xi*dW_xi - 0.5f*xi*c.nu_D*(dW_xi*dW_xi - h);
+    v += dv;
+    xi += dxi;
+    // reflect v off the thermal cutoff and mirror xi at +-1, as ASCOT5 does
+    if (v < c.v_cutoff) {
+        v = 2.0f*c.v_cutoff - v;
+    }
+    if (xi > 1.0f) {
+        xi = 2.0f - xi;
+    } else if (xi < -1.0f) {
+        xi = -2.0f - xi;
+    }
+    xi = clamp(xi, -1.0f, 1.0f);
+}
+
+// The kick over an accepted orbit step of h at flux label s: sub-cycled as
+// solve_sde does, each sub-step re-sized from the coefficients at the updated
+// speed. Draws one normal pair per sub-step from stream `stream`, advancing
+// draw. Leaves (v, xi) unchanged where the model is undefined.
+inline void collision_kick(thread float& v, thread float& xi, float s, float h,
+                           thread uint& draw, uint stream,
+                           device const float* coll, constant TraceParams& P) {
+    CollCoefficients c;
+    if (!collision_coefficients(v, s, coll, P, c)) {
+        return;
+    }
+    float t_left = h;
+    for (int pass = 0; pass < COLL_MAX_SUBSTEP_PASSES; ++pass) {
+        const int n = pass == COLL_MAX_SUBSTEP_PASSES - 1
+                    ? 1 : collision_substeps(v, c, t_left);
+        const float h_sub = n == 1 ? t_left : t_left / (float)n;
+        const float sqrt_h = sqrt(h_sub);
+        const float2 z = normal_pair(draw, stream, P);
+        ++draw;
+        milstein_step(v, xi, c, h_sub, z.x*sqrt_h, z.y*sqrt_h);
+        if (n == 1) {
+            break;
+        }
+        t_left -= h_sub;
+        if (!collision_coefficients(v, s, coll, P, c)) {
+            break;
+        }
+    }
+}
+
 // Error estimation, step acceptance and step-size control; a port of
 // cuda_kernel.cu::adjust_time.
 inline void adjust_time(threadgroup float* t,
@@ -981,9 +1271,15 @@ inline void adjust_time(threadgroup float* t,
                         threadgroup const float* dtmax,
                         threadgroup const bool* is_valid,
                         threadgroup const float* block_interpolants,
+                        threadgroup float* mu,
+                        threadgroup uint* rng_draws,
+                        threadgroup float* v_tot,
+                        device const float* coll,
+                        uint first_particle,
                         constant TraceParams& P,
                         uint tid) {
     const int p = tid % PARTICLES_PER_BLOCK;        // particle
+    const bool collisional = COLLISIONAL;
     const int state_id = tid / PARTICLES_PER_BLOCK; // state variable
 
     const bool active = is_valid[p] && !(has_left[p] || t[p] >= tmax[p]);
@@ -1039,12 +1335,36 @@ inline void adjust_time(threadgroup float* t,
             if (0.5f < max_err) {
                 dt_new = dt_p;
             }
-            t[p] += dt_p;
+            // a collisional step sized to land on tmax (below) lands there
+            // exactly, whatever the rounding of t + dt
+            t[p] = collisional && dt_p >= tmax[p] - t[p] ? tmax[p] : t[p] + dt_p;
         }
         dt_new = min(dt_new, dtmax[p]);
+        // Collisional traces land exactly on tmax, as solve_sde and the CUDA
+        // kernel do, so the kick never covers time past it
+        if (collisional && t[p] < tmax[p]) {
+            dt_new = min(dt_new, tmax[p] - t[p]);
+        }
         dt[p] = dt_new;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (collisional && accept && state_id == 0) {
+        // the last stage's point is the accepted state, so its interpolants
+        // hold |B| there (slot 0 of every Boozer table)
+        const float B = block_interpolants[0*PARTICLES_PER_BLOCK + p];
+        const float v_par = state[3*PARTICLES_PER_BLOCK + p];
+        float v = sqrt(v_par*v_par + 2.0f*mu[p]*B);
+        float xi = v_par / v;
+        const float x1 = state[0*PARTICLES_PER_BLOCK + p];
+        const float x2 = state[1*PARTICLES_PER_BLOCK + p];
+        uint draw = rng_draws[p];
+        collision_kick(v, xi, sqrt(x1*x1 + x2*x2), dt_p, draw, first_particle + p,
+                       coll, P);
+        rng_draws[p] = draw;
+        state[3*PARTICLES_PER_BLOCK + p] = v*xi;
+        mu[p] = v*v*(1.0f - xi)*(1.0f + xi) / (2.0f*B);
+        v_tot[p] = v;
+    }
     if (accept && state_id == 0) {
         if (P.rhs_id == RHS_CARTESIAN_VACUUM) {
             check_has_left_cartesian(has_left, block_interpolants, tid);
@@ -1137,11 +1457,14 @@ kernel void setup_boozer(device const float* state_g [[buffer(0)]],
 // Advance particles by up to P.max_steps accepted-or-rejected DP5 steps; the
 // bounded, fixed-assignment port of cuda_kernel.cu::particle_trace_kernel.
 // All per-particle state lives in device buffers so the host can redispatch
-// until every particle reaches tmax or leaves the plasma.
+// until every particle reaches tmax or leaves the plasma. A collisional trace
+// (P.coll_n_species > 0) also kicks (v, xi) after each accepted step, which
+// changes mu and the speed; it carries each particle's Philox draw count and
+// speed in rng_draws_g and v_tot_g. A collisionless one never touches them.
 kernel void trace_boozer(device float* state_g [[buffer(0)]],
                          device const float* quadpts_arr [[buffer(1)]],
                          device float* derivs_g [[buffer(2)]],
-                         device const float* mu_g [[buffer(3)]],
+                         device float* mu_g [[buffer(3)]],
                          device const float* tmax_g [[buffer(4)]],
                          device float* t_g [[buffer(5)]],
                          device float* dt_g [[buffer(6)]],
@@ -1149,9 +1472,13 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
                          device uchar* has_left_g [[buffer(8)]],
                          constant TraceParams& P [[buffer(9)]],
                          device const float* saw [[buffer(10)]],
+                         device const float* coll [[buffer(11)]],
+                         device uint* rng_draws_g [[buffer(12)]],
+                         device float* v_tot_g [[buffer(13)]],
                          uint tid [[thread_index_in_threadgroup]],
                          uint bid [[threadgroup_position_in_grid]]) {
     uint idx = tid + bid*PARTICLES_PER_BLOCK;
+    const bool collisional = COLLISIONAL;
 
     threadgroup float x_temp[5*PARTICLES_PER_BLOCK];
     threadgroup bool symmetry_exploited[PARTICLES_PER_BLOCK];
@@ -1169,6 +1496,8 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
     threadgroup float block_tmax[PARTICLES_PER_BLOCK];
     threadgroup float block_dtmax[PARTICLES_PER_BLOCK];
     threadgroup float block_mu[PARTICLES_PER_BLOCK];
+    threadgroup uint rng_draws[PARTICLES_PER_BLOCK];
+    threadgroup float v_tot[PARTICLES_PER_BLOCK];
 
     device float* block_derivs = derivs_g + bid*PARTICLES_PER_BLOCK*7*N_DERIV_OUTPUTS;
 
@@ -1187,6 +1516,15 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         block_mu[tid] = mu_g[idx];
         has_left[tid] = has_left_g[idx] != 0;
         symmetry_exploited[tid] = false;
+        if (collisional) {
+            rng_draws[tid] = rng_draws_g[idx];
+            v_tot[tid] = v_tot_g[idx];
+            // setup_boozer sized the first step from the orbit alone, so it
+            // can reach past tmax; adjust_time bounds every later one
+            if (block_t[tid] < block_tmax[tid]) {
+                block_dt[tid] = min(block_dt[tid], block_tmax[tid] - block_t[tid]);
+            }
+        }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -1206,7 +1544,10 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         if (tid < (uint)PARTICLES_PER_BLOCK) {
             is_active[tid] = is_valid_arr[tid] &&
                              !(block_t[tid] >= block_tmax[tid] || has_left[tid]);
-            needs_stage0[tid] = is_active[tid] && (block_t[tid] == 0.0f);
+            // a kick changes v_par and mu after the last stage's derivative
+            // became the next step's first, so collisional traces always
+            // evaluate stage 0 afresh (as the CUDA collisional kernels do)
+            needs_stage0[tid] = is_active[tid] && (block_t[tid] == 0.0f || collisional);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -1222,7 +1563,8 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
                          block_mu, is_active, interp_pt, block_interpolants, saw, P, tid);
         }
         adjust_time(block_t, block_dt, block_tmax, state, block_derivs, x_temp,
-                    has_left, block_dtmax, is_valid_arr, block_interpolants, P, tid);
+                    has_left, block_dtmax, is_valid_arr, block_interpolants, block_mu,
+                    rng_draws, v_tot, coll, bid*PARTICLES_PER_BLOCK, P, tid);
         // orders adjust_time's reads of derivs, and its first-same-as-last
         // copy, before the next step's writes by other threads
         threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
@@ -1235,6 +1577,11 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         t_g[idx] = block_t[tid];
         dt_g[idx] = block_dt[tid];
         has_left_g[idx] = has_left[tid] ? 1 : 0;
+        if (collisional) {
+            mu_g[idx] = block_mu[tid];
+            rng_draws_g[idx] = rng_draws[tid];
+            v_tot_g[idx] = v_tot[tid];
+        }
     }
 }
 
@@ -1363,5 +1710,62 @@ kernel void test_derivs_boozer(device const float* quadpts_arr [[buffer(0)]],
         for (int i = 0; i < 4; ++i) {
             out[4*idx + i] = block_derivs[i*PARTICLES_PER_BLOCK + tid];
         }
+    }
+}
+
+// The collision building blocks, one item per thread, for the tests; mode
+// selects which (must match CollTestMode in metal_wrapper.mm):
+//   0 Philox4x32-10: in_u (ctr.x, ctr.y, ctr.z, ctr.w, key.x, key.y) -> out_u 4 words
+//   1 chandrasekhar: in_f x -> out_f (erf x, G, G')
+//   2 coefficients:  in_f (v, s) -> out_f (D_par, dD_par/dv, nu_D, K, v_cutoff, ok)
+//   3 kick:          in_f (v, xi, s, h, n_kicks) -> out_f (v, xi), out_u draws;
+//                    stream = item index, draws counted from 0
+//   4 normals:       in_u (stream, draw) -> out_f the pair that draw yields
+kernel void test_collisions(device const float* in_f [[buffer(0)]],
+                            device const uint* in_u [[buffer(1)]],
+                            device float* out_f [[buffer(2)]],
+                            device uint* out_u [[buffer(3)]],
+                            device const float* coll [[buffer(4)]],
+                            constant TraceParams& P [[buffer(5)]],
+                            constant int& mode [[buffer(6)]],
+                            uint gid [[thread_position_in_grid]]) {
+    if (gid >= (uint)P.nparticles) {
+        return;
+    }
+    if (mode == 0) {
+        device const uint* a = in_u + 6*gid;
+        const uint4 r = philox4x32_10(uint4(a[0], a[1], a[2], a[3]), uint2(a[4], a[5]));
+        for (int i = 0; i < 4; ++i) {
+            out_u[4*gid + i] = r[i];
+        }
+    } else if (mode == 1) {
+        float erf_x, G, Gp;
+        chandrasekhar(in_f[gid], erf_x, G, Gp);
+        out_f[3*gid + 0] = erf_x;
+        out_f[3*gid + 1] = G;
+        out_f[3*gid + 2] = Gp;
+    } else if (mode == 2) {
+        CollCoefficients c;
+        const bool ok = collision_coefficients(in_f[2*gid], in_f[2*gid + 1], coll, P, c);
+        out_f[6*gid + 0] = ok ? c.D_par : 0.0f;
+        out_f[6*gid + 1] = ok ? c.dD_par_dv : 0.0f;
+        out_f[6*gid + 2] = ok ? c.nu_D : 0.0f;
+        out_f[6*gid + 3] = ok ? c.K : 0.0f;
+        out_f[6*gid + 4] = ok ? c.v_cutoff : 0.0f;
+        out_f[6*gid + 5] = ok ? 1.0f : 0.0f;
+    } else if (mode == 3) {
+        device const float* a = in_f + 5*gid;
+        float v = a[0], xi = a[1];
+        uint draw = 0;
+        for (int k = 0; k < (int)a[4]; ++k) {
+            collision_kick(v, xi, a[2], a[3], draw, gid, coll, P);
+        }
+        out_f[2*gid + 0] = v;
+        out_f[2*gid + 1] = xi;
+        out_u[gid] = draw;
+    } else if (mode == 4) {
+        const float2 z = normal_pair(in_u[2*gid + 1], in_u[2*gid], P);
+        out_f[2*gid + 0] = z.x;
+        out_f[2*gid + 1] = z.y;
     }
 }

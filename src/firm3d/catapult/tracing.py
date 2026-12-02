@@ -887,11 +887,13 @@ def trace_particles_boozer_with_collisions_gpu(
     Results are not comparable element-by-element with the CPU tracer even at
     a fixed seed: the two draw from different generators (Philox against
     mt19937_64) and take different step sequences, so agreement is
-    statistical.
+    statistical. The CUDA and Metal backends both use Philox4x32-10, but
+    with different streams, so they agree with each other statistically too.
 
     Args:
         field: A :class:`~firm3d.catapult.field.CatapultBoozerField` built in
-            double precision.
+            double precision on CUDA, single precision on Metal (Apple GPUs
+            have no FP64).
         stz_inits: ``(nparticles, 3)`` array of initial ``(s, theta, zeta)``.
         parallel_speeds: ``(nparticles,)`` array of initial ``v_par`` in m/s.
         backgrounds: A :class:`~firm3d.field.collisions.ThermalBackground` or
@@ -911,7 +913,7 @@ def trace_particles_boozer_with_collisions_gpu(
         ``[t, s, theta, zeta, v_par, v, dt]``.
 
     Raises:
-        ValueError: If ``field`` is not in double precision; if
+        ValueError: If ``field`` is not in the backend's precision; if
             ``backgrounds`` is empty or holds more than
             ``firm3dpp.COLL_MAX_SPECIES`` species; if ``parallel_speeds``
             does not match ``stz_inits`` in length or exceeds ``vtotal`` in
@@ -922,10 +924,16 @@ def trace_particles_boozer_with_collisions_gpu(
         raise TypeError(
             f"field must be a CatapultBoozerField, got {type(field).__name__}"
         )
-    if field.dtype != np.float64:
+    # CUDA traces collisions in double only; the Metal backend, which has no
+    # FP64, in single only (docs/metal/collisions.md)
+    if getattr(firm3dpp, "gpu_backend", None) == "metal":
+        precision, dtype = "single", np.float32
+    else:
+        precision, dtype = "double", np.float64
+    if field.dtype != dtype:
         raise ValueError(
-            "collisional tracing runs in double precision; build the field "
-            "with precision='double'"
+            f"collisional tracing on this GPU backend runs in {precision} "
+            f"precision; build the field with precision='{precision}'"
         )
     nparticles = stz_inits.shape[0]
     vtotal = _vtotal(Ekin, mass)
