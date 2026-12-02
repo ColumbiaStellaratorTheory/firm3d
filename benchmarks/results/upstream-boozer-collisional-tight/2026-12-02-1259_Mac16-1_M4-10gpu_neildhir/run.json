@@ -1,0 +1,176 @@
+{
+  "benchmark": "upstream-boozer-collisional-tight",
+  "kind": "collisions",
+  "run_id": "2026-12-02-1259_Mac16-1_M4-10gpu_neildhir",
+  "created": "2026-12-02T12:59:27-08:00",
+  "tag": "neildhir",
+  "machine": {
+    "model_name": "MacBook Pro",
+    "model_identifier": "Mac16,1",
+    "chip": "Apple M4",
+    "cpu_cores": 10,
+    "cpu_performance_cores": 4,
+    "cpu_efficiency_cores": 6,
+    "gpu_cores": 10,
+    "memory_gb": 16,
+    "macos": "27.2.1",
+    "macos_build": "26B131"
+  },
+  "mpi_ranks": 10,
+  "conditions_at_launch": {
+    "power_source": "AC Power",
+    "low_power_mode": false,
+    "thermal_state": "nominal",
+    "load_average": 2.642578125
+  },
+  "legs": {
+    "cpu": {
+      "conditions_before": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 2.7919921875
+      },
+      "conditions_after": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 50.67578125
+      },
+      "duration_s": 1174.4591219425201
+    },
+    "metal": {
+      "conditions_before": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 19.35546875
+      },
+      "conditions_after": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 7.63134765625
+      },
+      "duration_s": 58.68596005439758
+    }
+  },
+  "fingerprints": {
+    "config": "f6233f16e26d5f7b57b643f41015e3b78f08a6f3442263a2885207d35f6c04a6",
+    "equilibrium": "086f1e813ec45306d5c8d4cc43beca20cfbe70f0e105c67eff6e004946ffd805",
+    "metal_sources": "f80df675ec65610a8efe762f2c6288761875ca6ac1e7ba0b8b4e1789ff767df9"
+  },
+  "software": {
+    "commit": "23687ca1d3df708abe041729905c163fdc140e7a",
+    "dirty": false,
+    "python": "3.12.14",
+    "mpi": "mpiexec (Open MPI) 5.0.11"
+  },
+  "config": {
+    "kind": "collisions",
+    "description": "fusion-birth alphas with collisions, ATEN vacuum field, energy-conserving tolerances",
+    "glance_title": "Upstream Boozer collisional, tight tolerance",
+    "boozmn_file": "../examples/inputs/wout_aten_rescaled.nc",
+    "enforce_vacuum": true,
+    "gpu_table_from": "interpolated_field",
+    "particle": {
+      "mass_kg": 6.644657345e-27,
+      "charge_C": 3.204353268e-19,
+      "energy_J": 5.639661751679999e-13
+    },
+    "backgrounds": {
+      "density_m3": 1e+20,
+      "temperature_eV": 11500.0,
+      "grid_points": 512,
+      "species": [
+        {
+          "name": "deuterium",
+          "mass_kg": 3.34524384738e-27,
+          "charge_C": 1.602176634e-19,
+          "density_fraction": 0.5
+        },
+        {
+          "name": "tritium",
+          "mass_kg": 5.01786577107e-27,
+          "charge_C": 1.602176634e-19,
+          "density_fraction": 0.5
+        },
+        {
+          "name": "electrons",
+          "mass_kg": 9.1093837015e-31,
+          "charge_C": -1.602176634e-19,
+          "density_fraction": 1.0
+        }
+      ]
+    },
+    "interpolation": {
+      "resolution": 15,
+      "degree": 3
+    },
+    "tracing": {
+      "tmax_s": 0.01,
+      "tol": {
+        "cpu": 1e-08,
+        "metal": 1e-07
+      },
+      "rng_seed": 0
+    },
+    "scaling_nparticles": [
+      100,
+      500,
+      1000,
+      5000
+    ],
+    "validation": {
+      "nparticles": 10000,
+      "tmax_s": 0.01,
+      "tmin_s": 1e-05
+    },
+    "sampling": {
+      "scheme": "global_seed",
+      "population": 100000
+    },
+    "seed": 8
+  },
+  "sanity": {
+    "passed": true,
+    "checks": [
+      {
+        "workload": "100 x 0.01 s",
+        "n_lost_cpu": 0,
+        "n_lost_metal": 0,
+        "passed": true
+      },
+      {
+        "workload": "500 x 0.01 s",
+        "n_lost_cpu": 0,
+        "n_lost_metal": 0,
+        "passed": true
+      },
+      {
+        "workload": "1000 x 0.01 s",
+        "n_lost_cpu": 0,
+        "n_lost_metal": 0,
+        "passed": true
+      },
+      {
+        "workload": "5000 x 0.01 s",
+        "n_lost_cpu": 0,
+        "n_lost_metal": 0,
+        "passed": true
+      },
+      {
+        "workload": "10000 x 0.01 s (validation)",
+        "n_lost_cpu": 0,
+        "n_lost_metal": 0,
+        "passed": true
+      },
+      {
+        "workload": "mean v / v0 at tmax (validation)",
+        "mean_speed_cpu": 0.964910012300472,
+        "mean_speed_metal": 0.9648458524162478,
+        "passed": true
+      }
+    ]
+  }
+}

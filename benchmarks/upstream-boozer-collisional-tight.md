@@ -23,6 +23,9 @@ benchmark.
 ## Results
 
 <!-- make_plots:summary -->
+| Machine | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
+| --- | --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 340.8 s / 10.7 s | 31.8× | 680.2 s / 18.6 s | 36.5× | 0 / 0 |
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-boozer-collisional-tight/scaling.png)
@@ -45,4 +48,20 @@ paired mean shift with its 95% interval, spread ratio, KS and
 Anderson–Darling, over the alphas confined in both traces.
 
 <!-- make_plots:distributions -->
+| Machine | Traces | Paired | v / v0 | pitch | s |
+| --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 10,000 | shift -6.4e-05 (-3.1e-04 to +1.9e-04); spread ×1.010; KS D 0.014, p 0.27; AD p ≥ 0.25 | shift +2.7e-03 (-2.2e-04 to +5.6e-03); spread ×0.999; KS D 0.011, p 0.63; AD p ≥ 0.25 | shift -1.7e-04 (-1.1e-03 to +7.2e-04); spread ×0.996; KS D 0.005, p 1; AD p ≥ 0.25 |
 <!-- /make_plots:distributions -->
+
+On the M4 (2026-12-02), the CPU and Metal collision operators agree in
+every variable: Metal minus CPU in speed is −6.4e-5 v0, its interval
+straddling zero, ten times tighter than the 5.8e-4 gap at upstream's
+tolerance, with KS and Anderson–Darling finding nothing. Both slow the
+alphas by 3.51% in 10 ms.
+
+Set alpha by alpha against these traces, the runs at 1e-6 end slower by
+3.9e-3 v0 (CPU), 4.4e-3 v0 (Metal) and 4.6e-3 v0 (upstream's CUDA run,
+whose first 10,000 alphas are these), each to ±3.1e-4 or better: the
+integration error at upstream's tolerance, measured on the full ensemble.
+It makes the CUDA run's slowing 3.97% instead of 3.51%, about an eighth too
+much.
