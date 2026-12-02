@@ -164,6 +164,19 @@ the alphas slow by about 4% in 10 ms (mean v / v0 0.960 in upstream's CUDA
 run, born mostly near the hot core). A 100 ms leg (upstream's
 non-benchmark default) can follow for more signal.
 
+Measured 2026-12-01 (`benchmarks/upstream-boozer-collisional.md`): the
+paired shift resolves a CPU-vs-GPU speed gap of 5.8e-4 v0, with Metal on
+CUDA's side, and its cause is the orbit integrator at tol 1e-6, not the
+collision kick. Without collisions, 1,000 alphas over 10 ms lose energy:
+mean v / v0 − 1 of −4.2e-3 (CPU) and −4.9e-3 (Metal), the paired CPU-Metal
+difference 6.3e-4 ± 2.6e-4, the whole collisional gap. At tol 1e-8 (CPU)
+and 1e-7 (Metal) the loss falls to −5.8e-5 and −2.0e-5. With collisions,
+the CPU slows the alphas by 3.92% at 1e-6 and 3.55% at 1e-8: about a tenth
+of the 4% above, CUDA's included, is integration error. Comparing the
+collision operators themselves needs tolerances at which the orbits
+conserve energy; at upstream's 1e-6 the benchmark measures the workload
+as upstream runs it.
+
 ## Tests
 
 Port upstream's statistical GPU collision tests

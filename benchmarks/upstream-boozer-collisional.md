@@ -100,8 +100,20 @@ than both GPUs, by 5.8e-4 v0 against Metal and 7.8e-4 v0 against CUDA,
 about 1.5% of the 4% they slow by in 10 ms, with intervals clear of zero
 and KS and Anderson–Darling agreeing. Pitch and flux label agree between
 all three. So the gap in the CPU-vs-GPU row above is between upstream's
-CPU and GPU collision code, which Metal follows, not a Metal fault. Its
-cause is not known yet.
+CPU and GPU tracers, which Metal follows, not a Metal fault.
+
+Its cause is the orbit integration, not the collisions (measured
+2026-12-01, 1,000 of these alphas over 10 ms, so to about ±3e-4 v0). With
+the collisions switched off, the speed should stay v0, but at tolerance
+1e-6 every tracer loses energy: mean v / v0 − 1 is −4.2e-3 on the CPU and
+−4.9e-3 on Metal, mostly in passing alphas and most near the axis. Alpha
+by alpha, the CPU keeps 6.3e-4 (±2.6e-4) v0 more than Metal, which is the
+whole collisional gap (5.8e-4 ± 2.6e-4). Tighter tolerances remove the
+loss: −5.8e-5 on the CPU at 1e-8, −2.0e-5 on Metal at 1e-7. The same error
+inflates the slowing itself: with collisions, the CPU's alphas slow by
+3.92% at 1e-6 and 3.55% at 1e-8, so about a tenth of the slowing in
+upstream's example at its tolerance, the CUDA run's included, is
+integration error.
 
 Upstream's data are not in this repository, so only the maintainer can
 regenerate this comparison; `references/perlmutter-a100.yaml` says
