@@ -32,7 +32,7 @@ inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=t
 // it). They are separate ids rather than a runtime flag so the collisionless
 // kernels keep their deriv and interpolant counts, and their occupancy.
 
-enum class RHS {GC_CartesianVacuum, GC_BoozerVacuum, GC_Boozer, GC_BoozerVacuumSAW, GC_BoozerNoKSAW, FO_CartesianVacuum};
+enum class RHS {GC_CartesianVacuum, GC_BoozerVacuum, GC_Boozer, GC_BoozerVacuumSAW, GC_BoozerNoKSAW, FO_Cartesian};
 
 enum class CoordSys {Cartesian, Boozer};
 
@@ -41,7 +41,7 @@ template<RHS id>
 __host__ __device__ constexpr CoordSys map_rhs_to_coord(){
     if constexpr(id == RHS::GC_BoozerVacuum || id == RHS::GC_Boozer || id == RHS::GC_BoozerVacuumSAW || id == RHS::GC_BoozerNoKSAW){
         return CoordSys::Boozer;
-    } else if constexpr (id == RHS::GC_CartesianVacuum || id == RHS::FO_CartesianVacuum) {
+    } else if constexpr (id == RHS::GC_CartesianVacuum || id == RHS::FO_Cartesian) {
         return CoordSys::Cartesian;
     }
 }
@@ -56,7 +56,7 @@ __host__ __device__ constexpr int map_rhs_to_n_interpolants(){
         return 12;
     } else if constexpr(id == RHS::GC_BoozerVacuumSAW || id == RHS::GC_BoozerNoKSAW){
         return 10;
-    } else if constexpr(id == RHS::FO_CartesianVacuum){
+    } else if constexpr(id == RHS::FO_Cartesian){
         return 4;
     }
 }
@@ -72,7 +72,7 @@ __host__ __device__ constexpr int map_rhs_to_n_deriv_outputs(){
         return 4 + (coll ? 1 : 0);
     } else if constexpr(id == RHS::GC_CartesianVacuum){
         return 5 + (coll ? 2 : 0);
-    } else if constexpr(id == RHS::FO_CartesianVacuum){
+    } else if constexpr(id == RHS::FO_Cartesian){
         return 7;
     }
 }
@@ -81,7 +81,7 @@ __host__ __device__ constexpr int map_rhs_to_n_deriv_outputs(){
 // guiding center has 4 state elements, full orbit has 6
 template<RHS id>
 __host__ __device__ constexpr int map_rhs_to_n_state_elts(){
-    if constexpr(id == RHS::FO_CartesianVacuum){
+    if constexpr(id == RHS::FO_Cartesian){
         return 6;
     } else {
         return 4;
@@ -700,8 +700,8 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
 };
 
 template <typename T, RHS id, bool coll>
-__device__ void rhs_FO_CartesianVacuum(T* __restrict__ derivs, const T* __restrict__ x_temp, const T* __restrict__ block_interpolants, const bool* __restrict__ symmetry_exploited, const T* __restrict__ mu){
-    constexpr int nout = map_rhs_to_n_deriv_outputs<RHS::FO_CartesianVacuum, false>();
+__device__ void rhs_FO_Cartesian(T* __restrict__ derivs, const T* __restrict__ x_temp, const T* __restrict__ block_interpolants, const bool* __restrict__ symmetry_exploited, const T* __restrict__ mu){
+    constexpr int nout = map_rhs_to_n_deriv_outputs<RHS::FO_Cartesian, false>();
 
     T x1 = x_temp[1*PARTICLES_PER_BLOCK];
     T x2 = x_temp[2*PARTICLES_PER_BLOCK];
@@ -770,8 +770,8 @@ __device__ void calc_derivs(int deriv_id, T* __restrict__ derivs, const T* __res
             rhs_GC_BoozerVacuum<T, id, coll>(output, x_temp, block_interpolants + threadIdx.x, symmetry_exploited, mu);
         } else if constexpr(id == RHS::GC_Boozer){
             rhs_GC_Boozer<T, id, coll>(output, x_temp, block_interpolants + threadIdx.x, symmetry_exploited, mu);
-        } else if constexpr(id == RHS::FO_CartesianVacuum){
-            rhs_FO_CartesianVacuum<T, id, coll>(output, x_temp, block_interpolants + threadIdx.x, symmetry_exploited, mu);
+        } else if constexpr(id == RHS::FO_Cartesian){
+            rhs_FO_Cartesian<T, id, coll>(output, x_temp, block_interpolants + threadIdx.x, symmetry_exploited, mu);
         }
     }
 
@@ -1618,7 +1618,7 @@ vector<T> gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> x1_range, py:
         for(int j=0; j<3; j++){
             init_pos[n_state_elts*i + j] = loc_init_arr[start + j];
         }
-        if constexpr(id == RHS::FO_CartesianVacuum){
+        if constexpr(id == RHS::FO_Cartesian){
             init_pos[n_state_elts*i + 3] = vtang_arr[3*i + 0];
             init_pos[n_state_elts*i + 4] = vtang_arr[3*i + 1];
             init_pos[n_state_elts*i + 5] = vtang_arr[3*i + 2];
@@ -1727,7 +1727,7 @@ template<typename T>
 vector<T> fo_cartesian_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> rrange,
         py::array_t<double> phirange, py::array_t<double> zrange, py::array_t<T> xyz_init, double m, double q, double vtotal, py::array_t<T> vtang,
         py::array_t<double> tmax, double tol, py::array_t<T> dt_in, py::array_t<T> mu_in, int nparticles){
-            return gpu_tracing<T, RHS::FO_CartesianVacuum, false>(quad_pts, rrange, phirange, zrange, xyz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles);
+            return gpu_tracing<T, RHS::FO_Cartesian, false>(quad_pts, rrange, phirange, zrange, xyz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles);
         }
 
 template vector<double> fo_cartesian_gpu_tracing<double>(py::array_t<double> quad_pts, py::array_t<double> rrange,
@@ -2013,7 +2013,7 @@ __device__ void account_for_symmetry(T* interpolants, bool* symmetry_exploited){
 template<typename T, RHS id, int n>
 __device__ void account_for_symmetry_rhs(T* interpolants, bool* symmetry_exploited){
     if(!symmetry_exploited[threadIdx.x]) return;
-    if constexpr ((id == RHS::GC_CartesianVacuum) || (id == RHS::FO_CartesianVacuum)){
+    if constexpr ((id == RHS::GC_CartesianVacuum) || (id == RHS::FO_Cartesian)){
         interpolants[0] *= T(-1.0);
         if constexpr (n >= 6) {
             interpolants[4] *= T(-1.0);
@@ -2206,7 +2206,7 @@ py::array_t<T> test_gpu_interpolation(py::array_t<T> quad_pts, py::array_t<doubl
     } else if(rhs == "boozer") {
         test_gpu_interpolation_kernel<T, RHS::GC_Boozer, 12><<<nblks, nthreads>>>(quadpts_d, loc_d, out_d, derivs_d, dt_d, t_d, n_points);
     } else if(rhs == "fo_cartesian_vacuum") {
-        test_gpu_interpolation_kernel<T, RHS::FO_CartesianVacuum, 4><<<nblks, nthreads>>>(quadpts_d, loc_d, out_d, derivs_d, dt_d, t_d, n_points);
+        test_gpu_interpolation_kernel<T, RHS::FO_Cartesian, 4><<<nblks, nthreads>>>(quadpts_d, loc_d, out_d, derivs_d, dt_d, t_d, n_points);
     }
     T out[n*n_points];
     gpuErrchk( cudaMemcpy(&out, out_d, n*n_points * sizeof(T), cudaMemcpyDeviceToHost) );
@@ -2298,7 +2298,7 @@ py::array_t<T> test_gpu_derivatives(py::array_t<T> quad_pts, py::array_t<double>
         init_pos[n_state_elts*i + 2] = loc_arr[3*i + 2];
 
 
-        if constexpr(id == RHS::FO_CartesianVacuum){
+        if constexpr(id == RHS::FO_Cartesian){
             init_pos[n_state_elts*i + 3] = vpar_arr[3*i + 0];
             init_pos[n_state_elts*i + 4] = vpar_arr[3*i + 1];
             init_pos[n_state_elts*i + 5] = vpar_arr[3*i + 2];
@@ -2418,7 +2418,7 @@ template<typename T>
 py::array_t<T> test_derivatives_fo_cartesian(py::array_t<T> quad_pts, py::array_t<double> x1_range, py::array_t<double> x2_range, py::array_t<double> x3_range, py::array_t<T> loc, py::array_t<T> vpar, double v_total, double m, double q, int n_points){
     py::array_t<T> time = py::array_t<T>(n_points); // dummy time
     std::fill(time.mutable_data(), time.mutable_data() + n_points, 0.0);
-    return test_gpu_derivatives<T, RHS::FO_CartesianVacuum>(quad_pts, x1_range, x2_range, x3_range, loc, vpar, time, v_total, m, q, n_points);
+    return test_gpu_derivatives<T, RHS::FO_Cartesian>(quad_pts, x1_range, x2_range, x3_range, loc, vpar, time, v_total, m, q, n_points);
 }
 
 template py::array_t<double> test_derivatives_fo_cartesian(py::array_t<double> quad_pts, py::array_t<double> x1_range, py::array_t<double> x2_range, py::array_t<double> x3_range, py::array_t<double> loc, py::array_t<double> vpar, double v_total, double m, double q, int n_points);
@@ -2659,7 +2659,7 @@ vector<double> test_gpu_timestep(py::array_t<double> quad_pts, py::array_t<doubl
         init_pos[n_state_elts*i + 1] = s * sin(theta);
         init_pos[n_state_elts*i + 2] = loc_init_arr[3*i + 2];
 
-        if constexpr(id == RHS::FO_CartesianVacuum){
+        if constexpr(id == RHS::FO_Cartesian){
             init_pos[n_state_elts*i + 3] = vtang_arr[3*i + 0];
             init_pos[n_state_elts*i + 4] = vtang_arr[3*i + 1];
             init_pos[n_state_elts*i + 5] = vtang_arr[3*i + 2];
@@ -2807,7 +2807,7 @@ vector<double> test_timestep_fo_cartesian(py::array_t<double> quad_pts, py::arra
         double tol, int nparticles){
     bool rescale_abstol_var = false;
     gpuErrchk(cudaMemcpyToSymbol(rescale_abstol_var_d, &rescale_abstol_var, sizeof(bool)) );
-    return test_gpu_timestep<RHS::FO_CartesianVacuum>(quad_pts, x1_range, x2_range, x3_range, loc_init, m, q, vtotal, vtang, tol, nparticles);
+    return test_gpu_timestep<RHS::FO_Cartesian>(quad_pts, x1_range, x2_range, x3_range, loc_init, m, q, vtotal, vtang, tol, nparticles);
 }
 
 vector<double> test_timestep_boozer(py::array_t<double> quad_pts, py::array_t<double> x1_range,
