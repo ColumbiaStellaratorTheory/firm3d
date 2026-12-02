@@ -35,6 +35,13 @@ def reference_in(data_dir: Path) -> refs.Reference:
     return refs.Reference.from_entry("synthetic", {**ENTRY, "data_dir": str(data_dir)})
 
 
+def write_collisional_csv(path: Path, starts: np.ndarray, final: np.ndarray) -> None:
+    """A collisional example's CSV: starts, one unsuffixed trace, v_end."""
+    header = ["", *refs.START_COLUMNS, *refs.END_COLUMNS, refs.SPEED_COLUMN]
+    rows = np.column_stack([np.arange(len(starts)), starts, final])
+    np.savetxt(path, rows, delimiter=",", header=",".join(header), comments="")
+
+
 class TestReferenceEntry(unittest.TestCase):
     def test_reads_an_entry(self) -> None:
         ref = refs.Reference.from_entry("synthetic", ENTRY)
@@ -202,6 +209,39 @@ class TestMakePlotsReference(unittest.TestCase):
         self.assertIn("left as last written", warned)
         self.assertEqual(self.block("reference"), "\nstale\n")
         self.assertNotIn("stale", self.block("physics"))  # the rest is refreshed
+
+
+class TestLoadCollisionalTraces(unittest.TestCase):
+    def test_one_double_trace_with_speeds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            starts = rng(20).uniform(0.0, 1.0, (N, 4))
+            final = rng(21).uniform(0.0, 1.0, (N, 6))
+            write_collisional_csv(Path(tmp) / "coll.csv", starts, final)
+            ref = refs.Reference.from_entry(
+                "synthetic",
+                {**ENTRY, "data_dir": tmp, "particle_data": {"coll": "coll.csv"}},
+            )
+            data = refs.load_traces(ref, "coll", N // 2)
+            assert data is not None
+            self.assertEqual(list(data.traces), ["double"])
+            np.testing.assert_array_equal(data.starts, starts[: N // 2])
+            np.testing.assert_array_equal(
+                data.collisional_final_states(), final[: N // 2]
+            )
+
+    def test_a_loss_file_has_no_collisional_states(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            starts = rng(10).uniform(0.0, 1.0, (N, 4))
+            states = final_states(N, TMAX, 0.1, offset=11)
+            write_reference_csv(Path(tmp) / "l.csv", starts, states, states)
+            ref = refs.Reference.from_entry(
+                "synthetic",
+                {**ENTRY, "data_dir": tmp, "particle_data": {"l": "l.csv"}},
+            )
+            data = refs.load_traces(ref, "l", N)
+            assert data is not None
+            with self.assertRaisesRegex(ValueError, "no v_end"):
+                data.collisional_final_states()
 
 
 if __name__ == "__main__":

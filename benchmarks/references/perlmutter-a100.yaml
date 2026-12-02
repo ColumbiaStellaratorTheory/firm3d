@@ -1,6 +1,7 @@
-# A run of another code that loss benchmarks are compared with, particle by
-# particle (reference_runs.py): what it was, where its data lie, and which of
-# its files holds the traces of which benchmark. The file's name is the run's.
+# A run of another code that benchmarks are compared with (reference_runs.py),
+# loss benchmarks particle by particle, collisional ones in distribution
+# (collision_stats.py): what it was, where its data lie, and which of its
+# files holds the traces of which benchmark. The file's name is the run's.
 #
 # The data are not in the repository: they are not ours to publish, so they
 # stay on the maintainer's machine for now. Where they are missing,
@@ -11,7 +12,8 @@ label: CUDA
 description: >-
   upstream firm3d's GPU examples on NERSC Perlmutter (NVIDIA A100 80 GB,
   FIRM3D_GPU_BENCHMARK=1, 100,000 alphas), firm3d branch full-orbit at
-  15b55288, each traced in double and in single precision
+  15b55288, each traced in double and in single precision (collisional
+  examples in double only)
 data_dir: ~/Datasets/FIRM3D_GPU_Benchmark_results
 # benchmark -> the run's per-particle CSV for that benchmark's workload
 particle_data:
@@ -19,3 +21,4 @@ particle_data:
   upstream-boozer-finitebeta: gpu_boozer_finitebeta_tracing_particle_data.csv
   upstream-saw: gpu_saw_tracing_particle_data.csv
   upstream-saw-nok: gpu_saw_nok_tracing_particle_data.csv
+  upstream-boozer-collisional: gpu_boozer_collisional_tracing_particle_data.csv

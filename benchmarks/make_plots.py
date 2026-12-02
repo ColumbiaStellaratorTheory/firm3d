@@ -8,6 +8,10 @@ writes figures per benchmark to plots/<benchmark>/, by kind (kinds.py):
   gpu_machines.png (GPU wall time, machine by machine)
 - conservation (plots_conservation.py): p_eta drift against tolerance
   and resolution, and accuracy against tracing time
+- collisions (this module): scaling.png and gpu_machines.png as for loss,
+  and distributions.png (speed, pitch, and flux label at tmax, against a
+  reference run's where its data are here), with the final-state
+  comparison of collision_stats.py in the tables
 
 The shared encoding, run selection, and comparability rules are in
 plot_common.py. For loss benchmarks each plotted machine also gets a
@@ -23,13 +27,16 @@ python make_plots.py [benchmark ...]    (default: every benchmark in results/
 
 import sys
 from pathlib import Path
+from textwrap import wrap
 from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.axes import Axes
+from matplotlib.lines import Line2D
 
 import bench_common as bc
+import collision_stats as cs
 import kinds
 import physics_check as phys
 import plots_conservation
@@ -38,6 +45,7 @@ from plot_common import (
     ALPHA,
     C_CPU,
     C_GPU,
+    C_REFERENCE,
     LINEWIDTH,
     SURFACE,
     TEXT,
@@ -86,6 +94,8 @@ def main(names: list[str]) -> None:
         outdir.mkdir(parents=True, exist_ok=True)
         if kinds.kind_of(cfg) == "conservation":
             tables = plots_conservation.plot(series, cfg, outdir)
+        elif kinds.kind_of(cfg) == "collisions":
+            tables = plot_collisions(series, cfg, outdir, bench_dir.name)
         else:
             tables = plot_loss(series, cfg, outdir, bench_dir.name)
         title = f"[{tables.glance_title}]({bench_dir.name}.md)"
@@ -257,6 +267,223 @@ def physics_checks(
         (final_states(s.run, "cpu"), final_states(s.run, "metal")) for s in series
     ]
     return phys.check_machines(traces, cfg["validation"]["tmax_s"])
+
+
+# histogram bins per panel of distributions.png
+DISTRIBUTION_BINS = 60
+# what distributions.png's panels show, by collision_stats.VARIABLES key
+DISTRIBUTION_AXES = {
+    "v": "speed at tmax, v / v0",
+    "xi": "pitch at tmax, v_par / v",
+    "s": "flux label at tmax, s",
+}
+
+
+def plot_collisions(
+    series: list[Series], cfg: dict[str, Any], outdir: Path, benchmark: str
+) -> Tables:
+    """Collisional benchmark: three figures, tables, and headline.
+
+    The traces are compared in distribution (collision_stats.py): each
+    machine's CPU against its GPU, and, where the benchmark's reference run
+    has data on this machine, the reference against each.
+    """
+    tmax = float(cfg["validation"]["tmax_s"])
+    v0 = bc.particle(cfg).velocity
+    traces = [
+        (
+            collisional_final_states(s.run, "cpu"),
+            collisional_final_states(s.run, "metal"),
+        )
+        for s in series
+    ]
+    reference = collisional_reference(cfg, benchmark)
+    scaling_plot(series, cfg, outdir)
+    gpu_machines_plot(series, cfg, outdir)
+    distributions_plot(series, traces, reference, cfg, outdir)
+    backends = [cs.compare(cpu, gpu, tmax, v0) for cpu, gpu in traces]
+    page = {
+        "summary": summary_table(series),
+        "distributions": comparison_table(
+            [(s.label, "CPU vs GPU", c) for s, c in zip(series, backends, strict=True)]
+        ),
+    }
+    # per machine, its GPU against the reference run (for the glance row)
+    against_reference: list[tuple[str, cs.FinalStateComparison] | None]
+    against_reference = [None] * len(series)
+    if reference is not None:
+        ref, data = reference
+        ref_states = data.collisional_final_states()
+        lab = f"{ref.label} double"
+        rows = []
+        for i, (s, (cpu, gpu)) in enumerate(zip(series, traces, strict=True)):
+            gpu_vs_ref = cs.compare(ref_states, gpu, tmax, v0)
+            rows.append(
+                (s.label, f"{lab} vs CPU", cs.compare(ref_states, cpu, tmax, v0))
+            )
+            rows.append((s.label, f"{lab} vs GPU", gpu_vs_ref))
+            against_reference[i] = (ref.label, gpu_vs_ref)
+        note = (
+            f"Reference: the first {len(ref_states):,} particles of "
+            f"`{data.path.name}` (sha256 `{data.sha256[:12]}`), {ref.description}."
+        )
+        wrapped = "\n".join(wrap(note, refs.PROSE_WIDTH, break_on_hyphens=False))
+        page["reference"] = f"{comparison_table(rows)}\n\n{wrapped}"
+    return Tables(
+        page=page,
+        headline=dict(
+            headline(s, *collision_glance_cells(s, c, r, cfg))
+            for s, c, r in zip(series, backends, against_reference, strict=True)
+        ),
+        glance_title=cfg.get("glance_title", "Collisional alphas"),
+    )
+
+
+def collisional_final_states(run: Run, leg: str) -> np.ndarray:
+    """(nparticles, 6) validation final states (t, s, theta, zeta, vpar, v)."""
+    return np.load(bc.final_states_path(run.folder / f"{leg}.json"))["final_states"]
+
+
+def collisional_reference(
+    cfg: dict[str, Any], benchmark: str
+) -> tuple[refs.Reference, refs.ReferenceTraces] | None:
+    """The benchmark's reference run and its validation particles, if here.
+
+    None when no reference run covers the benchmark, or when its data are
+    not on this machine; the latter warns, since the page's reference
+    comparison then stays as last written.
+    """
+    ref = refs.reference_for(benchmark, refs.load_references(BENCH_DIR / "references"))
+    if ref is None:
+        return None
+    data = refs.load_traces(ref, benchmark, int(cfg["validation"]["nparticles"]))
+    if data is None:
+        warn(
+            f"{benchmark}: {ref.name}'s data are not in {ref.data_dir}; "
+            "the page's reference comparison is left as last written"
+        )
+        return None
+    return ref, data
+
+
+def comparison_table(rows: list[tuple[str, str, cs.FinalStateComparison]]) -> str:
+    """Markdown table of final-state comparisons, one row per pair of traces.
+
+    Each row names the machine, which traces it compares (a against b), and
+    the particles confined in both; each variable's cell is
+    collision_stats.describe's.
+    """
+    header = " | ".join(cs.VARIABLES.values())
+    lines = [
+        f"| Machine | Traces | Paired | {header} |",
+        "| --- | --- | --- | " + " | ".join("---" for _ in cs.VARIABLES) + " |",
+    ]
+    for machine, traces, c in rows:
+        cells = " | ".join(cs.describe(c.variables[key]) for key in cs.VARIABLES)
+        lines.append(f"| {machine} | {traces} | {c.n_paired:,} | {cells} |")
+    return "\n".join(lines)
+
+
+def collision_glance_cells(
+    s: Series,
+    c: cs.FinalStateComparison,
+    against_reference: tuple[str, cs.FinalStateComparison] | None,
+    cfg: dict[str, Any],
+) -> tuple[str, str]:
+    """A machine's speedup and physics cells of a collisional glance row.
+
+    The speedup is the validation ensemble's; the physics is the GPU's
+    paired shift in mean speed at tmax against the CPU, with its interval,
+    and against the reference run's trace (``against_reference``: its
+    label and the comparison) where its data are here. The second shift
+    tells a GPU fault (off from both) from a CPU that differs from both
+    GPUs.
+    """
+    val = cfg["validation"]
+    v_cpu, v_gpu = s.run.cpu["validation"], s.run.metal["validation"]
+    workload = f"{val['nparticles']:,} × {val['tmax_s'] * 1e3:g} ms"
+    shifts = [("CPU", c)]
+    if against_reference is not None:
+        shifts.append(against_reference)
+    physics = "; ".join(
+        f"vs {label} {speed_shift(comparison)}" for label, comparison in shifts
+    )
+    return (
+        f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}× ({workload})",
+        f"mean speed at tmax {physics}",
+    )
+
+
+def speed_shift(c: cs.FinalStateComparison) -> str:
+    """The paired shift in mean speed, in birth speeds, with its interval."""
+    speed = c.variables["v"]
+    lo, hi = speed.mean_shift_ci
+    return f"{speed.mean_shift:+.1e} v0 ({cs.CONFIDENCE:.0%} CI {lo:+.1e} to {hi:+.1e})"
+
+
+def distributions_plot(
+    series: list[Series],
+    traces: list[tuple[np.ndarray, np.ndarray]],
+    reference: tuple[refs.Reference, refs.ReferenceTraces] | None,
+    cfg: dict[str, Any],
+    outdir: Path,
+) -> None:
+    """Histograms of speed, pitch, and flux label at tmax, confined particles.
+
+    One panel per variable; CPU and GPU per machine, and the reference
+    run's trace where its data are here.
+    """
+    tmax = float(cfg["validation"]["tmax_s"])
+    v0 = bc.particle(cfg).velocity
+    curves = []  # (final states, colour, line style)
+    for s, (cpu, gpu) in zip(series, traces, strict=True):
+        curves += [(cpu, C_CPU, s.linestyle), (gpu, C_GPU, s.linestyle)]
+    extra: tuple[tuple[Line2D, str], ...] = ()
+    if reference is not None:
+        ref, data = reference
+        curves.append((data.collisional_final_states(), C_REFERENCE, "-"))
+        extra = (
+            (
+                Line2D([], [], color=C_REFERENCE, linewidth=LINEWIDTH),
+                f"{ref.label}, float64 (reference run)",
+            ),
+        )
+    variables = [
+        cs.final_variables(states[~bc.lost_mask(states[:, 0], tmax)], v0)
+        for states, _, _ in curves
+    ]
+    fig, axes = plt.subplots(
+        1, 3, figsize=(10.8, 4.6), layout="constrained", facecolor=SURFACE
+    )
+    for ax, (key, xlabel) in zip(axes, DISTRIBUTION_AXES.items(), strict=True):
+        pooled = np.concatenate([v[key] for v in variables])
+        bins = np.linspace(pooled.min(), pooled.max(), DISTRIBUTION_BINS + 1)
+        for v, (_, color, linestyle) in zip(variables, curves, strict=True):
+            ax.hist(
+                v[key],
+                bins=bins,
+                density=True,
+                histtype="step",
+                color=color,
+                linestyle=linestyle,
+                linewidth=LINEWIDTH,
+                alpha=ALPHA,
+            )
+        ax.set_xlabel(xlabel, color=TEXT, fontsize=10)
+        style_axis(ax)
+    axes[0].set_ylabel("probability density", color=TEXT, fontsize=10)
+    val = cfg["validation"]
+    fig.suptitle(
+        f"Final states of {val['nparticles']:,} markers, confined at tmax\n"
+        + workload(cfg, tmax),
+        color=TEXT,
+        fontsize=11,
+        x=0.0,
+        ha="left",
+    )
+    add_legend(fig, series, extra_backends=extra)
+    fig.savefig(outdir / "distributions.png", dpi=200, facecolor=SURFACE)
+    plt.close(fig)
 
 
 def scaling_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> None:

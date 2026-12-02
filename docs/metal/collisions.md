@@ -1,9 +1,10 @@
 # Coulomb collisions on the Metal backend
 
 Status: design approved 2026-12-01; the float32 measurement (below), the
-Boozer kernel and wrapper, and the tests done the same day; the benchmark
-kind not started. Cartesian collisions remain CUDA and CPU only. Boozer
-coordinates first; the Cartesian variant follows and reuses everything here.
+Boozer kernel and wrapper, the tests, and the benchmark kind
+(`benchmarks/upstream-boozer-collisional.yaml`) done the same day.
+Cartesian collisions remain CUDA and CPU only. Boozer coordinates first;
+the Cartesian variant follows and reuses everything here.
 
 ## What upstream does
 
@@ -149,7 +150,9 @@ distributions at tmax instead:
 - speed v (slowing down and diffusion), pitch xi, flux label s;
 - for each pair of traces, two-sample Kolmogorov-Smirnov and
   Anderson-Darling statistics with p-values, and the shift in mean and in
-  spread as effect sizes;
+  spread as effect sizes. Every trace starts from the same alphas, so the
+  mean shift is taken alpha by alpha (paired), which removes the spread
+  set by where they start and resolves shifts far below it;
 - pairs: CPU vs Metal; Metal vs the Perlmutter CUDA double run
   (`gpu_boozer_collisional_tracing_particle_data.csv`, first 10,000:
   `v_end`, `vpar_end`, `s_end`); CPU vs CUDA as the floor between two
@@ -157,7 +160,8 @@ distributions at tmax instead:
 
 As for the loss benchmarks, the tooling measures; nothing passes or fails.
 With 10,000 particles a side, KS resolves distribution shifts of about 2%;
-the alphas slow by about 5% in 10 ms. A 100 ms leg (upstream's
+the alphas slow by about 4% in 10 ms (mean v / v0 0.960 in upstream's CUDA
+run, born mostly near the hot core). A 100 ms leg (upstream's
 non-benchmark default) can follow for more signal.
 
 ## Tests
@@ -176,4 +180,6 @@ above).
 1. The float32 measurement (about half a day). Done 2026-12-01. Checkpoint.
 2. Kernel and wrapper (one to two days). Boozer done 2026-12-01.
 3. Tests (about a day). Done 2026-12-01: `tests/field/test_metal_collisions.py`.
-4. The benchmark kind (about a day).
+4. The benchmark kind (about a day). Done 2026-12-01: the `collisions` kind
+   in `benchmarks/kinds.py`, `collision_stats.py`, and the page
+   `benchmarks/upstream-boozer-collisional.md`.

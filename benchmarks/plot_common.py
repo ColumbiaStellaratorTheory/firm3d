@@ -25,9 +25,11 @@ from matplotlib.typing import LineStyleType
 
 import machine as mach
 
-# dataviz reference palette (validated): slot 1 blue = CPU, slot 2 orange = GPU
+# dataviz reference palette (validated): slot 1 blue = CPU, slot 2 orange = GPU,
+# slot 3 aqua = a reference run's trace (the first three validate all-pairs)
 C_CPU = "#2a78d6"
 C_GPU = "#eb6834"
+C_REFERENCE = "#1baf7a"
 SURFACE = "#fcfcfb"
 TEXT = "#0b0b0b"
 TEXT_2 = "#52514e"
@@ -190,11 +192,13 @@ def add_legend(
     series: list[Series],
     backends: bool = True,
     backend_markers: bool = False,
+    extra_backends: tuple[tuple[Line2D, str], ...] = (),
 ) -> None:
     """Legend below the axes: backend colours, then machine line styles.
 
     Grouping the two encodings keeps the legend at (machines + 2) entries
-    instead of one entry per machine and backend.
+    instead of one entry per machine and backend. ``extra_backends`` follow
+    the CPU and GPU, for traces that are no machine's (a reference run).
     """
     entries: list[tuple[Line2D, str]] = []
     if backends:
@@ -220,6 +224,7 @@ def add_legend(
                 ),
                 "Metal GPU, float32",
             ),
+            *extra_backends,
         ]
     entries.append((LEGEND_HEADER, "Machine"))
     entries += [

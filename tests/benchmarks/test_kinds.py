@@ -82,6 +82,31 @@ class TestConservationSanity(unittest.TestCase):
         self.assertFalse(kinds.conservation_sanity(cpu, gpu)["passed"])
 
 
+def collision_leg(validation_lost: int, mean_speed: float) -> dict:
+    leg = loss_leg([0], validation_lost)
+    leg["validation"]["moments"] = {
+        "v": {"mean": mean_speed, "std": 0.03},
+        "xi": {"mean": 0.0, "std": 0.58},
+        "s": {"mean": 0.25, "std": 0.2},
+    }
+    return leg
+
+
+class TestCollisionsSanity(unittest.TestCase):
+    def test_close_mean_speeds_pass(self) -> None:
+        result = kinds.collisions_sanity(
+            collision_leg(3, 0.9603), collision_leg(4, 0.9605)
+        )
+        self.assertTrue(result["passed"])
+        self.assertEqual(len(result["checks"]), 3)  # 1 scaling, validation, speed
+
+    def test_a_missing_kick_fails(self) -> None:
+        # without collisions the alphas keep their birth speed
+        result = kinds.collisions_sanity(collision_leg(3, 0.96), collision_leg(3, 1.0))
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["checks"][-1]["passed"])
+
+
 class TestSummaries(unittest.TestCase):
     def test_loss_summary_has_a_line_per_workload(self) -> None:
         lines = kinds.loss_summary(loss_leg([1, 2], 44), loss_leg([1, 2], 42))
@@ -92,6 +117,13 @@ class TestSummaries(unittest.TestCase):
         cpu = conservation_leg({1e-4: 3e-3, 1e-6: 1.5e-5})
         lines = kinds.conservation_summary(cpu, cpu)
         self.assertEqual(len(lines), 1 + 2)
+
+    def test_collisions_summary_adds_the_moments(self) -> None:
+        lines = kinds.collisions_summary(
+            collision_leg(3, 0.9603), collision_leg(4, 0.9605)
+        )
+        self.assertEqual(len(lines), 1 + 2 + 1 + 3)
+        self.assertIn("0.96030", lines[-3])
 
 
 if __name__ == "__main__":

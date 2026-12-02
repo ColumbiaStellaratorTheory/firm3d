@@ -1,4 +1,7 @@
-"""Runs of other codes that loss benchmarks are compared with, particle by particle.
+"""Runs of other codes that benchmarks are compared with.
+
+Loss benchmarks are compared particle by particle, collisional ones in
+distribution (collision_stats.py).
 
 Each file in references/ describes one reference run, named by the file: where
 its data lie, and which of its files holds the traces of which benchmark's
@@ -6,6 +9,9 @@ workload. A reference file is a
 CSV with one row per particle, in the benchmark's sampling order: start state
 (``s_start, t_start, z_start, vpar_start``) and, per trace, the time the trace
 ended and its end state (``last_time_dbl, s_end_dbl, ...``, ``..._flt``). A
+collisional example's file holds a single trace, its columns unsuffixed
+(``last_time, s_end, ...``), plus the speed at the end (``v_end``):
+upstream traces collisions on the GPU in double precision only. A
 benchmark's validation ensemble of n particles is the first n rows: the
 benchmark samples with the reference run's seed, so its particles are the
 reference's (tests/benchmarks/test_reference_data.py checks this wherever the
@@ -35,6 +41,10 @@ TRACES = {"double": "dbl", "single": "flt"}
 # (t, s, theta, zeta, vpar)
 END_COLUMNS = ("last_time", "s_end", "t_end", "z_end", "vpar_end")
 START_COLUMNS = ("s_start", "t_start", "z_start", "vpar_start")
+# the speed at the end of a collisional trace, which collisions change
+SPEED_COLUMN = "v_end"
+# the precision of a file's single unsuffixed trace (collisional examples)
+UNSUFFIXED_TRACE = "double"
 PROSE_WIDTH = (
     76  # characters per line of the notes below the table, as the pages' prose
 )
@@ -83,6 +93,20 @@ class ReferenceTraces:
     sha256: str  # of that CSV, so that a page records exactly which data it used
     starts: np.ndarray  # (n, 4) s, theta, zeta, vpar at the start
     traces: dict[str, np.ndarray]  # TRACES name -> (n, 5) final states
+    # (n,) speed at the end [m/s], for a collisional file's single trace
+    speeds: np.ndarray | None = None
+
+    def collisional_final_states(self) -> np.ndarray:
+        """(n, 6) final (t, s, theta, zeta, vpar, v) of a collisional trace.
+
+        Raises
+        ------
+        ValueError
+            If the file holds no speeds (it is not a collisional example's).
+        """
+        if self.speeds is None:
+            raise ValueError(f"{self.path.name}: no {SPEED_COLUMN} column")
+        return np.column_stack([self.traces[UNSUFFIXED_TRACE], self.speeds])
 
 
 def load_references(directory: Path = REFERENCES_DIR) -> list[Reference]:
@@ -123,8 +147,17 @@ def load_traces(ref: Reference, benchmark: str, n: int) -> ReferenceTraces | Non
     with open(path) as f:
         header = f.readline().strip().split(",")
     columns = {name: i for i, name in enumerate(header)}
-    needed = [*START_COLUMNS] + [
-        f"{c}_{suffix}" for suffix in TRACES.values() for c in END_COLUMNS
+    if all(c in columns for c in END_COLUMNS):  # a collisional example's file
+        trace_columns = {UNSUFFIXED_TRACE: list(END_COLUMNS)}
+        speed: list[str] = [SPEED_COLUMN]
+    else:
+        trace_columns = {
+            name: [f"{c}_{suffix}" for c in END_COLUMNS]
+            for name, suffix in TRACES.items()
+        }
+        speed = []
+    needed = [*START_COLUMNS, *speed] + [
+        c for names in trace_columns.values() for c in names
     ]
     if missing := [c for c in needed if c not in columns]:
         raise ValueError(f"{path.name}: no column(s) {', '.join(missing)}")
@@ -138,9 +171,10 @@ def load_traces(ref: Reference, benchmark: str, n: int) -> ReferenceTraces | Non
         sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
         starts=rows[:, [columns[c] for c in START_COLUMNS]],
         traces={
-            name: rows[:, [columns[f"{c}_{suffix}"] for c in END_COLUMNS]]
-            for name, suffix in TRACES.items()
+            name: rows[:, [columns[c] for c in names]]
+            for name, names in trace_columns.items()
         },
+        speeds=rows[:, columns[SPEED_COLUMN]] if speed else None,
     )
 
 

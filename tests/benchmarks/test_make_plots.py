@@ -13,11 +13,15 @@ from tests.benchmarks.support import (
     LOSS_CONFIG,
     N,
     TMAX,
+    collisional_final_states,
     final_states,
     machine_record,
+    rng,
+    write_collision_run,
     write_conservation_run,
     write_loss_run,
 )
+from tests.benchmarks.test_reference_runs import write_collisional_csv
 
 PAGE = (
     "intro\n<!-- make_plots:summary -->\nstale\n<!-- /make_plots:summary -->\noutro\n"
@@ -215,6 +219,78 @@ class TestTwoLossBenchmarks(unittest.TestCase):
         self.assertIn("| [Alpha losses](untitled.md) |", glance)
         self.assertIn("| [Upstream losses](titled.md) |", glance)
         self.assertEqual(glance.count("markers lost"), 2)
+
+
+class TestCollisionBenchmark(unittest.TestCase):
+    """A collisional benchmark: its figures, tables, reference, and glance row."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.plots = root / "plots"
+        results = root / "results" / "coll-bench"
+        write_collision_run(results, "m4", created="2026-12-01T10:00:00Z")
+        write_collision_run(  # a GPU that slows the alphas too little
+            results,
+            "m1",
+            created="2026-12-02T10:00:00Z",
+            tag="c",
+            machine=machine_record(chip="Apple M1", model_identifier="Air10,1"),
+            speed_shift=0.01,
+        )
+        data = root / "data"
+        data.mkdir()
+        write_collisional_csv(
+            data / "coll.csv",
+            rng(30).uniform(0.0, 1.0, (N, 4)),
+            collisional_final_states(N, TMAX, offset=3),
+        )
+        (root / "references").mkdir()
+        (root / "references" / "cuda.yaml").write_text(
+            "label: CUDA\ndescription: a synthetic run\n"
+            f"data_dir: {data}\nparticle_data:\n  coll-bench: coll.csv\n"
+        )
+        markers = ("summary", "distributions", "reference")
+        (root / "coll-bench.md").write_text(
+            "".join(
+                f"<!-- make_plots:{m} -->\n<!-- /make_plots:{m} -->\n" for m in markers
+            )
+        )
+        (root / "README.md").write_text(
+            "<!-- make_plots:at-a-glance -->\n<!-- /make_plots:at-a-glance -->\n"
+        )
+        self.root = root
+        with (
+            mock.patch.object(mp, "RESULTS_DIR", root / "results"),
+            mock.patch.object(mp, "PLOTS_DIR", self.plots),
+            mock.patch.object(mp, "BENCH_DIR", root),
+            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            mp.main([])
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_writes_every_figure(self) -> None:
+        for figure in ("scaling.png", "gpu_machines.png", "distributions.png"):
+            path = self.plots / "coll-bench" / figure
+            self.assertGreater(path.stat().st_size, 10_000, figure)
+
+    def test_fills_the_page(self) -> None:
+        page = (self.root / "coll-bench.md").read_text()
+        self.assertEqual(page.count("| CPU vs GPU |"), 2)  # one per machine
+        self.assertEqual(page.count("| CUDA double vs GPU |"), 2)
+        self.assertIn("sha256", page)
+        self.assertIn("KS D", page)
+
+    def test_glance_row_reports_the_speed_shift(self) -> None:
+        glance = (self.root / "README.md").read_text()
+        self.assertIn("| [Collisional alphas](coll-bench.md) |", glance)
+        m4, m1 = (line for line in glance.splitlines() if "coll-bench" in line)
+        self.assertIn("mean speed at tmax vs CPU", m4)
+        self.assertIn("; vs CUDA ", m4)  # and against the reference run
+        self.assertIn("(95% CI +", m1)  # the M1's shift of 0.01 v0 is resolved
 
 
 if __name__ == "__main__":
