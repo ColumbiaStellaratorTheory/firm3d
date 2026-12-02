@@ -1,12 +1,14 @@
 # Benchmark "upstream-boozer-collisional-tight": upstream-boozer-collisional's
 # workload (upstream firm3d's examples/gpu_boozer_collisional_tracing) with
-# each tracer at the loosest tolerance at which it conserves energy, so that
+# each tracer at the loosest of 1e-6, 1e-7, 1e-8 at which its energy error
+# falls well below what the paired comparison resolves (2.5e-4 v0), so that
 # the comparison is of the collision operators, not of integration error. At
 # upstream's tol 1e-6 both tracers lose about 4e-3 v0 in 10 ms without
 # collisions, and the CPU and GPU integrators differ by 6e-4 v0
 # (upstream-boozer-collisional.md); at 1e-8 on the CPU and 1e-7 on Metal the
-# collisionless loss falls below 1e-4 v0 (2026-12-01, 1,000 alphas). The
-# speedup is therefore at matched accuracy, not matched tolerance. Upstream's
+# collisionless loss falls below 1e-4 v0 (1,000 alphas; the CPU at 1e-7
+# still loses 2.1e-4). The speedup is therefore at this accuracy, not at
+# matched tolerance. (Comments corrected 2026-12-02; workload unchanged.) Upstream's
 # CUDA run is at 1e-6, so it is not this benchmark's reference. Results from
 # every machine live in results/upstream-boozer-collisional-tight/ and are
 # only comparable while this file is unchanged: to change the workload, copy
@@ -54,8 +56,8 @@ interpolation:
 
 tracing:
   tmax_s: 1.0e-2 # physical tracing time per marker [s]
-  tol: # ODE solver tolerance (abstol = reltol) by leg, each the loosest that conserves energy, dimensionless
-    cpu: 1.0e-8 # collisionless mean v / v0 - 1 of -5.8e-5 in 10 ms
+  tol: # ODE solver tolerance (abstol = reltol) by leg, dimensionless
+    cpu: 1.0e-8 # collisionless mean v / v0 - 1 of -5.8e-5 in 10 ms; -2.1e-4 at 1e-7
     metal: 1.0e-7 # -2.0e-5; at 1e-8 float32's floor shows (+1.6e-4)
   rng_seed: 0 # base seed of the collision kicks, as the example
 
