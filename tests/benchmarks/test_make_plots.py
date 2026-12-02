@@ -63,6 +63,18 @@ class TestFillPage(unittest.TestCase):
         self.assertIn("missing.md", err.getvalue())
 
 
+class TestWorkloadSubtitle(unittest.TestCase):
+    CFG = {"description": "alphas", "interpolation": {"resolution": 15}}
+
+    def test_one_tolerance_prints_once(self) -> None:
+        cfg = {**self.CFG, "tracing": {"tol": 1e-6}}
+        self.assertIn("tol 1e-6 ·", mp.workload(cfg, 1e-2))
+
+    def test_tolerances_by_leg_print_by_leg(self) -> None:
+        cfg = {**self.CFG, "tracing": {"tol": {"cpu": 1e-8, "metal": 1e-7}}}
+        self.assertIn("tol 1e-8 CPU, 1e-7 GPU ·", mp.workload(cfg, 1e-2))
+
+
 class TestDefaultBenchmarks(unittest.TestCase):
     def test_skips_the_archive_and_superseded_benchmarks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
