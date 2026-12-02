@@ -669,6 +669,8 @@ class MapEquilibrium:
             len(self.pitch),
             self.randomize,
         )
+        if statistic == "mean":
+            statistic = np.nanmean  # ignore particles with no digit accuracy
 
         def trapped_passing_function(s, pitch):
             # pitch not weighted by modB
@@ -725,7 +727,7 @@ class MapEquilibrium:
                 pitches,
                 petas,
                 trapped,
-                statistic="mean",
+                statistic=np.nanmean,
                 bins=[70, 70],
             )
             pitch_c = 0.5 * (pitch_edges[:-1] + pitch_edges[1:])
