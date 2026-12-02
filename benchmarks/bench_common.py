@@ -17,6 +17,7 @@ from firm3d.field.boozermagneticfield import (
     InterpolatedBoozerField,
     ShearAlfvenWavesSuperposition,
 )
+from firm3d.field.collisions import ThermalBackground
 from firm3d.field.tracing_helpers import (
     initialize_position_profile,
     initialize_velocity_uniform,
@@ -173,6 +174,9 @@ def build_field(
         int(interp["degree"]),
         enforce_vacuum=enforce_vacuum(cfg),
         no_K=no_k(cfg),
+        # given a VMEC wout file, it runs booz_xform; keep it from writing
+        # boozmn.nc into the working directory (ignored for a boozmn file)
+        write_boozmn=False,
         comm=comm,
     )
     # comm goes to the radial interpolant only, as in the upstream examples:
@@ -397,18 +401,118 @@ def magnetic_moments(
     return (velocity**2 - vpar**2) / (2.0 * field.modB()[:, 0])
 
 
+BACKGROUND_KEYS = {"density_m3", "temperature_eV", "grid_points", "species"}
+SPECIES_KEYS = {"name", "mass_kg", "charge_C", "density_fraction"}
+# exponent of the density profile 1 - s^DENSITY_PROFILE_EXPONENT, that of the birth
+# distribution (reactivity) and of upstream's collisional example
+DENSITY_PROFILE_EXPONENT = 5
+
+
+@dataclass(frozen=True)
+class Species:
+    """One thermal background species (an entry of ``backgrounds.species``)."""
+
+    name: str
+    mass: float  # [kg]
+    charge: float  # signed [C]
+    density_fraction: float  # of the electron density, dimensionless
+
+
+@dataclass(frozen=True)
+class Backgrounds:
+    """The thermal plasma a collisional benchmark's particles collide with.
+
+    Every species shares the profiles of the birth distribution (reactivity),
+    as upstream's collisional example: density
+    ``density_fraction * density_m3 * (1 - s^5)`` and temperature
+    ``temperature_eV * (1 - s)``.
+    """
+
+    density: float  # electron density on axis [m^-3]
+    temperature: float  # temperature on axis [eV]
+    grid_points: int  # uniform s points the profiles are tabulated on
+    species: tuple[Species, ...]
+
+    @classmethod
+    def from_config(cls, cfg: dict[str, Any]) -> "Backgrounds":
+        """The config's ``backgrounds`` section.
+
+        Raises
+        ------
+        ValueError
+            If the section is missing, its keys or any species' keys are not
+            exactly those expected, or it lists no species.
+        """
+        section = cfg.get("backgrounds")
+        if section is None:
+            raise ValueError("a collisional benchmark needs a backgrounds section")
+        if set(section) != BACKGROUND_KEYS:
+            raise ValueError(
+                f"backgrounds: needs exactly {sorted(BACKGROUND_KEYS)}, "
+                f"got {sorted(section)}"
+            )
+        if not section["species"]:
+            raise ValueError("backgrounds: no species")
+        species = []
+        for entry in section["species"]:
+            if set(entry) != SPECIES_KEYS:
+                raise ValueError(
+                    f"backgrounds.species: needs exactly {sorted(SPECIES_KEYS)}, "
+                    f"got {sorted(entry)}"
+                )
+            species.append(
+                Species(
+                    name=str(entry["name"]),
+                    mass=float(entry["mass_kg"]),
+                    charge=float(entry["charge_C"]),
+                    density_fraction=float(entry["density_fraction"]),
+                )
+            )
+        return cls(
+            density=float(section["density_m3"]),
+            temperature=float(section["temperature_eV"]),
+            grid_points=int(section["grid_points"]),
+            species=tuple(species),
+        )
+
+    def thermal_backgrounds(self) -> list[ThermalBackground]:
+        """The species as firm3d's ThermalBackground, for either tracer."""
+
+        def temperature(s: float) -> float:
+            return self.temperature * (1.0 - s)
+
+        def density(fraction: float) -> Any:
+            return lambda s: (
+                fraction * self.density * (1.0 - s**DENSITY_PROFILE_EXPONENT)
+            )
+
+        return [
+            ThermalBackground(
+                n_profile=density(sp.density_fraction),
+                T_profile=temperature,
+                mass=sp.mass,
+                charge=sp.charge,
+                n_grid_points=self.grid_points,
+            )
+            for sp in self.species
+        ]
+
+
 def validate_workload(cfg: dict[str, Any]) -> None:
     """Fail on a loss config's workload options before any leg runs.
 
     Raises
     ------
     ValueError
-        On an unknown GPU table source, sampling or perturbation section,
-        no_K without enforce_vacuum: false, or waves with a GPU table not
-        taken from the interpolated field (the waves' equilibrium).
+        On an unknown GPU table source, sampling, perturbation, or
+        backgrounds section, no_K without enforce_vacuum: false, waves with a
+        GPU table not taken from the interpolated field (the waves'
+        equilibrium), or a collisional benchmark without backgrounds.
     """
     gpu_table_from(cfg)
     Sampling.from_config(cfg)
+    if cfg.get("kind") == "collisions" or "backgrounds" in cfg:
+        Backgrounds.from_config(cfg)
     if no_k(cfg) and enforce_vacuum(cfg):
         raise ValueError("no_K: true needs enforce_vacuum: false")
     if Perturbation.from_config(cfg) is not None:
@@ -495,7 +599,7 @@ def write_results(
         Timings, loss counts, and loss-fraction curves.
     final_states : np.ndarray
         (nparticles, 5) float64 final (t, s, theta, zeta, vpar) of the
-        validation ensemble.
+        validation ensemble; collisional benchmarks append the speed v.
     """
     with open(path, "w") as f:
         json.dump(results, f, indent=2)

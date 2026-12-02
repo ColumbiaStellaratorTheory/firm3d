@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 
@@ -34,6 +35,48 @@ class TestParticle(unittest.TestCase):
         for path in BENCH_DIR.glob("*.yaml"):
             if path.stem not in superseded:
                 self.assertGreater(bc.particle(bc.load_config(path)).mass, 0.0)
+
+
+SPECIES = {"name": "D", "mass_kg": 3.3e-27, "charge_C": 1.6e-19}
+
+
+class TestBackgrounds(unittest.TestCase):
+    SECTION = {
+        "density_m3": 1.0e20,
+        "temperature_eV": 1.0e4,
+        "grid_points": 64,
+        "species": [
+            {**SPECIES, "density_fraction": 0.5},
+            {**SPECIES, "name": "e", "charge_C": -1.6e-19, "density_fraction": 1.0},
+        ],
+    }
+
+    def test_profiles_are_the_birth_distributions(self) -> None:
+        backgrounds = bc.Backgrounds.from_config({"backgrounds": self.SECTION})
+        deuterium, electrons = backgrounds.thermal_backgrounds()
+        self.assertEqual(deuterium.n_profile(0.0), 0.5e20)
+        # ThermalBackground leaves its profiles untyped: they return object
+        density = cast(float, electrons.n_profile(0.5))
+        self.assertAlmostEqual(density, 1e20 * (1 - 0.5**5))
+        self.assertEqual(deuterium.T_profile(0.25), 0.75e4)
+        self.assertEqual(electrons.charge, -1.6e-19)
+
+    def test_misspelt_keys_fail_loudly(self) -> None:
+        for section, message in (
+            ({**self.SECTION, "temperature_keV": 10}, "needs exactly"),
+            ({**self.SECTION, "species": [SPECIES]}, "density_fraction"),
+            ({**self.SECTION, "species": []}, "no species"),
+        ):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                bc.Backgrounds.from_config({"backgrounds": section})
+
+    def test_the_upstream_example_s_plasma(self) -> None:
+        cfg = bc.load_config(BENCH_DIR / "upstream-boozer-collisional.yaml")
+        backgrounds = bc.Backgrounds.from_config(cfg)
+        fractions = [s.density_fraction for s in backgrounds.species]
+        self.assertEqual(fractions, [0.5, 0.5, 1.0])  # quasi-neutral D-T
+        charges = sum(s.charge * s.density_fraction for s in backgrounds.species)
+        self.assertEqual(charges, 0.0)
 
 
 class TestFieldOptions(unittest.TestCase):
@@ -114,6 +157,10 @@ class TestWorkloadOptions(unittest.TestCase):
         for path in BENCH_DIR.glob("*.yaml"):
             with self.subTest(config=path.name):
                 bc.validate_workload(bc.load_config(path))
+
+    def test_collisional_benchmark_needs_backgrounds(self) -> None:
+        with self.assertRaisesRegex(ValueError, "backgrounds section"):
+            bc.validate_workload({"kind": "collisions"})
 
     def test_perturbed_equations_follow_the_equilibrium(self) -> None:
         self.assertEqual(bc.perturbed_mode("vac"), "gc_vac")

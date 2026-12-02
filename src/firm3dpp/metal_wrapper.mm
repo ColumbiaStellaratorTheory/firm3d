@@ -36,6 +36,7 @@
 namespace py = pybind11;
 using std::vector;
 
+#include "collisions.h"
 #include "metal_kernel_embedded.h"
 
 namespace {
@@ -89,12 +90,18 @@ struct TraceParams {
     float saw_srange[4];
     float saw_omega;
     int saw_nharmonics;
+    int coll_n_species;
+    uint32_t coll_seed[2];
 };
 
 // The wave data buffer of the SAW kernels: m, then n, then the profiles. A
 // kernel without waves never reads it, but Metal wants every declared buffer
 // bound, so it then gets this one-element stand-in.
 const vector<float> NO_WAVES = {0.0f};
+
+// The background buffer of a collisional trace (pack_backgrounds); a
+// collisionless one binds this stand-in.
+const vector<float> NO_COLLISIONS = {0.0f};
 
 [[noreturn]] void throw_no_fp64(const char* name) {
     throw std::runtime_error(
@@ -166,14 +173,23 @@ struct MetalContext {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLComputePipelineState> setup = nil;
-    id<MTLComputePipelineState> trace = nil;
+    id<MTLComputePipelineState> trace = nil;       // collisionless
+    id<MTLComputePipelineState> trace_coll = nil;  // collisional
     id<MTLComputePipelineState> test_interp = nil;
     id<MTLComputePipelineState> test_derivs = nil;
+    id<MTLComputePipelineState> test_coll = nil;
 };
 
 id<MTLComputePipelineState> make_pipeline(id<MTLDevice> device, id<MTLLibrary> library,
-                                          NSString* name) {
-    id<MTLFunction> fn = [library newFunctionWithName:name];
+                                          NSString* name,
+                                          MTLFunctionConstantValues* constants = nil) {
+    id<MTLFunction> fn = nil;
+    if (constants != nil) {
+        NSError* error = nil;
+        fn = [library newFunctionWithName:name constantValues:constants error:&error];
+    } else {
+        fn = [library newFunctionWithName:name];
+    }
     if (fn == nil) {
         throw std::runtime_error(std::string("Metal kernel not found: ") +
                                  [name UTF8String]);
@@ -236,9 +252,16 @@ MetalContext& context() {
                 [[[error localizedDescription] description] UTF8String]);
         }
         c.setup = make_pipeline(c.device, library, @"setup_boozer");
-        c.trace = make_pipeline(c.device, library, @"trace_boozer");
+        // trace_boozer twice, specialised on its COLLISIONAL function constant
+        for (bool collisional : {false, true}) {
+            MTLFunctionConstantValues* constants = [MTLFunctionConstantValues new];
+            [constants setConstantValue:&collisional type:MTLDataTypeBool atIndex:0];
+            (collisional ? c.trace_coll : c.trace) =
+                make_pipeline(c.device, library, @"trace_boozer", constants);
+        }
         c.test_interp = make_pipeline(c.device, library, @"test_interp_boozer");
         c.test_derivs = make_pipeline(c.device, library, @"test_derivs_boozer");
+        c.test_coll = make_pipeline(c.device, library, @"test_collisions");
         return c;
     }();
     return ctx;
@@ -471,6 +494,64 @@ vector<float> pack_waves(TraceParams& params, const char* name, double saw_omega
     return waves;
 }
 
+// Layout of the kernels' coll buffer: COLL_HEADER floats per species, then
+// the profiles. Must match the COLL_* constants in metal_kernel.metal.
+constexpr int COLL_HEADER = 9;
+
+// Set the collision parameters and pack the backgrounds into the kernels'
+// coll buffer for a test particle of mass m_a and charge q_a. Every constant
+// combination of SI quantities is formed here in double and rounded to float
+// once: several (q_a^2 q_b^2 is about 1e-75) lie outside float32's range,
+// though the coefficients the kernel forms from them do not. The profiles
+// are stored as (n [m^-3], T [J]) samples on each species' uniform grid.
+vector<float> pack_backgrounds(TraceParams& params, const char* name,
+                               const vector<ThermalBackground>& backgrounds,
+                               double m_a, double q_a, unsigned long long seed) {
+    const int n_species = (int)backgrounds.size();
+    if (n_species < 1 || n_species > COLL_MAX_SPECIES) {
+        throw std::runtime_error(std::string(name) + ": needs 1 to " +
+                                 std::to_string(COLL_MAX_SPECIES) +
+                                 " background species, got " +
+                                 std::to_string(n_species));
+    }
+    vector<float> coll(COLL_HEADER * n_species);
+    for (int ib = 0; ib < n_species; ++ib) {
+        const ThermalBackground& bg = backgrounds[ib];
+        const size_t n_pts = bg.s_grid.size();
+        if (n_pts < 2 || bg.n_grid.size() != n_pts || bg.T_grid.size() != n_pts ||
+            n_pts >= (1u << 24)) {
+            throw std::runtime_error(
+                std::string(name) + ": background " + std::to_string(ib) +
+                " needs between 2 and 2^24 samples, equal in s, n and T");
+        }
+        const double m_b = bg.mass, q_b = bg.charge;
+        const double m_r = m_a * m_b / (m_a + m_b);
+        float* h = coll.data() + COLL_HEADER * ib;
+        h[0] = (float)(q_a * q_a * q_b * q_b /
+                       (4.0 * M_PI * COLL_EPSILON0 * COLL_EPSILON0 * m_a * m_a));
+        h[1] = (float)(q_b * q_b / COLL_EPSILON0);
+        h[2] = (float)(2.0 / m_b);
+        h[3] = (float)(std::abs(q_a * q_b) / (4.0 * M_PI * COLL_EPSILON0 * m_r));
+        h[4] = (float)(COLL_HBAR / (2.0 * m_r));
+        h[5] = (float)bg.s_grid.front();
+        h[6] = (float)((bg.s_grid.back() - bg.s_grid.front()) / (double)(n_pts - 1));
+        h[7] = (float)n_pts;
+        h[8] = (float)coll.size(); // exact: checked below
+        for (size_t j = 0; j < n_pts; ++j) {
+            coll.push_back((float)bg.n_grid[j]);
+            coll.push_back((float)(bg.T_grid[j] * COLL_EV_TO_J));
+        }
+    }
+    if (coll.size() >= (1u << 24)) {
+        throw std::runtime_error(std::string(name) +
+                                 ": the background profiles hold too many samples");
+    }
+    params.coll_n_species = n_species;
+    params.coll_seed[0] = (uint32_t)(seed & 0xFFFFFFFFull);
+    params.coll_seed[1] = (uint32_t)(seed >> 32);
+    return coll;
+}
+
 } // namespace
 
 // The declarations these specializations satisfy live in tracing.h under
@@ -485,14 +566,16 @@ const char* metal_sources_sha256() {
 // ((x1, x2, zeta) in Boozer coordinates, (x, y, z) in Cartesian ones) and
 // parallel speeds, with params set for the field and RHS; shared by the
 // Boozer and Cartesian entry points. Returns the (nparticles, 7) rows
-// (t, three coordinates, vpar, dt, mu).
+// (t, three coordinates, vpar, dt, mu); a collisional trace (params with
+// coll_n_species > 0 and coll from pack_backgrounds) appends the speed v.
 static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams params,
                                   py::array_t<float>& init_pos,
                                   py::array_t<float>& vtang,
                                   py::array_t<double>& tmax,
                                   py::array_t<float>& dt_in,
                                   py::array_t<float>& mu_in, int nparticles,
-                                  const vector<float>& waves = NO_WAVES) {
+                                  const vector<float>& waves = NO_WAVES,
+                                  const vector<float>& coll = NO_COLLISIONS) {
     @autoreleasepool {
         MetalContext& ctx = context();
 
@@ -541,6 +624,19 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
                                             waves.data(), "the waves");
         memset(t_b.contents, 0, n*sizeof(float));
         memset(left_b.contents, 0, n*sizeof(uint8_t));
+        // collisional traces: the backgrounds, then each particle's Philox
+        // draw count (from 0) and speed (from v_total); collisionless ones
+        // bind one-element stand-ins the kernel never reads
+        const bool collisional = params.coll_n_species > 0;
+        const size_t n_coll = collisional ? n : 1;
+        id<MTLBuffer> coll_b = make_buffer(ctx.device, coll.size()*sizeof(float),
+                                           coll.data(), "the collision backgrounds");
+        id<MTLBuffer> draws_b = make_buffer(ctx.device, n_coll*sizeof(uint32_t),
+                                            nullptr, "the random draw counts");
+        memset(draws_b.contents, 0, n_coll*sizeof(uint32_t));
+        vector<float> v_tot(n_coll, params.v_total);
+        id<MTLBuffer> v_tot_b = make_buffer(ctx.device, n_coll*sizeof(float),
+                                            v_tot.data(), "the speeds");
 
         run_command(ctx.queue, ctx.setup,
                     @[state_b, quad_b, mu_b, dt_b, dtmax_b, t_b, derivs_b], params, 7,
@@ -551,7 +647,8 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         // setBytes then replaces
         NSArray<id<MTLBuffer>>* trace_buffers =
             @[state_b, quad_b, derivs_b, mu_b, tmax_b, t_b, dt_b, dtmax_b, left_b,
-              waves_b, waves_b];
+              waves_b, waves_b, coll_b, draws_b, v_tot_b];
+        id<MTLComputePipelineState> trace = collisional ? ctx.trace_coll : ctx.trace;
         const float* t_host = (const float*)t_b.contents;
         const uint8_t* left_host = (const uint8_t*)left_b.contents;
         ProfileStats& prof = profile_stats();
@@ -583,11 +680,11 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
             static const char* capture_path = std::getenv("FIRM3D_METAL_CAPTURE");
             double gpu_s;
             if (capture_path != nullptr && dispatches == 2) {
-                gpu_s = capture_dispatch(ctx.queue, ctx.trace, trace_buffers, params,
+                gpu_s = capture_dispatch(ctx.queue, trace, trace_buffers, params,
                                          9, nblocks, capture_path);
                 capture_path = nullptr;
             } else {
-                gpu_s = run_command(ctx.queue, ctx.trace, trace_buffers, params, 9,
+                gpu_s = run_command(ctx.queue, trace, trace_buffers, params, 9,
                                     nblocks);
             }
             longest_s = std::max(longest_s, gpu_s);
@@ -611,14 +708,19 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         const float* state_host = (const float*)state_b.contents;
         const float* dt_host = (const float*)dt_b.contents;
         const float* mu_host = (const float*)mu_b.contents;
-        vector<float> out(7*n);
+        const float* v_host = (const float*)v_tot_b.contents;
+        const int ncols = collisional ? 8 : 7;
+        vector<float> out(ncols*n);
         for (int i = 0; i < nparticles; ++i) {
-            out[7*i + 0] = t_host[i];
+            out[ncols*i + 0] = t_host[i];
             for (int j = 0; j < 4; ++j) {
-                out[7*i + 1 + j] = state_host[4*i + j];
+                out[ncols*i + 1 + j] = state_host[4*i + j];
             }
-            out[7*i + 5] = dt_host[i];
-            out[7*i + 6] = mu_host[i];
+            out[ncols*i + 5] = dt_host[i];
+            out[ncols*i + 6] = mu_host[i];
+            if (collisional) {
+                out[ncols*i + 7] = v_host[i];
+            }
         }
         return out;
     }
@@ -649,6 +751,132 @@ vector<float> boozer_gpu_tracing<float>(py::array_t<float> quad_pts,
     params.rescale_abstol = 1;
     return trace_on_gpu(quad_pts, params, stz_init, vtang, tmax, dt_in, mu_in,
                         nparticles);
+}
+
+// Collisional Boozer tracing: boozer_gpu_tracing plus a Monte Carlo Coulomb
+// collision kick after every accepted step (see the collisions section of
+// metal_kernel.metal). Takes the CUDA entry point's arguments, with the field
+// table in float; the initial mu always derives from vtotal, since
+// collisions change it. Returns the (nparticles, 8) rows (t, x1, x2, zeta,
+// vpar, dt, mu, v), in double as the CUDA entry point does.
+vector<double> boozer_collision_gpu_tracing(
+    py::array_t<float> quad_pts, py::array_t<double> srange, py::array_t<double> trange,
+    py::array_t<double> zrange, py::array_t<double> stz_init, double m, double q,
+    double vtotal, py::array_t<double> vtang, py::array_t<double> tmax, double tol,
+    py::array_t<double> dt_in, double psi0, int nparticles,
+    const vector<ThermalBackground>& backgrounds, bool vacuum,
+    unsigned long long rng_seed) {
+    TraceParams params = {};
+    fill_grid(params, array_ptr(srange), array_ptr(trange), array_ptr(zrange));
+    params.mass = (float)m;
+    params.charge = (float)q;
+    params.atol = (float)tol;
+    params.rtol = (float)tol;
+    params.v_total = (float)vtotal;
+    params.psi0 = (float)psi0;
+    params.inv_psi0_charge = (float)(1.0 / (psi0 * q));
+    params.nparticles = nparticles;
+    params.rhs_id = vacuum ? RHS_BOOZER_VACUUM : RHS_BOOZER;
+    params.rescale_abstol = 1;
+    vector<float> coll = pack_backgrounds(params, "boozer_collision_gpu_tracing",
+                                          backgrounds, m, q, rng_seed);
+
+    const size_t n = (size_t)nparticles;
+    if ((size_t)stz_init.size() != 3*n || (size_t)vtang.size() != n ||
+        (size_t)tmax.size() != n || (size_t)dt_in.size() != n) {
+        throw std::runtime_error(
+            "boozer_collision_gpu_tracing: stz_init needs 3 values per particle, "
+            "vtang, tmax and dt_in one each");
+    }
+    py::array_t<float> stz_f(3*n), vtang_f(n), dt_f(n), mu_f(n);
+    const double* stz_d = array_ptr(stz_init);
+    const double* vtang_d = array_ptr(vtang);
+    const double* dt_d = array_ptr(dt_in);
+    for (size_t i = 0; i < 3*n; ++i) {
+        array_ptr(stz_f)[i] = (float)stz_d[i];
+    }
+    for (size_t i = 0; i < n; ++i) {
+        array_ptr(vtang_f)[i] = (float)vtang_d[i];
+        array_ptr(dt_f)[i] = (float)dt_d[i];
+        array_ptr(mu_f)[i] = -1.0f; // sentinel: derive mu from vtotal
+    }
+    vector<float> out = trace_on_gpu(quad_pts, params, stz_f, vtang_f, tmax, dt_f, mu_f,
+                                     nparticles, NO_WAVES, coll);
+    return vector<double>(out.begin(), out.end());
+}
+
+vector<double> boozer_collision_gpu_tracing(
+    py::array_t<double>, py::array_t<double>, py::array_t<double>, py::array_t<double>,
+    py::array_t<double>, double, double, double, py::array_t<double>,
+    py::array_t<double>, double, py::array_t<double>, double, int,
+    const vector<ThermalBackground>&, bool, unsigned long long) {
+    throw_no_fp64("boozer_collision_gpu_tracing");
+}
+
+// The collision kernels' building blocks on n_items inputs, for the tests:
+// mode 0 Philox4x32-10, 1 the Chandrasekhar functions, 2 the coefficients,
+// 3 repeated kicks, 4 the normal pairs (see test_collisions in
+// metal_kernel.metal for each mode's inputs and outputs). The backgrounds,
+// test particle and seed configure modes 2 to 4. Returns (out_f, out_u).
+py::tuple test_gpu_collisions(int mode, py::array_t<float> in_f,
+                              py::array_t<uint32_t> in_u, int n_items,
+                              const vector<ThermalBackground>& backgrounds, double m,
+                              double q, unsigned long long rng_seed) {
+    static const int widths[5][4] = {
+        // in_f, in_u, out_f, out_u per item
+        {0, 6, 0, 4}, {1, 0, 3, 0}, {2, 0, 6, 0}, {5, 0, 2, 1}, {0, 2, 2, 0}};
+    if (mode < 0 || mode > 4 || n_items < 1) {
+        throw std::runtime_error("test_gpu_collisions: mode must be 0 to 4, n_items >= 1");
+    }
+    const int* w = widths[mode];
+    if (in_f.size() < (long)w[0]*n_items || in_u.size() < (long)w[1]*n_items) {
+        throw std::runtime_error("test_gpu_collisions: inputs too short for n_items");
+    }
+    @autoreleasepool {
+        MetalContext& ctx = context();
+        TraceParams params = {};
+        params.mass = (float)m;
+        params.charge = (float)q;
+        params.nparticles = n_items;
+        vector<float> coll = backgrounds.empty()
+            ? NO_COLLISIONS
+            : pack_backgrounds(params, "test_gpu_collisions", backgrounds, m, q, rng_seed);
+        params.coll_seed[0] = (uint32_t)(rng_seed & 0xFFFFFFFFull);
+        params.coll_seed[1] = (uint32_t)(rng_seed >> 32);
+        const size_t n = (size_t)n_items;
+        auto buffer = [&](size_t count, size_t size, const void* data, const char* what) {
+            return make_buffer(ctx.device, std::max<size_t>(count, 1)*size,
+                               count > 0 ? data : nullptr, what);
+        };
+        id<MTLBuffer> in_f_b = buffer(w[0]*n, sizeof(float), in_f.data(), "the inputs");
+        id<MTLBuffer> in_u_b = buffer(w[1]*n, sizeof(uint32_t), in_u.data(), "the inputs");
+        id<MTLBuffer> out_f_b = buffer(w[2]*n, sizeof(float), nullptr, "the outputs");
+        id<MTLBuffer> out_u_b = buffer(w[3]*n, sizeof(uint32_t), nullptr, "the outputs");
+        id<MTLBuffer> coll_b = make_buffer(ctx.device, coll.size()*sizeof(float),
+                                           coll.data(), "the collision backgrounds");
+        id<MTLCommandBuffer> cb = [ctx.queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        [enc setComputePipelineState:ctx.test_coll];
+        NSArray<id<MTLBuffer>>* buffers = @[in_f_b, in_u_b, out_f_b, out_u_b, coll_b];
+        for (NSUInteger i = 0; i < buffers.count; ++i) {
+            [enc setBuffer:buffers[i] offset:0 atIndex:i];
+        }
+        [enc setBytes:&params length:sizeof(TraceParams) atIndex:5];
+        [enc setBytes:&mode length:sizeof(int) atIndex:6];
+        [enc dispatchThreads:MTLSizeMake(n, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(THREADS_PER_BLOCK, 1, 1)];
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.error != nil) {
+            throw std::runtime_error(
+                std::string("Metal command buffer failed: ") +
+                [[[cb.error localizedDescription] description] UTF8String]);
+        }
+        return py::make_tuple(
+            py::array_t<float>(w[2]*n, (const float*)out_f_b.contents),
+            py::array_t<uint32_t>(w[3]*n, (const uint32_t*)out_u_b.contents));
+    }
 }
 
 // Shared by boozer_saw_gpu_tracing and boozer_saw_nok_gpu_tracing: the

@@ -15,6 +15,7 @@ from every contributor's Mac are filed here and plotted together.
 | [Alpha losses](alpha-loss-wistell-a-v2.md) | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 8.4× (5,000 × 10 ms) | markers lost +9% (95% CI -7% to +20%) |
 | [Conservation](conservation-qh-v2.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 9.6× at the GPU's best (1.1× with builds) | best median drift 1.7e-07 CPU, 1.9e-06 GPU |
 | [Conservation](conservation-qh-v2.md) | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 6.2× at the GPU's best (0.8× with builds) | best median drift 1.7e-07 CPU, 1.9e-06 GPU |
+| [Upstream Boozer collisional](upstream-boozer-collisional.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 20.1× (10,000 × 10 ms) | mean speed at tmax vs CPU -5.8e-04 v0 (95% CI -8.4e-04 to -3.2e-04); vs CUDA +2.0e-04 v0 (95% CI -6.0e-05 to +4.5e-04) |
 | [Upstream Boozer finite-beta](upstream-boozer-finitebeta.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 43.9× (10,000 × 10 ms) | markers lost +2% (95% CI -3% to +7%) |
 | [Upstream Boozer vacuum](upstream-boozer-vacuum.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 26.1× (10,000 × 10 ms) | markers lost -0% (95% CI -5% to +5%) |
 | [Upstream SAW](upstream-saw.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 46.8× (10,000 × 10 ms) | markers lost +1% (95% CI -4% to +6%) |
@@ -41,6 +42,7 @@ backend's one-off field build to a single trace, the worst case.
 | [Upstream's Boozer finite-beta example](upstream-boozer-finitebeta.md) | speed and loss statistics |
 | [Upstream's shear-Alfven-wave example](upstream-saw.md) | speed and loss statistics |
 | [Upstream's shear-Alfven-wave no-K example](upstream-saw-nok.md) | speed and loss statistics |
+| [Upstream's Boozer collisional example](upstream-boozer-collisional.md) | speed and final-state distributions |
 
 The upstream ones copy the workloads of examples that upstream firm3d's GPU
 CI runs as regression tests, so that Metal is measured on the cases upstream
@@ -179,11 +181,13 @@ No GitHub account? Zip the run folders and send them to the maintainer.
 | `machine.py` | hardware fingerprint and run conditions |
 | `bench_cpu_scaling.py`, `bench_metal_gpu.py` | loss legs |
 | `bench_cpu_conservation.py`, `bench_metal_conservation.py` | p_η legs |
-| `bench_common.py`, `bench_conservation_common.py` | shared leg code |
+| `bench_cpu_collisions.py`, `bench_metal_collisions.py` | collisional legs |
+| `bench_common.py`, `bench_conservation_common.py`, `bench_collisions_common.py` | shared leg code |
 | `make_plots.py` | figures and page tables from every run |
 | `plot_common.py`, `plots_conservation.py` | plotting by kind |
 | `physics_check.py` | marker-by-marker loss comparison |
-| `references/`, `reference_runs.py` | runs of other codes (upstream's CUDA) that pages compare with, marker by marker; their data stay off the repository |
+| `collision_stats.py` | final-state comparison of collisional traces |
+| `references/`, `reference_runs.py` | runs of other codes (upstream's CUDA) that pages compare with; their data stay off the repository |
 | `results/<benchmark>/` | one folder per run |
 | `results/archive/` | runs never plotted; each folder's README says why |
 

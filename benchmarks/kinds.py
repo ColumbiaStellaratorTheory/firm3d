@@ -10,6 +10,9 @@ physics comparison), and its own printed summary.
 - conservation: p_eta drift in an exactly quasi-symmetric field over a grid
   of resolutions and tolerances (bench_cpu_conservation.py,
   bench_metal_conservation.py)
+- collisions: fusion-birth alphas with Coulomb collisions, wall time vs
+  ensemble size and the final-state distributions (bench_cpu_collisions.py,
+  bench_metal_collisions.py)
 """
 
 import math
@@ -29,6 +32,11 @@ SANITY_SIGMAS = 3.0
 # way. Both are integration-error dominated there and agree to well within 2x.
 SANITY_MIN_TOL = 1e-6
 SANITY_FACTOR = 10.0
+# Collisions: CPU and GPU mean speeds at tmax must agree within this fraction
+# of the birth speed. In upstream's 10 ms workload the alphas slow by about 4%
+# of it; the two tracers' means differ by a few 1e-4 from sampling alone, and
+# a kick that is missing or wrongly scaled moves the mean by percent.
+SANITY_SPEED_SHIFT = 0.01
 
 
 @dataclass(frozen=True)
@@ -137,6 +145,43 @@ def conservation_summary(cpu: Results, metal: Results) -> list[str]:
     return lines
 
 
+def collisions_sanity(cpu: Results, metal: Results) -> Results:
+    """Check CPU and GPU loss counts, and mean speeds at tmax, agree.
+
+    Returns
+    -------
+    Results
+        ``passed`` (bool) and the ``checks``: the loss counts per workload
+        (as loss_sanity), then the mean v / v0 of the validation ensemble.
+    """
+    checks = loss_sanity(cpu, metal)["checks"]
+    v_cpu = cpu["validation"]["moments"]["v"]["mean"]
+    v_gpu = metal["validation"]["moments"]["v"]["mean"]
+    checks.append(
+        {
+            "workload": "mean v / v0 at tmax (validation)",
+            "mean_speed_cpu": v_cpu,
+            "mean_speed_metal": v_gpu,
+            "passed": abs(v_gpu - v_cpu) <= SANITY_SPEED_SHIFT,
+        }
+    )
+    return {"passed": all(c["passed"] for c in checks), "checks": checks}
+
+
+def collisions_summary(cpu: Results, metal: Results) -> list[str]:
+    """Wall times, speedups, and losses per workload, then the moments at tmax."""
+    lines = loss_summary(cpu, metal)
+    lines.append(f"{'at tmax, confined':>24}  {'CPU':>17}  {'GPU':>17}")
+    m_cpu, m_gpu = cpu["validation"]["moments"], metal["validation"]["moments"]
+    for key, name in (("v", "v / v0"), ("xi", "pitch"), ("s", "s")):
+        c, g = m_cpu[key], m_gpu[key]
+        lines.append(
+            f"{name + ' mean ± std':>24}  {c['mean']:8.5f} ± {c['std']:.5f}  "
+            f"{g['mean']:8.5f} ± {g['std']:.5f}"
+        )
+    return lines
+
+
 KINDS = {
     "loss": Kind(
         "bench_cpu_scaling.py", "bench_metal_gpu.py", loss_sanity, loss_summary
@@ -149,5 +194,11 @@ KINDS = {
         # one maths thread per rank: the field builds otherwise oversubscribe
         # the cores, doubling build time and per-rank memory
         mpi_env=("VECLIB_MAXIMUM_THREADS=1", "OMP_NUM_THREADS=1"),
+    ),
+    "collisions": Kind(
+        "bench_cpu_collisions.py",
+        "bench_metal_collisions.py",
+        collisions_sanity,
+        collisions_summary,
     ),
 }

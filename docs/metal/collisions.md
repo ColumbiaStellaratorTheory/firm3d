@@ -1,8 +1,10 @@
 # Coulomb collisions on the Metal backend
 
-Status: design approved 2026-12-01; float32 measurement done the same day
-(below); kernel work not started. Boozer
-coordinates first; the Cartesian variant follows and reuses everything here.
+Status: design approved 2026-12-01; the float32 measurement (below), the
+Boozer kernel and wrapper, the tests, and the benchmark kind
+(`benchmarks/upstream-boozer-collisional.yaml`) done the same day.
+Cartesian collisions remain CUDA and CPU only. Boozer coordinates first;
+the Cartesian variant follows and reuses everything here.
 
 ## What upstream does
 
@@ -111,13 +113,21 @@ increments at fixed |B|.
   stays bitwise identical to an unsplit one (as the collisionless kernel
   guarantees today).
 - Gaussian pairs by Box-Muller in float32.
-- erf: Metal's standard library has none; a float32 implementation accurate
-  to about 1e-7 relative (minimax or Abramowitz-Stegun 7.1.26 refined).
-- The collisional RHS variants, which also carry |B| at the step end; the
-  kick in one thread per particle after `adjust_time` accepts a step; tmax
-  landed on exactly.
-- Backgrounds as a small constant buffer: per species, the precomputed
-  constants and n(s), T(s) on a uniform s grid with linear interpolation.
+- erf: Metal's standard library has none. Below x = 1, erf and the
+  Chandrasekhar G come from their Taylor series, which spares G the
+  cancellation of its definition (a factor 40 for alphas against thermal
+  electrons); above, erf = 1 - erfc with Numerical Recipes' Chebyshev erfc.
+  Accurate to 2e-7 (erf) and 3e-7 (G) relative.
+- |B| at the step end from the last stage's interpolants, whose point is the
+  accepted state; the kick in one thread per particle after `adjust_time`
+  accepts a step; tmax landed on exactly (t snaps to tmax on the step sized
+  for it, whatever the float32 rounding of t + dt); stage 0 re-evaluated
+  every step, since the kick invalidates the first-same-as-last derivative.
+- Backgrounds as a small buffer: per species, the precomputed constants and
+  n(s), T(s) on a uniform s grid with linear interpolation.
+- `trace_boozer` specialised on a function constant, as CUDA instantiates
+  separate collisional kernels: the collisionless pipeline compiles with the
+  kick eliminated, so collisions cost the existing benchmarks nothing.
 
 CUDA's random streams are not reproduced bit for bit: the orbits are chaotic,
 so particle-by-particle agreement is not expected even from identical
@@ -140,7 +150,9 @@ distributions at tmax instead:
 - speed v (slowing down and diffusion), pitch xi, flux label s;
 - for each pair of traces, two-sample Kolmogorov-Smirnov and
   Anderson-Darling statistics with p-values, and the shift in mean and in
-  spread as effect sizes;
+  spread as effect sizes. Every trace starts from the same alphas, so the
+  mean shift is taken alpha by alpha (paired), which removes the spread
+  set by where they start and resolves shifts far below it;
 - pairs: CPU vs Metal; Metal vs the Perlmutter CUDA double run
   (`gpu_boozer_collisional_tracing_particle_data.csv`, first 10,000:
   `v_end`, `vpar_end`, `s_end`); CPU vs CUDA as the floor between two
@@ -148,7 +160,8 @@ distributions at tmax instead:
 
 As for the loss benchmarks, the tooling measures; nothing passes or fails.
 With 10,000 particles a side, KS resolves distribution shifts of about 2%;
-the alphas slow by about 5% in 10 ms. A 100 ms leg (upstream's
+the alphas slow by about 4% in 10 ms (mean v / v0 0.960 in upstream's CUDA
+run, born mostly near the hot core). A 100 ms leg (upstream's
 non-benchmark default) can follow for more signal.
 
 ## Tests
@@ -165,6 +178,8 @@ above).
 ## Order and effort
 
 1. The float32 measurement (about half a day). Done 2026-12-01. Checkpoint.
-2. Kernel and wrapper (one to two days).
-3. Tests (about a day).
-4. The benchmark kind (about a day).
+2. Kernel and wrapper (one to two days). Boozer done 2026-12-01.
+3. Tests (about a day). Done 2026-12-01: `tests/field/test_metal_collisions.py`.
+4. The benchmark kind (about a day). Done 2026-12-01: the `collisions` kind
+   in `benchmarks/kinds.py`, `collision_stats.py`, and the page
+   `benchmarks/upstream-boozer-collisional.md`.

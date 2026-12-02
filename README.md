@@ -40,9 +40,11 @@ and verifies the build with the Metal test suite. Re-run it after every
 `git pull` to rebuild.
 
 The Metal backend traces in single precision, since Apple GPUs have no FP64:
-guiding centres in Boozer coordinates (vacuum, finite-beta and no-K fields)
-and in vacuum Cartesian fields. Shear Alfvén waves and collisions are traced
-on CUDA or the CPU only.
+guiding centres in Boozer coordinates (vacuum, finite-beta and no-K fields,
+with or without shear Alfvén waves, and with Coulomb collisions in vacuum and
+finite-beta fields) and in vacuum Cartesian fields. Collisions in Cartesian
+coordinates are traced on CUDA or the CPU only. `docs/metal/` holds the
+design notes.
 
 ### Perlmutter (NERSC)
 

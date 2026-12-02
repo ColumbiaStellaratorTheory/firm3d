@@ -1,0 +1,472 @@
+"""
+Coulomb collisions on the Metal backend (docs/metal/collisions.md).
+
+The building blocks first, each against an independent reference: Philox
+against the Random123 known-answer vectors, the Chandrasekhar functions and
+the coefficients against the double-precision C++ the CPU tracer runs, and
+the float32 kick against a double replay of the same random numbers. Then
+upstream's GPU collision tests (tests/field/test_gpu_collisions.py, which
+run on CUDA only), ported to the Metal backend's single precision, and the
+properties particular to it: split dispatches stay bitwise identical, and a
+double-precision field is refused.
+"""
+
+import os
+import unittest
+
+import numpy as np
+import firm3dpp
+from scipy.special import erf
+from scipy.stats import kstest
+
+from firm3d.catapult.field import CatapultBoozerField
+from firm3d.catapult.tracing import (
+    trace_particles_boozer_gpu,
+    trace_particles_boozer_with_collisions_gpu,
+)
+from firm3d.field.boozermagneticfield import (
+    BoozerRadialInterpolant,
+    InterpolatedBoozerField,
+)
+from firm3d.field.collisions import (
+    ThermalBackground,
+    trace_particles_boozer_with_collisions,
+)
+from firm3d.util.constants import (
+    ALPHA_PARTICLE_CHARGE as CHARGE,
+)
+from firm3d.util.constants import (
+    ALPHA_PARTICLE_MASS as MASS,
+)
+from firm3d.util.constants import (
+    ELECTRON_MASS,
+    ELEMENTARY_CHARGE,
+    PROTON_MASS,
+)
+from firm3d.util.constants import (
+    FUSION_ALPHA_PARTICLE_ENERGY as ENERGY,
+)
+from tests.field.test_metal import run_fresh_interpreter
+
+HAS_METAL = getattr(firm3dpp, "gpu_backend", None) == "metal"
+
+RES = 15  # interpolant resolution, as upstream's collision tests
+V_ALPHA = np.sqrt(2 * ENERGY / MASS)  # fusion-born alpha speed [m/s]
+
+# test_gpu_collisions modes (metal_kernel.metal)
+PHILOX, CHANDRASEKHAR, COEFFICIENTS, KICK, NORMALS = range(5)
+
+# Backgrounds of upstream's examples/gpu_boozer_collisional_tracing, the
+# collisions benchmark's workload: deuterium and tritium at half the electron
+# density each, all at one temperature.
+N_E_AXIS = 1e20  # electron density on axis [m^-3]
+T_AXIS_EV = 11.5e3  # temperature on axis [eV]
+
+
+def reactor_backgrounds() -> list[ThermalBackground]:
+    def density(fraction: float):
+        return lambda s: fraction * N_E_AXIS * (1 - s**5)
+
+    def temperature(s):
+        return T_AXIS_EV * (1 - s)
+
+    return [
+        ThermalBackground(
+            density(0.5), temperature, 2 * PROTON_MASS, ELEMENTARY_CHARGE
+        ),
+        ThermalBackground(
+            density(0.5), temperature, 3 * PROTON_MASS, ELEMENTARY_CHARGE
+        ),
+        ThermalBackground(density(1.0), temperature, ELECTRON_MASS, -ELEMENTARY_CHARGE),
+    ]
+
+
+def cpp(backgrounds: list[ThermalBackground]) -> list:
+    return [b._to_cpp() for b in backgrounds]
+
+
+def gpu_blocks(
+    mode: int,
+    n_items: int,
+    in_f: np.ndarray | None = None,
+    in_u: np.ndarray | None = None,
+    backgrounds: list | None = None,
+    seed: int = 0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One test_gpu_collisions launch, for an alpha particle; (out_f, out_u)."""
+    in_f = np.zeros(1, np.float32) if in_f is None else in_f
+    in_u = np.zeros(1, np.uint32) if in_u is None else in_u
+    return firm3dpp.test_gpu_collisions(
+        mode,
+        np.ascontiguousarray(in_f, dtype=np.float32).ravel(),
+        np.ascontiguousarray(in_u, dtype=np.uint32).ravel(),
+        n_items,
+        [] if backgrounds is None else backgrounds,
+        MASS,
+        CHARGE,
+        seed,
+    )
+
+
+@unittest.skipUnless(HAS_METAL, "Metal backend not available")
+class TestMetalCollisionBuildingBlocks(unittest.TestCase):
+    def test_philox_matches_the_random123_known_answers(self):
+        # kat_vectors of Random123 1.09, philox4x32 with 10 rounds:
+        # counter (4 words), key (2 words), result (4 words)
+        kat = [
+            ([0, 0, 0, 0], [0, 0], [0x6627E8D5, 0xE169C58D, 0xBC57AC4C, 0x9B00DBD8]),
+            (
+                [0xFFFFFFFF] * 4,
+                [0xFFFFFFFF] * 2,
+                [0x408F276D, 0x41C83B0E, 0xA20BC7C6, 0x6D5451FD],
+            ),
+            (
+                [0x243F6A88, 0x85A308D3, 0x13198A2E, 0x03707344],
+                [0xA4093822, 0x299F31D0],
+                [0xD16CFE09, 0x94FDCCEB, 0x5001E420, 0x24126EA1],
+            ),
+        ]
+        in_u = np.array([ctr + key for ctr, key, _ in kat])
+        _, out = gpu_blocks(PHILOX, len(kat), in_u=in_u)
+        np.testing.assert_array_equal(
+            out.reshape(-1, 4), np.array([want for _, _, want in kat], np.uint32)
+        )
+
+    def test_normals_are_standard_normal(self):
+        # 1000 streams of 200 draws: two normals per draw
+        streams, draws = np.meshgrid(np.arange(1000), np.arange(200), indexing="ij")
+        in_u = np.column_stack([streams.ravel(), draws.ravel()])
+        z, _ = gpu_blocks(NORMALS, len(in_u), in_u=in_u, seed=11)
+        z = z.astype(np.float64).reshape(1000, 200, 2)
+        result = kstest(z.ravel(), "norm")
+        self.assertGreater(result.pvalue, 1e-3, f"KS {result.statistic:.4f}, seed 11")
+        # the pair's two members, and neighbouring streams, are uncorrelated
+        for a, b, what in (
+            (z[..., 0], z[..., 1], "pair members"),
+            (z[:-1], z[1:], "neighbouring streams"),
+        ):
+            corr = np.corrcoef(a.ravel(), b.ravel())[0, 1]
+            self.assertLess(abs(corr), 5 / np.sqrt(a.size), f"{what}, seed 11")
+
+    def test_chandrasekhar_functions(self):
+        # from deep below thermal to deep above; the reference's own
+        # cancellation stays below 1e-11 relative from x = 1e-2
+        x = np.concatenate([np.geomspace(1e-2, 1, 400), np.linspace(1, 12, 400)])
+        x32 = x.astype(np.float32)
+        out, _ = gpu_blocks(CHANDRASEKHAR, x.size, in_f=x32)
+        erf_x, G, Gp = out.reshape(-1, 3).astype(np.float64).T
+        xd = x32.astype(np.float64)
+        G_ref = np.array([firm3dpp.chandrasekhar_G(t) for t in xd])
+        Gp_ref = np.array([firm3dpp.chandrasekhar_G_deriv(t) for t in xd])
+        np.testing.assert_allclose(erf_x, erf(xd), rtol=3e-7)
+        # just above x = 1, G's definition doubles erf's error
+        np.testing.assert_allclose(G, G_ref, rtol=5e-7)
+        # G' changes sign near x = 0.97, so compare it on its own scale
+        np.testing.assert_allclose(Gp, Gp_ref, rtol=0, atol=3e-7)
+
+    def test_coefficients_match_the_cpu_tracer(self):
+        backgrounds = cpp(reactor_backgrounds())
+        rng = np.random.default_rng(5)
+        v = rng.uniform(0.05, 1.2, 1000) * V_ALPHA
+        s = rng.uniform(0, 0.95, 1000)
+        out, _ = gpu_blocks(
+            COEFFICIENTS, v.size, in_f=np.column_stack([v, s]), backgrounds=backgrounds
+        )
+        out = out.reshape(-1, 6).astype(np.float64)
+        np.testing.assert_array_equal(out[:, 5], 1.0, "coefficients refused")
+        # against the double C++ at the float32-rounded inputs the kernel saw
+        v32, s32 = (a.astype(np.float32).astype(np.float64) for a in (v, s))
+        ref = [
+            firm3dpp.compute_collision_coefficients(a, b, MASS, CHARGE, backgrounds)
+            for a, b in zip(v32, s32, strict=True)
+        ]
+        for j, name in enumerate(("D_par", "dD_par_dv", "nu_D", "K", "v_cutoff")):
+            want = np.array([getattr(c, name) for c in ref])
+            np.testing.assert_allclose(out[:, j], want, rtol=1e-5, err_msg=name)
+
+    def test_nonpositive_coulomb_log_is_refused(self):
+        # dense and cold enough that the Debye length falls below the
+        # closest approach, where the CPU throws and CUDA skips the kick
+        cold = ThermalBackground(
+            lambda s: 1e30, lambda s: 1.0, 2 * PROTON_MASS, ELEMENTARY_CHARGE
+        )
+        v, s = 0.01 * V_ALPHA, 0.5
+        self.assertLessEqual(
+            firm3dpp.min_coulomb_log(v, s, MASS, CHARGE, cpp([cold]))[0], 0.0
+        )
+        out, _ = gpu_blocks(
+            COEFFICIENTS, 1, in_f=np.array([v, s]), backgrounds=cpp([cold])
+        )
+        self.assertEqual(out[5], 0.0)
+
+    def test_kick_matches_a_double_replay(self):
+        """
+        Kicks at frozen positions, 4000 orbit steps of 0.5 us, against the
+        CPU's double-precision coefficients and Milstein step driven by the
+        normals the kernel drew. docs/metal/collisions.md measured the
+        float32 floor at 3e-6 of v0 over 20,000 steps; the speed diffuses by
+        about 5e-3 of v0 over these 4000.
+        """
+        backgrounds = cpp(reactor_backgrounds())
+        n, kicks, h, seed = 32, 4000, np.float32(5e-7), 3
+        rng = np.random.default_rng(seed)
+        s = rng.uniform(0, 0.95, n).astype(np.float32)
+        xi0 = rng.uniform(-1, 1, n).astype(np.float32)
+        v0 = np.float32(V_ALPHA)
+        in_f = np.column_stack(
+            [np.full(n, v0), xi0, s, np.full(n, h), np.full(n, kicks)]
+        )
+        out, draws = gpu_blocks(KICK, n, in_f=in_f, backgrounds=backgrounds, seed=seed)
+        out = out.reshape(n, 2).astype(np.float64)
+        np.testing.assert_array_equal(draws, kicks, "every kick a single sub-step")
+
+        streams, k = np.meshgrid(np.arange(n), np.arange(kicks), indexing="ij")
+        z, _ = gpu_blocks(
+            NORMALS,
+            n * kicks,
+            in_u=np.column_stack([streams.ravel(), k.ravel()]),
+            seed=seed,
+        )
+        dW = z.astype(np.float64).reshape(n, kicks, 2) * np.sqrt(float(h))
+        dv, dxi = np.empty(n), np.empty(n)
+        for i in range(n):
+            v, xi = float(v0), float(xi0[i])
+            for j in range(kicks):
+                c = firm3dpp.compute_collision_coefficients(
+                    v, float(s[i]), MASS, CHARGE, backgrounds
+                )
+                v, xi = firm3dpp.milstein_collision_step(
+                    v, xi, c, float(h), dW[i, j, 0], dW[i, j, 1]
+                )
+            dv[i], dxi[i] = (out[i, 0] - v) / float(v0), out[i, 1] - xi
+        rms_v, rms_xi = np.sqrt(np.mean(dv**2)), np.sqrt(np.mean(dxi**2))
+        self.assertLess(rms_v, 1e-5, f"rms speed drift / v0, seed {seed}")
+        self.assertLess(rms_xi, 1e-5, f"rms pitch drift, seed {seed}")
+
+
+@unittest.skipUnless(HAS_METAL, "Metal backend not available")
+class TestMetalCollisionsBoozer(unittest.TestCase):
+    """
+    Upstream's TestGPUCollisionsBoozer, ported to the Metal backend: the
+    same physics checks, with a single-precision field and times compared
+    in float32, the precision the kernel keeps them in.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        bri = BoozerRadialInterpolant(
+            "examples/inputs/boozmn_aten_rescaled_low_res.nc", 3, enforce_vacuum=True
+        )
+        cls.field = InterpolatedBoozerField(
+            bri, 3, ns_interp=RES, ntheta_interp=RES, nzeta_interp=RES
+        )
+        cls.cfield = CatapultBoozerField(cls.field, RES, RES, RES, precision="single")
+
+    @staticmethod
+    def launch(n: int, seed: int) -> np.ndarray:
+        """n launch points on s = 0.3 at random angles."""
+        rng = np.random.default_rng(seed)
+        return np.column_stack(
+            [
+                np.full(n, 0.3),
+                rng.uniform(0, 2 * np.pi, n),
+                rng.uniform(0, 2 * np.pi, n),
+            ]
+        )
+
+    def ensemble(
+        self,
+        background: ThermalBackground,
+        Ekin: float,
+        xi0: float,
+        tmax: float,
+        n: int = 256,
+        seed: int = 0,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Final (xi, v) of n particles traced with collisions."""
+        vtotal = np.sqrt(2 * Ekin / MASS)
+        out = trace_particles_boozer_with_collisions_gpu(
+            self.cfield,
+            self.launch(n, seed),
+            xi0 * vtotal * np.ones(n),
+            backgrounds=background,
+            tmax=tmax,
+            mass=MASS,
+            charge=CHARGE,
+            Ekin=Ekin,
+            tol=1e-8,
+            rng_seed=seed,
+        )
+        self.assertTrue(np.all(np.isfinite(out)), f"non-finite results, seed {seed}")
+        np.testing.assert_array_equal(out[:, 0], np.float32(tmax), f"seed {seed}")
+        v, vpar = out[:, 5], out[:, 4]
+        self.assertTrue(
+            np.all(v >= np.abs(vpar) * (1 - 1e-6)),
+            f"speed below |v_par|, so mu would be negative; seed {seed}",
+        )
+        return vpar / v, v
+
+    def test_zero_density_reproduces_the_collisionless_path(self):
+        """
+        Every coefficient vanishes, so the collisional trace must follow the
+        collisionless one: up to float32 rounding, since the kick rebuilds
+        v_par and mu from (v, xi) after every step.
+        """
+        n, seed = 256, 0
+        stz = self.launch(n, seed)
+        vpar = 0.5 * V_ALPHA * np.ones(n)
+        kw = {"mass": MASS, "charge": CHARGE, "Ekin": ENERGY, "tol": 1e-8}
+        res_tys, _ = trace_particles_boozer_gpu(
+            self.cfield, stz.copy(), vpar, tmax=2e-6, forget_exact_path=True, **kw
+        )
+        without = np.array([ty[-1] for ty in res_tys])
+        # land where the collisionless run stopped, so that the kick is the
+        # only difference
+        zero = ThermalBackground(
+            lambda s: 0.0, lambda s: 1e3, 2 * PROTON_MASS, ELEMENTARY_CHARGE
+        )
+        no_kick = trace_particles_boozer_with_collisions_gpu(
+            self.cfield,
+            stz.copy(),
+            vpar,
+            backgrounds=zero,
+            tmax=without[:, 0],  # pyright: ignore[reportArgumentType]
+            rng_seed=seed,
+            **kw,
+        )
+        self.assertEqual(no_kick.shape, (n, 7))
+        differing = np.mean(np.abs(no_kick[:, 4] - without[:, 4]) > 1e-4 * V_ALPHA)
+        self.assertLess(differing, 0.1, f"fraction differing in v_par, seed {seed}")
+        # The speed is rebuilt from v_par, mu and the interpolated |B|, which
+        # the orbit conserves only as well as the table's |B| and gradient
+        # interpolants agree: the collisionless trace of these particles
+        # already strays up to 3.6e-5 of v0 (rms 6.5e-6) after one step.
+        # Upstream's double-precision test allows 1e-3; a wrong column would
+        # be off by orders of magnitude.
+        np.testing.assert_allclose(no_kick[:, 5], V_ALPHA, rtol=1e-4)
+
+    def test_collisions_isotropize_the_pitch(self):
+        deuterium = ThermalBackground(
+            lambda s: 1e25, lambda s: 1e3, 2 * PROTON_MASS, ELEMENTARY_CHARGE
+        )
+        xi, _ = self.ensemble(deuterium, 0.01 * ENERGY, xi0=0.9, tmax=2e-6)
+        mean_xi, mean_xi2 = np.mean(xi), np.mean(xi**2)
+        # the stationary pitch distribution is U(-1, 1): <xi> = 0, <xi^2> = 1/3
+        self.assertLess(abs(mean_xi), 0.15, f"<xi> = {mean_xi:.3f}, launched at 0.9")
+        self.assertGreater(mean_xi2, 0.24, f"<xi^2> = {mean_xi2:.3f}")
+        self.assertLess(mean_xi2, 0.43, f"<xi^2> = {mean_xi2:.3f}")
+
+    def test_electron_drag_slows_without_scattering_pitch(self):
+        electrons = ThermalBackground(
+            lambda s: 1e25, lambda s: 10e3, ELECTRON_MASS, -ELEMENTARY_CHARGE
+        )
+        xi, v = self.ensemble(electrons, ENERGY, xi0=0.5, tmax=1e-6)
+        ratio = np.mean(v) / V_ALPHA
+        # integrating dv/dt = K(v) over tmax gives v/v0 = 0.825
+        self.assertGreater(ratio, 0.80, f"<v>/v0 = {ratio:.3f}; too little drag")
+        self.assertLess(ratio, 0.87, f"<v>/v0 = {ratio:.3f}; too much drag")
+        self.assertAlmostEqual(np.mean(xi), 0.5, delta=0.05)
+
+    def test_cpu_and_gpu_agree_at_tmax(self):
+        """
+        Upstream's endpoint regression test: tmax is a tenth of one orbit
+        step, so both tracers must stop at tmax and kick over the step that
+        reaches it, and their speed distributions must agree. Its failure
+        modes (no final kick: v = v0 exactly; an uncapped last step: <v>/v0
+        about 0.19 against 0.92) lie far outside these tolerances.
+        """
+        from scipy.stats import ks_2samp
+
+        Ekin = 0.01 * ENERGY
+        v0 = np.sqrt(2 * Ekin / MASS)
+        n, seed, tmax = 256, 0, 1e-8
+        stz = self.launch(n, seed)
+        vpar = 0.5 * v0 * np.ones(n)
+        deuterium = ThermalBackground(
+            lambda s: 1e25, lambda s: 1e3, 2 * PROTON_MASS, ELEMENTARY_CHARGE
+        )
+        kw = {
+            "backgrounds": deuterium,
+            "tmax": tmax,
+            "mass": MASS,
+            "charge": CHARGE,
+            "Ekin": Ekin,
+            "tol": 1e-8,
+            "rng_seed": seed,
+        }
+        res_tys, _ = trace_particles_boozer_with_collisions(
+            self.field, stz.copy(), vpar.copy(), **kw
+        )
+        cpu = np.array([traj[-1] for traj in res_tys])
+        gpu = trace_particles_boozer_with_collisions_gpu(
+            self.cfield, stz.copy(), vpar.copy(), **kw
+        )
+        np.testing.assert_allclose(cpu[:, 0], tmax, rtol=1e-12)
+        np.testing.assert_array_equal(gpu[:, 0], np.float32(tmax))
+        for who, v in (("CPU", cpu[:, 5]), ("GPU", gpu[:, 5])):
+            moved = np.mean(np.abs(v - v0) > 1e-5 * v0)
+            self.assertGreater(moved, 0.99, f"{who}: final kick missing, seed {seed}")
+        v_cpu, v_gpu = cpu[:, 5], gpu[:, 5]
+        d_mean = abs(np.mean(v_cpu) - np.mean(v_gpu)) / v0
+        self.assertLess(d_mean, 0.01, f"<v>/v0 differs by {d_mean:.4f}, seed {seed}")
+        d_std = abs(np.std(v_cpu) - np.std(v_gpu)) / np.std(v_cpu)
+        self.assertLess(d_std, 0.10, f"spread differs by {d_std:.3f}, seed {seed}")
+        ks = ks_2samp(v_cpu, v_gpu).statistic  # pyright: ignore[reportAttributeAccessIssue]
+        self.assertLess(ks, 0.15, f"KS {ks:.3f}, seed {seed}")
+
+    def test_double_precision_field_is_refused(self):
+        double = CatapultBoozerField(self.field, RES, RES, RES, precision="double")
+        with self.assertRaisesRegex(ValueError, "precision='single'"):
+            trace_particles_boozer_with_collisions_gpu(
+                double,
+                self.launch(4, 0),
+                np.zeros(4),
+                backgrounds=reactor_backgrounds(),
+            )
+
+
+# A collisional trace in a fresh interpreter, whose environment sets how the
+# host splits it into dispatches; saves the final states.
+SPLIT_SCRIPT = """
+import sys
+import numpy as np
+from firm3d.catapult.field import CatapultBoozerField
+from firm3d.catapult.tracing import trace_particles_boozer_with_collisions_gpu
+from firm3d.field.boozermagneticfield import (
+    BoozerRadialInterpolant, InterpolatedBoozerField)
+from tests.field.test_metal_collisions import RES, V_ALPHA, reactor_backgrounds
+bri = BoozerRadialInterpolant(
+    "examples/inputs/boozmn_aten_rescaled_low_res.nc", 3, enforce_vacuum=True)
+field = InterpolatedBoozerField(bri, 3, ns_interp=RES, ntheta_interp=RES,
+                                nzeta_interp=RES)
+cfield = CatapultBoozerField(field, RES, RES, RES, precision="single")
+rng = np.random.default_rng(4)
+n = 64
+stz = np.column_stack([rng.uniform(0.1, 0.6, n), rng.uniform(0, 2*np.pi, n),
+                       rng.uniform(0, 2*np.pi, n)])
+vpar = rng.uniform(-1, 1, n) * V_ALPHA
+out = trace_particles_boozer_with_collisions_gpu(
+    cfield, stz, vpar, backgrounds=reactor_backgrounds(), tmax=2e-5, tol=1e-6,
+    rng_seed=4)
+np.save(sys.argv[1], out)
+"""
+
+
+@unittest.skipUnless(HAS_METAL, "Metal backend not available")
+class TestMetalCollisionDispatchChunking(unittest.TestCase):
+    def test_split_collisional_trace_is_bitwise_identical(self):
+        """
+        Each particle's Philox draw count, mu and speed persist in device
+        memory between dispatches, so however the host splits a collisional
+        trace, it must draw, and end, exactly as one dispatch does.
+        """
+        traces = {}
+        for max_steps in ("100000", "1", "7"):
+            env = dict(os.environ, FIRM3D_METAL_MAX_STEPS=max_steps)
+            traces[max_steps], _ = run_fresh_interpreter(SPLIT_SCRIPT, env)
+        for max_steps in ("1", "7"):
+            np.testing.assert_array_equal(
+                traces[max_steps],
+                traces["100000"],
+                err_msg=f"FIRM3D_METAL_MAX_STEPS={max_steps}",
+            )

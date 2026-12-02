@@ -13,6 +13,8 @@ from typing import Any
 import numpy as np
 from ruamel.yaml import YAML
 
+import collision_stats as cs
+
 CONFIG = YAML(typ="safe").load((Path(__file__).parent / "config.yaml").read_text())
 SEED = int(CONFIG["seed"])
 N = int(CONFIG["nparticles"])
@@ -26,6 +28,14 @@ LOSS_CONFIG = {
     "interpolation": {"resolution": 16},
     "tracing": {"tmax_s": 1e-3, "tol": 1e-6},
     "validation": {"nparticles": N, "tmax_s": TMAX},
+}
+# the synthetic collisional alphas: birth speed V0, so v / v0 is v / V0
+PARTICLE = {"mass_kg": 2.0, "charge_C": 1.0, "energy_J": 1.0}  # V0 = 1 m/s
+COLLISION_CONFIG = {
+    **LOSS_CONFIG,
+    "kind": "collisions",
+    "description": "synthetic collisional alphas",
+    "particle": PARTICLE,
 }
 CONSERVATION_CONFIG = {
     "kind": "conservation",
@@ -102,6 +112,36 @@ def loss_results(states: np.ndarray, wall_scale: float) -> dict[str, Any]:
     }
 
 
+def collisional_final_states(
+    n: int, tmax: float, offset: int = 0, speed_shift: float = 0.0
+) -> np.ndarray:
+    """(n, 6) final states (t, s, theta, zeta, vpar, v) of collisional traces.
+
+    Speeds slowed to about 0.95 of the birth speed (1 m/s, PARTICLE), with
+    an independent kick per trace (offset) on a common start-dependent part
+    (offset 0), plus speed_shift; isotropic pitch; two markers lost.
+    """
+    start = rng(0).uniform(0.9, 1.0, n)
+    generator = rng(100 + offset)
+    states = np.empty((n, 6))
+    states[:, 0] = tmax
+    states[:2, 0] = 0.5 * tmax
+    states[:, 1] = generator.uniform(0.0, 1.0, n)
+    states[:, 2:4] = generator.uniform(0.0, 2 * np.pi, (n, 2))
+    states[:, 5] = start + generator.normal(0.0, 0.01, n) + speed_shift
+    states[:, 4] = states[:, 5] * generator.uniform(-1.0, 1.0, n)
+    return states
+
+
+def collision_results(states: np.ndarray, wall_scale: float) -> dict[str, Any]:
+    """cpu.json / metal.json of a collisional run with these final states."""
+    results = loss_results(states, wall_scale)
+    validation = results["validation"]
+    del validation["loss_times_s"], validation["loss_fraction"]
+    validation["moments"] = cs.moments(states, TMAX, 1.0)
+    return results
+
+
 def write_run(
     bench_dir: Path,
     name: str,
@@ -169,6 +209,35 @@ def write_loss_run(
             "metal_final_states.npz": {"final_states": gpu},
         },
         sanity=sanity,
+    )
+
+
+def write_collision_run(
+    bench_dir: Path,
+    name: str,
+    *,
+    created: str,
+    tag: str = "neil",
+    machine: dict[str, Any] | None = None,
+    speed_shift: float = 0.0,
+) -> Path:
+    """A collisional run whose GPU kicks differ from the CPU's, shifted by
+    speed_shift (in birth speeds)."""
+    cpu_states = collisional_final_states(N, TMAX, offset=1)
+    gpu_states = collisional_final_states(N, TMAX, offset=2, speed_shift=speed_shift)
+    return write_run(
+        bench_dir,
+        name,
+        created=created,
+        tag=tag,
+        machine=machine or machine_record(),
+        config=COLLISION_CONFIG,
+        cpu=collision_results(cpu_states, wall_scale=7.0),
+        metal=collision_results(gpu_states, wall_scale=1.0),
+        arrays={
+            "cpu_final_states.npz": {"final_states": cpu_states},
+            "metal_final_states.npz": {"final_states": gpu_states},
+        },
     )
 
 

@@ -651,10 +651,10 @@ void init_tracing(py::module_ &m){
 
 #ifdef USE_METAL
     // Metal backend: the Boozer (equilibrium and shear-Alfven-wave) and
-    // vacuum Cartesian kernels in single precision. The double overloads
-    // exist to fail with an informative error, since Apple GPUs have no
-    // FP64; collisions and the double-only timestep test bindings are not
-    // provided.
+    // vacuum Cartesian kernels in single precision, and collisional Boozer
+    // tracing. The double overloads exist to fail with an informative error,
+    // since Apple GPUs have no FP64; Cartesian collisions and the double-only
+    // timestep test bindings are not provided.
     m.def("boozer_gpu_tracing", &boozer_gpu_tracing<float>,
         py::arg("quad_pts").noconvert(),
         py::arg("srange"),
@@ -1006,6 +1006,71 @@ void init_tracing(py::module_ &m){
         py::arg("time"),
         py::arg("rhs")
         );
+
+    // the float overload first: pybind11 takes the first that matches, and
+    // quad_pts is noconvert, so a double table reaches the throwing one
+    m.def("boozer_collision_gpu_tracing",
+        py::overload_cast<py::array_t<float>, py::array_t<double>, py::array_t<double>,
+                          py::array_t<double>, py::array_t<double>, double, double, double,
+                          py::array_t<double>, py::array_t<double>, double,
+                          py::array_t<double>, double, int,
+                          const vector<ThermalBackground>&, bool, unsigned long long>(
+            &boozer_collision_gpu_tracing),
+        py::arg("quad_pts").noconvert(),
+        py::arg("srange"),
+        py::arg("trange"),
+        py::arg("zrange"),
+        py::arg("stz_init").noconvert(),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("vtotal"),
+        py::arg("vtang").noconvert(),
+        py::arg("tmax"),
+        py::arg("tol"),
+        py::arg("dt_in").noconvert(),
+        py::arg("psi0"),
+        py::arg("nparticles"),
+        py::arg("backgrounds"),
+        py::arg("vacuum")=false,
+        py::arg("rng_seed")=(unsigned long long)0
+    );
+
+    m.def("boozer_collision_gpu_tracing",
+        py::overload_cast<py::array_t<double>, py::array_t<double>, py::array_t<double>,
+                          py::array_t<double>, py::array_t<double>, double, double, double,
+                          py::array_t<double>, py::array_t<double>, double,
+                          py::array_t<double>, double, int,
+                          const vector<ThermalBackground>&, bool, unsigned long long>(
+            &boozer_collision_gpu_tracing),
+        py::arg("quad_pts").noconvert(),
+        py::arg("srange"),
+        py::arg("trange"),
+        py::arg("zrange"),
+        py::arg("stz_init").noconvert(),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("vtotal"),
+        py::arg("vtang").noconvert(),
+        py::arg("tmax"),
+        py::arg("tol"),
+        py::arg("dt_in").noconvert(),
+        py::arg("psi0"),
+        py::arg("nparticles"),
+        py::arg("backgrounds"),
+        py::arg("vacuum")=false,
+        py::arg("rng_seed")=(unsigned long long)0
+    );
+
+    m.def("test_gpu_collisions", &test_gpu_collisions,
+        py::arg("mode"),
+        py::arg("in_f").noconvert(),
+        py::arg("in_u").noconvert(),
+        py::arg("n_items"),
+        py::arg("backgrounds"),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("rng_seed")=(unsigned long long)0
+    );
 
     m.attr("gpu_backend") = "metal";
     m.attr("metal_sources_sha256") = metal_sources_sha256();
