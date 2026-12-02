@@ -107,6 +107,9 @@ def loss_summary(cpu: Results, metal: Results) -> list[str]:
 def conservation_sanity(cpu: Results, metal: Results) -> Results:
     """Check CPU and GPU median drifts agree where float32 can resolve tol.
 
+    Fails when no cell is at such a tolerance, since nothing is then
+    compared; two zero drifts agree.
+
     Returns
     -------
     Results
@@ -117,7 +120,9 @@ def conservation_sanity(cpu: Results, metal: Results) -> Results:
         if c["tol"] < SANITY_MIN_TOL:
             continue
         d_cpu, d_gpu = c["drift"]["p50"], g["drift"]["p50"]
-        ratio = d_gpu / d_cpu if d_cpu > 0 else math.inf
+        # two exact traces agree; an exact CPU against a drifting GPU does not
+        exact = 1.0 if d_gpu == 0 else math.inf
+        ratio = d_gpu / d_cpu if d_cpu > 0 else exact
         checks.append(
             {
                 "workload": f"resolution {c['resolution']}, tol {c['tol']:g}",
@@ -125,6 +130,11 @@ def conservation_sanity(cpu: Results, metal: Results) -> Results:
                 "median_drift_metal": d_gpu,
                 "passed": 1 / SANITY_FACTOR <= ratio <= SANITY_FACTOR,
             }
+        )
+    if not checks:
+        # nothing compared is no evidence of agreement
+        checks.append(
+            {"workload": f"no cell at tol >= {SANITY_MIN_TOL:g}", "passed": False}
         )
     return {"passed": all(c["passed"] for c in checks), "checks": checks}
 

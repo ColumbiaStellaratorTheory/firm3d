@@ -68,7 +68,17 @@ class TestCompare(unittest.TestCase):
 
 class TestLossChange(unittest.TestCase):
     def test_no_discordant_markers(self) -> None:
-        self.assertEqual(phys.loss_change(0, 0, 40), (0.0, (0.0, 0.0)))
+        # seeing none bounds the discordant count by the Poisson limit for
+        # zero counts, 3.69 at 95%, not by zero
+        change, (lo, hi) = phys.loss_change(0, 0, 40)
+        self.assertEqual(change, 0.0)
+        self.assertAlmostEqual(hi, 3.6889 / 40, places=4)
+        self.assertAlmostEqual(lo, -hi)
+
+    def test_nothing_lost_anywhere_has_no_interval(self) -> None:
+        change, (lo, hi) = phys.loss_change(0, 0, 0)
+        self.assertEqual(change, 0.0)
+        self.assertTrue(math.isnan(lo) and math.isnan(hi))
 
     def test_nothing_lost_in_reference_is_undefined(self) -> None:
         change, (lo, hi) = phys.loss_change(0, 3, 0)

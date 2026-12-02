@@ -33,7 +33,7 @@ a longer tmax.
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.stats import binomtest, wilcoxon
+from scipy.stats import binomtest, chi2, wilcoxon
 
 from bench_common import lost_mask
 
@@ -172,15 +172,26 @@ def loss_change(
     lost_a : int
         Markers lost in trace a.
 
+    With no discordant markers that conditional interval collapses to a
+    point, which the data do not support: discordant markers are rare
+    events, and seeing none bounds their expected number only by the
+    Poisson upper limit for zero counts (3.7 at 95%). The change, at most
+    that many markers either way, is then bounded by it unconditionally.
+
     Returns
     -------
     tuple[float, tuple[float, float]]
-        The relative change and its CONFIDENCE interval; zero when no
-        marker's fate differs, NaN when trace a lost none.
+        The relative change and its CONFIDENCE interval; zero, with the
+        Poisson bound, when no marker's fate differs; NaN when trace a lost
+        none.
     """
     discordant = only_a + only_b
     if discordant == 0:
-        return 0.0, (0.0, 0.0)
+        if lost_a == 0:
+            return 0.0, (float("nan"), float("nan"))
+        # Poisson upper limit on the mean for zero observed counts
+        bound = float(chi2.ppf(0.5 + CONFIDENCE / 2, 2)) / 2 / lost_a
+        return 0.0, (-bound, bound)
     if lost_a == 0:
         return float("nan"), (float("nan"), float("nan"))
     share = binomtest(only_b, discordant).proportion_ci(CONFIDENCE, method="exact")

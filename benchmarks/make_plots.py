@@ -83,6 +83,7 @@ def main(names: list[str]) -> None:
     else:
         bench_dirs = default_benchmarks(RESULTS_DIR, BENCH_DIR)
     headlines = []
+    plotted = set()  # benchmarks whose glance rows this run rewrites
     for bench_dir in bench_dirs:
         runs = load_runs(bench_dir)
         if not runs:
@@ -90,6 +91,9 @@ def main(names: list[str]) -> None:
             continue
         check_comparable(runs)
         series = select_series(runs)
+        if not series:
+            warn(f"{bench_dir.name}: no run passed its sanity check")
+            continue
         cfg = series[0].run.record["config"]
         outdir = PLOTS_DIR / bench_dir.name
         outdir.mkdir(parents=True, exist_ok=True)
@@ -101,6 +105,7 @@ def main(names: list[str]) -> None:
             tables = plot_loss(series, cfg, outdir, bench_dir.name)
         title = f"[{tables.glance_title}]({bench_dir.name}.md)"
         headlines.append((title, tables.headline))
+        plotted.add(bench_dir.name)
         print(f"{bench_dir.name}: {len(series)} machine(s) -> {outdir}\n")
         for table in tables.page.values():
             print(f"{table}\n")
@@ -111,7 +116,7 @@ def main(names: list[str]) -> None:
             readme = BENCH_DIR / "README.md"
             existing = page_section(readme, "at-a-glance") if readme.exists() else None
             if existing is not None:
-                glance = merge_glance(existing, glance, set(names))
+                glance = merge_glance(existing, glance, plotted)
         print(f"at a glance:\n\n{glance}\n")
         fill_page(BENCH_DIR / "README.md", {"at-a-glance": glance})
 
@@ -673,8 +678,12 @@ def scaling_arrays(run: Run) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 def workload(cfg: dict[str, Any], tmax_s: float) -> str:
     """Two-line description of a workload, for plot titles."""
     res = cfg["interpolation"]["resolution"]
-    cpu_tol, gpu_tol = (tol_text(bc.tracing_tol(cfg, leg)) for leg in ("cpu", "metal"))
-    tol = cpu_tol if cpu_tol == gpu_tol else f"{cpu_tol} CPU, {gpu_tol} GPU"
+    cpu_tol, gpu_tol = (bc.tracing_tol(cfg, leg) for leg in ("cpu", "metal"))
+    tol = (
+        tol_text(cpu_tol)
+        if cpu_tol == gpu_tol
+        else f"{tol_text(cpu_tol)} CPU, {tol_text(gpu_tol)} GPU"
+    )
     return (
         f"{cfg['description']}\n"
         f"tmax = {tmax_s * 1e3:g} ms · tol {tol} · {res}³ field table"
