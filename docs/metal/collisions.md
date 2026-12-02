@@ -1,7 +1,8 @@
 # Coulomb collisions on the Metal backend
 
-Status: design approved 2026-12-01; float32 measurement done the same day
-(below); kernel work not started. Boozer
+Status: design approved 2026-12-01; the float32 measurement (below), the
+Boozer kernel and wrapper, and the tests done the same day; the benchmark
+kind not started. Cartesian collisions remain CUDA and CPU only. Boozer
 coordinates first; the Cartesian variant follows and reuses everything here.
 
 ## What upstream does
@@ -111,13 +112,21 @@ increments at fixed |B|.
   stays bitwise identical to an unsplit one (as the collisionless kernel
   guarantees today).
 - Gaussian pairs by Box-Muller in float32.
-- erf: Metal's standard library has none; a float32 implementation accurate
-  to about 1e-7 relative (minimax or Abramowitz-Stegun 7.1.26 refined).
-- The collisional RHS variants, which also carry |B| at the step end; the
-  kick in one thread per particle after `adjust_time` accepts a step; tmax
-  landed on exactly.
-- Backgrounds as a small constant buffer: per species, the precomputed
-  constants and n(s), T(s) on a uniform s grid with linear interpolation.
+- erf: Metal's standard library has none. Below x = 1, erf and the
+  Chandrasekhar G come from their Taylor series, which spares G the
+  cancellation of its definition (a factor 40 for alphas against thermal
+  electrons); above, erf = 1 - erfc with Numerical Recipes' Chebyshev erfc.
+  Accurate to 2e-7 (erf) and 3e-7 (G) relative.
+- |B| at the step end from the last stage's interpolants, whose point is the
+  accepted state; the kick in one thread per particle after `adjust_time`
+  accepts a step; tmax landed on exactly (t snaps to tmax on the step sized
+  for it, whatever the float32 rounding of t + dt); stage 0 re-evaluated
+  every step, since the kick invalidates the first-same-as-last derivative.
+- Backgrounds as a small buffer: per species, the precomputed constants and
+  n(s), T(s) on a uniform s grid with linear interpolation.
+- `trace_boozer` specialised on a function constant, as CUDA instantiates
+  separate collisional kernels: the collisionless pipeline compiles with the
+  kick eliminated, so collisions cost the existing benchmarks nothing.
 
 CUDA's random streams are not reproduced bit for bit: the orbits are chaotic,
 so particle-by-particle agreement is not expected even from identical
@@ -165,6 +174,6 @@ above).
 ## Order and effort
 
 1. The float32 measurement (about half a day). Done 2026-12-01. Checkpoint.
-2. Kernel and wrapper (one to two days).
-3. Tests (about a day).
+2. Kernel and wrapper (one to two days). Boozer done 2026-12-01.
+3. Tests (about a day). Done 2026-12-01: `tests/field/test_metal_collisions.py`.
 4. The benchmark kind (about a day).
