@@ -175,7 +175,10 @@ the CPU slows the alphas by 3.92% at 1e-6 and 3.55% at 1e-8: about a tenth
 of the 4% above, CUDA's included, is integration error. Comparing the
 collision operators themselves needs tolerances at which the orbits
 conserve energy; at upstream's 1e-6 the benchmark measures the workload
-as upstream runs it.
+as upstream runs it. `benchmarks/upstream-boozer-collisional-tight.md` does
+the former (2026-12-02): CPU at 1e-8 and Metal at 1e-7 agree in speed to
+−6.4e-5 v0 (interval straddling zero) on 10,000 alphas, both slowing them
+by 3.51%, against 3.97% in upstream's CUDA run at 1e-6.
 
 ## Tests
 

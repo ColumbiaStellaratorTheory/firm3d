@@ -673,11 +673,17 @@ def scaling_arrays(run: Run) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 def workload(cfg: dict[str, Any], tmax_s: float) -> str:
     """Two-line description of a workload, for plot titles."""
     res = cfg["interpolation"]["resolution"]
-    tol = f"{cfg['tracing']['tol']:g}".replace("e-0", "e-")
+    cpu_tol, gpu_tol = (tol_text(bc.tracing_tol(cfg, leg)) for leg in ("cpu", "metal"))
+    tol = cpu_tol if cpu_tol == gpu_tol else f"{cpu_tol} CPU, {gpu_tol} GPU"
     return (
         f"{cfg['description']}\n"
         f"tmax = {tmax_s * 1e3:g} ms · tol {tol} · {res}³ field table"
     )
+
+
+def tol_text(tol: float) -> str:
+    """A tolerance as plot titles print it: 1e-7, not 1e-07."""
+    return f"{tol:g}".replace("e-0", "e-")
 
 
 if __name__ == "__main__":
