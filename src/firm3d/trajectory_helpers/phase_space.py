@@ -1884,6 +1884,8 @@ class MapPhaseSpace:
             len(self.pitch),
             self.randomize,
         )
+        if statistic == "mean":
+            statistic = np.nanmean  # ignore particles with no digit accuracy
 
         DA_values = self.DAs_at_loss if DA_at_loss else self.DA_at_tfinal
 
