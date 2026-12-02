@@ -714,8 +714,6 @@ class MapEquilibrium:
                 self.helicity_Mp,
                 self.helicity_Np,
             )
-            # mask = ~np.isnan(peta)
-            # peta = peta[mask]
 
             if np.any(1 - (pitch * max_modB) < 0):
                 return 1, peta
