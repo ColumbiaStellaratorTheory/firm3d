@@ -40,11 +40,15 @@ def _page_aligned_table(quad_info):
     Copy a table into anonymous mmap memory, which starts on a page boundary,
     padded to whole pages. Return it with quad_info's shape, and flat with the
     padding, as the kernels take it: the Metal backend reads memory laid out
-    so in place, where it would copy any other array on every launch.
+    so in place, where it would copy any other array on every launch. Both
+    are read-only.
     """
     nbytes = -(-quad_info.nbytes // mmap.PAGESIZE) * mmap.PAGESIZE
     flat = np.frombuffer(mmap.mmap(-1, nbytes), dtype=quad_info.dtype)
     flat[: quad_info.size] = quad_info.ravel()
+    # read-only, so that the Metal backend checks a table once, not on every
+    # launch: it cannot change after the check
+    flat.flags.writeable = False
     return flat[: quad_info.size].reshape(quad_info.shape), flat
 
 

@@ -1246,6 +1246,28 @@ class TestMetalFluxFunctions(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "fewer than"):
             self.interpolate(quad_info[:-1], ranges, kind)
 
+    def test_writable_table_is_checked_on_every_launch(self):
+        # only a read-only table's check is remembered: a writable one may
+        # change in place between launches
+        quad_info, ranges, kind = self.table(vacuum=True)
+        table = np.ascontiguousarray(quad_info)
+        self.interpolate(table, ranges, kind)
+        table[...] = self.perturbed(table, 4)  # same memory, G now varying
+        with self.assertRaisesRegex(RuntimeError, "table's G varies over the flux"):
+            self.interpolate(table, ranges, kind)
+
+    def test_failed_check_of_read_only_table_is_not_remembered(self):
+        quad_info, ranges, kind = self.table(vacuum=True)
+        table = self.perturbed(quad_info, 4)
+        table.flags.writeable = False
+        for _ in range(2):  # refused every time: a failed check is not remembered
+            with self.assertRaisesRegex(RuntimeError, "varies over the flux"):
+                self.interpolate(table, ranges, kind)
+        good = np.ascontiguousarray(quad_info)
+        good.flags.writeable = False
+        for _ in range(2):  # passes, and passes again from the remembered check
+            self.interpolate(good, ranges, kind)
+
     def test_grid_beyond_32_bit_offsets_refused(self):
         # 200^3 cells of 6 interpolants need 3.1e9 values, past the kernels'
         # int offsets: the grid alone is refused, before any table is read
