@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-import collision_stats as cs
+from tooling.analysis import collision_stats as cs
 from tests.benchmarks.support import N, TMAX, collisional_final_states
 
 

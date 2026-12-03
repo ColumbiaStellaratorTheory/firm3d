@@ -7,16 +7,15 @@ from typing import cast
 
 import numpy as np
 
-import bench_common as bc
-import bench_conservation_common as cc
+from tooling import common as bc
+from tooling import conservation as cc
 from firm3d.field.boozermagneticfield import BoozerAnalytic, BoozerSplineField
 from firm3d.trajectory_helpers import compute_peta
-from tests.benchmarks import BENCH_DIR
 
 # the helicity of analytic_field, and the species the benchmark traces
 CFG = {
     "helicity": {"m": 1, "n": 4},
-    "particle": bc.load_config(BENCH_DIR / "conservation-qh.yaml")["particle"],
+    "particle": bc.load_config(bc.config_path("conservation-qh"))["particle"],
 }
 SPECIES = bc.particle(CFG)
 

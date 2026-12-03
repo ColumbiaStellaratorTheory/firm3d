@@ -3,8 +3,8 @@ from pathlib import Path
 
 import numpy as np
 
-import plots_conservation as pcons
-from plot_common import Run
+from tooling.plotting import conservation as pcons
+from tooling.plotting.common import Run
 
 
 def cell(res: int, tol: float, wall: float, drift: float, build: float = 1.0) -> dict:

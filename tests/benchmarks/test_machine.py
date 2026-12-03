@@ -1,7 +1,7 @@
 import sys
 import unittest
 
-import machine as mach
+from tooling import machine as mach
 from tests.benchmarks.support import machine_record
 
 

@@ -2,9 +2,8 @@ import unittest
 
 import numpy as np
 
-import bench_cartesian_common as cart
-import bench_common as bc
-from tests.benchmarks import BENCH_DIR
+from tooling import cartesian as cart
+from tooling import common as bc
 
 try:
     import simsopt  # noqa: F401  (the legs' field and sampler come from it)
@@ -13,7 +12,7 @@ try:
 except ImportError:
     HAS_SIMSOPT = False
 
-CFG = bc.load_config(BENCH_DIR / "upstream-cartesian.yaml")
+CFG = bc.load_config(bc.config_path("upstream-cartesian"))
 
 
 class TestCoils(unittest.TestCase):
@@ -39,7 +38,7 @@ class TestSample(unittest.TestCase):
 
         coils = cart.Coils.from_config(CFG)
         self.launch = SurfaceRZFourier.from_wout(
-            str(BENCH_DIR / coils.wout_file), s=coils.launch_s
+            bc.input_path(coils.wout_file), s=coils.launch_s
         )
 
     def test_same_seed_same_ensemble(self) -> None:

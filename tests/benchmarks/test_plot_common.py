@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-import plot_common as pc
+from tooling.plotting import common as pc
 from tests.benchmarks.support import machine_record, write_loss_run
 
 

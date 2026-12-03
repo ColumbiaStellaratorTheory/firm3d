@@ -4,14 +4,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import bench_common as bc
-import kinds
+from tooling import common as bc
+from tooling import fingerprints as fp
+from tooling import kinds
 import run_benchmark as rb
-from tests.benchmarks import BENCH_DIR
 
 
 def config(name: str) -> dict:
-    return bc.load_config(BENCH_DIR / f"{name}.yaml")
+    return bc.load_config(bc.config_path(name))
 
 
 class TestCpuRanks(unittest.TestCase):
@@ -63,8 +63,10 @@ class TestCpuCommand(unittest.TestCase):
     def test_launches_through_mpi4py(self) -> None:
         cmd = rb.cpu_command(kinds.KINDS["loss"], 4, Path("c.yaml"), Path("o.json"))
         self.assertEqual(cmd[:3], ["mpiexec", "-n", "4"])
+        # the leg runs as a module of the tooling package, under mpi4py
         self.assertEqual(
-            cmd[-5:], ["-m", "mpi4py", "bench_cpu_scaling.py", "c.yaml", "o.json"]
+            cmd[-6:],
+            ["-m", "mpi4py", "-m", "tooling.legs.cpu_loss", "c.yaml", "o.json"],
         )
         self.assertNotIn("-x", cmd)
 
@@ -105,11 +107,11 @@ class TestFingerprints(unittest.TestCase):
             coils.write_text("coils")
             wout.write_text("wout")
             cfg = {"coils": {"coils_file": str(coils), "wout_file": str(wout)}}
-            before = rb.equilibrium_sha256(cfg)
+            before = fp.equilibrium_sha256(cfg)
             wout.write_text("another equilibrium")
-            self.assertNotEqual(rb.equilibrium_sha256(cfg), before)
+            self.assertNotEqual(fp.equilibrium_sha256(cfg), before)
             coils.write_text("other coils")
-            self.assertNotEqual(rb.equilibrium_sha256(cfg), before)
+            self.assertNotEqual(fp.equilibrium_sha256(cfg), before)
 
 
 class TestRequirements(unittest.TestCase):
@@ -130,20 +132,48 @@ class TestParseArgs(unittest.TestCase):
             return rb.parse_args()
 
     def test_valid_tag(self) -> None:
-        args = self.parse("conservation-qh.yaml", "--tag", "neil-d2")
+        args = self.parse("conservation-qh", "--tag", "neil-d2")
         self.assertEqual(
-            (args.config, args.tag, args.allow_dirty),
-            ("conservation-qh.yaml", "neil-d2", False),
+            (args.benchmarks, args.all, args.tag, args.allow_dirty),
+            (["conservation-qh"], False, "neil-d2", False),
         )
+
+    def test_several_benchmarks_by_name(self) -> None:
+        args = self.parse("upstream-saw", "upstream-saw-nok", "--tag", "n")
+        self.assertEqual(args.benchmarks, ["upstream-saw", "upstream-saw-nok"])
+
+    def test_all_benchmarks(self) -> None:
+        args = self.parse("--all", "--tag", "n")
+        self.assertEqual((args.benchmarks, args.all), ([], True))
+
+    def test_names_or_all_but_not_both_nor_neither(self) -> None:
+        for argv in (("--tag", "n"), ("upstream-saw", "--all", "--tag", "n")):
+            with (
+                self.subTest(argv=argv),
+                self.assertRaises(SystemExit),
+                mock.patch("sys.stderr"),
+            ):
+                self.parse(*argv)
 
     def test_tag_with_unsafe_characters_is_refused(self) -> None:
         for tag in ("../x", "a b", "-lead"):
             with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
-                self.parse("conservation-qh.yaml", "--tag", tag)
+                self.parse("conservation-qh", "--tag", tag)
 
     def test_tag_is_required(self) -> None:
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
-            self.parse("conservation-qh.yaml")
+            self.parse("conservation-qh")
+
+
+class TestPlan(unittest.TestCase):
+    def test_a_suite_benchmark_is_planned(self) -> None:
+        name, cfg, kind = rb.plan("upstream-saw")
+        self.assertEqual((name, kind), ("upstream-saw", kinds.KINDS["loss"]))
+        self.assertIn("perturbation", cfg)
+
+    def test_an_unknown_benchmark_is_refused_with_the_suite(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "no benchmark 'nope'.*upstream-saw"):
+            rb.plan("nope")
 
 
 if __name__ == "__main__":

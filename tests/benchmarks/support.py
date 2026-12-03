@@ -16,8 +16,8 @@ from unittest import mock
 import numpy as np
 from ruamel.yaml import YAML
 
-import bench_common as bc
-import collision_stats as cs
+from tooling import common as bc
+from tooling.analysis import collision_stats as cs
 
 CONFIG = YAML(typ="safe").load((Path(__file__).parent / "config.yaml").read_text())
 SEED = int(CONFIG["seed"])
@@ -333,7 +333,8 @@ def marker_page(*names: str) -> str:
 def run_make_plots(root: Path, names: list[str] | None = None) -> str:
     """make_plots.main over a benchmarks directory laid out under root.
 
-    root holds results/ (the runs), the pages, and gets plots/; names are
+    root holds results/ (the runs), README.md, and suite/<benchmark>/ (the
+    pages and configs, see suite_file; make_plots writes the plots there); names are
     main's arguments (none: every benchmark). Returns what it warned
     (stderr); its printed tables are discarded.
     """
@@ -342,10 +343,17 @@ def run_make_plots(root: Path, names: list[str] | None = None) -> str:
     err = io.StringIO()
     with (
         mock.patch.object(mp, "RESULTS_DIR", root / "results"),
-        mock.patch.object(mp, "PLOTS_DIR", root / "plots"),
         mock.patch.object(mp, "BENCH_DIR", root),
         contextlib.redirect_stderr(err),
         contextlib.redirect_stdout(io.StringIO()),
     ):
         mp.main(names or [])
     return err.getvalue()
+
+
+def suite_file(root: Path, benchmark: str, name: str) -> Path:
+    """A file of a test benchmark's folder of the suite under root (its
+    README.md page, config.yaml or plots/), the folder made if need be."""
+    path = root / "suite" / benchmark / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path

@@ -29,7 +29,7 @@ GPU. For the loss benchmarks, the physics is the GPU's change in markers
 lost relative to the CPU, with its 95% interval; their pages compare the
 markers one by one. For conservation, it is each backend's best median
 drift of a conserved momentum, normalised as on the
-[conservation page](conservation-qh.md); "with builds" charges each
+[conservation page](suite/conservation-qh/README.md); "with builds" charges each
 backend's one-off field build to a single trace, the worst case. For the
 collisional benchmarks, it is the paired shift in mean speed at tmax; the
 Cartesian collisional one quotes no speedup, as its CPU leg traces a
@@ -39,18 +39,18 @@ different workload.
 
 | Benchmark | What it measures |
 | --- | --- |
-| [Alpha losses in Wistell-A](alpha-loss-wistell-a.md) | speed and loss statistics |
-| [p_η conservation, QH field](conservation-qh.md) | accuracy against a ground truth |
-| [Upstream's Boozer vacuum example](upstream-boozer-vacuum.md) | speed and loss statistics |
-| [Upstream's Boozer finite-beta example](upstream-boozer-finitebeta.md) | speed and loss statistics |
-| [Upstream's shear-Alfven-wave example](upstream-saw.md) | speed and loss statistics |
-| [Upstream's shear-Alfven-wave no-K example](upstream-saw-nok.md) | speed and loss statistics |
-| [Upstream's Boozer collisional example](upstream-boozer-collisional.md) | speed and final-state distributions |
-| [Upstream's Boozer collisional example, tight tolerance](upstream-boozer-collisional-tight.md) | the same, with energy-conserving tolerances |
-| [Upstream's Cartesian example](upstream-cartesian.md) | speed and loss statistics, coil field |
-| [Upstream's Cartesian collisional example](upstream-cartesian-collisional.md) | final-state distributions, coil field (no like-for-like CPU leg) |
-| [Upstream's Boozer trajectory example](upstream-boozer-trajectories.md) | speed and loss statistics, trajectories saved |
-| [Upstream's Cartesian trajectory example](upstream-cartesian-trajectories.md) | speed and loss statistics, trajectories saved, coil field |
+| [Alpha losses in Wistell-A](suite/alpha-loss-wistell-a/README.md) | speed and loss statistics |
+| [p_η conservation, QH field](suite/conservation-qh/README.md) | accuracy against a ground truth |
+| [Upstream's Boozer vacuum example](suite/upstream-boozer-vacuum/README.md) | speed and loss statistics |
+| [Upstream's Boozer finite-beta example](suite/upstream-boozer-finitebeta/README.md) | speed and loss statistics |
+| [Upstream's shear-Alfven-wave example](suite/upstream-saw/README.md) | speed and loss statistics |
+| [Upstream's shear-Alfven-wave no-K example](suite/upstream-saw-nok/README.md) | speed and loss statistics |
+| [Upstream's Boozer collisional example](suite/upstream-boozer-collisional/README.md) | speed and final-state distributions |
+| [Upstream's Boozer collisional example, tight tolerance](suite/upstream-boozer-collisional-tight/README.md) | the same, with energy-conserving tolerances |
+| [Upstream's Cartesian example](suite/upstream-cartesian/README.md) | speed and loss statistics, coil field |
+| [Upstream's Cartesian collisional example](suite/upstream-cartesian-collisional/README.md) | final-state distributions, coil field (no like-for-like CPU leg) |
+| [Upstream's Boozer trajectory example](suite/upstream-boozer-trajectories/README.md) | speed and loss statistics, trajectories saved |
+| [Upstream's Cartesian trajectory example](suite/upstream-cartesian-trajectories/README.md) | speed and loss statistics, trajectories saved, coil field |
 
 The upstream ones copy the workloads of upstream firm3d's GPU examples, all
 nine of them: the seven its GPU CI runs as regression tests, so that Metal is
@@ -81,17 +81,20 @@ cd firm3d_metal
 bash install/macOS/install_firm3d_metal.sh
 ```
 
-**2. Run both benchmarks** (about 6 and 9 minutes on a base M4). Plug in
-the power adapter, quit heavy apps, and leave the machine alone until they
-finish:
+**2. Run the benchmarks.** Plug in the power adapter, quit heavy apps, and
+leave the machine alone until they finish. Run the whole suite, one
+benchmark after another with a cooling pause between them (several hours),
+or any benchmarks by name ([the suite](suite/README.md) lists them):
 
 ```sh
 cd benchmarks
-../.venv/bin/python run_benchmark.py alpha-loss-wistell-a.yaml --tag <you>
-../.venv/bin/python run_benchmark.py conservation-qh.yaml --tag <you>
+../.venv/bin/python run_benchmark.py --all --tag <you>
+../.venv/bin/python run_benchmark.py upstream-saw conservation-qh --tag <you>
 ```
 
-where `<you>` is your GitHub handle. Each run refuses to start on
+where `<you>` is your GitHub handle. The checks below run once, before the
+first benchmark; a benchmark that fails does not stop the others, and the
+run ends by listing any that failed. Each run refuses to start on
 battery, in Low Power Mode, on a stale build or one with OpenMP (re-run the
 install script for either), or with uncommitted changes,
 and ends by printing your numbers and either "Sanity check passed" or why
@@ -134,8 +137,8 @@ Results reach this repository by pull request.
 
 Rules that keep pull requests conflict-free:
 
-- **Never commit `plots/` or the Markdown pages.** The maintainer
-  regenerates both after merging with `python make_plots.py`, which
+- **Never commit the figures (`suite/*/plots/`) or the Markdown pages.**
+  The maintainer regenerates both after merging with `python make_plots.py`, which
   redraws every figure and rewrites the tables in these pages, so
   contributions never collide.
 - Never edit another run's folder, and delete any `*.incomplete` folder
@@ -173,7 +176,7 @@ No GitHub account? Zip the run folders and send them to the maintainer.
   workload changes: `make_plots.py` plots only the runs whose fingerprint
   matches the config as it is now, and names the stale ones in a warning,
   so changing a workload means re-running it. Every run also records the
-  suite's version (`SUITE_VERSION` in `bench_common.py`), raised with any
+  suite's version (`SUITE_VERSION` in `tooling/common.py`), raised with any
   change that could move results or timings (the Metal kernel or wrapper,
   the tracers, the timed parts of the legs), and only the current
   version's runs are plotted. The Metal sources' fingerprint, a hash of
@@ -185,26 +188,32 @@ No GitHub account? Zip the run folders and send them to the maintainer.
 
 ## Files
 
-| File | Holds / does |
-| --- | --- |
-| `<benchmark>.yaml` | a benchmark's workload (and its `kind`) |
-| `<benchmark>.md` | its page, tables filled in by `make_plots.py` |
-| `run_benchmark.py` | the one command: checks, both legs, filing |
-| `kinds.py` | per kind: leg scripts, sanity check, summary |
-| `machine.py` | hardware fingerprint and run conditions |
-| `bench_cpu_scaling.py`, `bench_metal_gpu.py` | loss legs |
-| `bench_cpu_conservation.py`, `bench_metal_conservation.py` | p_η legs |
-| `bench_cpu_collisions.py`, `bench_metal_collisions.py` | collisional legs |
-| `bench_cpu_cartesian.py`, `bench_metal_cartesian.py` | Cartesian (coil field) legs |
-| `bench_metal_cartesian_collisions.py` | Cartesian collisional Metal leg (its CPU leg is the collisional one) |
-| `bench_common.py`, `bench_conservation_common.py`, `bench_collisions_common.py`, `bench_cartesian_common.py` | shared leg code |
-| `make_plots.py` | figures and page tables from every run |
-| `plot_common.py`, `plots_conservation.py` | plotting by kind |
-| `physics_check.py` | marker-by-marker loss comparison |
-| `collision_stats.py` | final-state comparison of collisional traces |
-| `references/`, `reference_runs.py` | runs of other codes (upstream's CUDA) that pages compare with; their data stay off the repository |
-| `results/<benchmark>/` | one folder per run |
-| `results/archive/` | runs no longer plotted; each folder's README says why |
+```text
+benchmarks/
+├── README.md            this page
+├── run_benchmark.py     the one command: checks, both legs, filing
+├── make_plots.py        figures and page tables from every run
+├── suite/               the benchmarks, one folder each (suite/README.md describes them)
+│   └── <benchmark>/
+│       ├── config.yaml  its workload (and its kind)
+│       ├── README.md    its page, tables filled in by make_plots.py
+│       └── plots/       its figures, written by make_plots.py
+├── results/             filed runs: results/<benchmark>/<run>/, and archive/
+├── references/          runs of other codes (upstream's CUDA) that pages compare with
+└── tooling/             the Python package behind the two commands
+    ├── legs/            the CPU and Metal leg of each kind, run as modules
+    ├── common.py        configs, fields, sampling, the loss driver, results files
+    ├── collisions.py, conservation.py, cartesian.py   shared code of those kinds
+    ├── kinds.py         per kind: legs, config sections, sanity check, summary
+    ├── machine.py       hardware fingerprint and run conditions
+    ├── fingerprints.py  hashes of a run's workload and Metal code
+    ├── analysis/        marker-by-marker and distribution comparisons, reference runs
+    └── plotting/        shared figure style; the conservation kind's figures
+```
+
+Input files named in a config (equilibria, coils, eigenvectors) are paths
+relative to the repository root. The reference runs' data stay off the
+repository (`references/` says where they are).
 
 A run folder holds `run.json` (machine, conditions, fingerprints, sanity
 check), `cpu.json` and `metal.json` (per-backend results), and per-marker
@@ -212,16 +221,15 @@ data in `cpu_*.npz` and `metal_*.npz`.
 
 The tooling has its own tests, which run in seconds on synthetic runs:
 `../.venv/bin/python -m pytest ../tests/benchmarks` from this directory.
-One of them checks that every filed run still fingerprints like its
-benchmark's config, so editing a workload in place fails the suite.
 
-To run a leg by hand (for profiling, say), call its script directly from
-this directory, e.g.
+To run a leg by hand (for profiling, say), run its module from this
+directory, e.g.
 
 ```sh
-../.venv/bin/python bench_metal_gpu.py alpha-loss-wistell-a.yaml metal.json
-mpiexec -n <physical cores> ../.venv/bin/python -m mpi4py \
-    bench_cpu_scaling.py alpha-loss-wistell-a.yaml cpu.json
+../.venv/bin/python -m tooling.legs.metal_loss \
+    suite/alpha-loss-wistell-a/config.yaml metal.json
+mpiexec -n <physical cores> ../.venv/bin/python -m mpi4py -m tooling.legs.cpu_loss \
+    suite/alpha-loss-wistell-a/config.yaml cpu.json
 ```
 
 Always launch an MPI script through `python -m mpi4py`: it converts an
