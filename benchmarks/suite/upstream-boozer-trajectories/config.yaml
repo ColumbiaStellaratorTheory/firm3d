@@ -7,8 +7,9 @@
 # CI and has no CUDA reference data. Tolerance 1e-8 is upstream's and is kept,
 # though it is finer than float32 resolves: the Metal leg's step control then
 # chases rounding, which costs it time (about 2.3x in earlier measurements) and
-# can turn survivors into spurious losses; a per-leg tolerance (tracing.tol:
-# {cpu: ..., metal: ...}) would make a variant that avoids it. The CPU tracer
+# can turn survivors into spurious losses; the variant
+# upstream-boozer-trajectories-float32-tol traces the Metal leg at 1e-7. The CPU
+# tracer
 # gathers every saved trajectory onto every rank, so each holds all of them:
 # about 0.8 GB per rank for the validation ensemble (execution below caps the
 # ranks to fit the Mac's memory). Results from every machine live in

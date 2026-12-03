@@ -97,7 +97,8 @@ These two save every particle's trajectory. They are not in upstream's CI,
 and no CUDA run of them is on file, so their two legs are compared only
 with each other. Both keep upstream's tolerance of 1e-8. That is finer
 than float32 resolves, so it costs the Metal leg time and can turn
-survivors into spurious losses.
+survivors into spurious losses. Each has a float32-tolerance variant
+(below).
 
 **[upstream-boozer-trajectories](upstream-boozer-trajectories/README.md).**
 This is `examples/gpu_boozer_trajectories`: 10,000 alphas in the ATEN
@@ -113,7 +114,19 @@ for 0.1 ms with every state saved every microsecond. The benchmark measures
 the same quantities. Its CPU leg, simsopt's tracer, records every accepted
 step instead, so the CPU leg times more output than the Metal leg does.
 
-## A variant of an upstream example
+## Variants of upstream examples
+
+Each changes only the tolerance of an upstream workload, so that each leg
+traces at an accuracy its precision honours.
+
+**[upstream-boozer-trajectories-float32-tol](upstream-boozer-trajectories-float32-tol/README.md)
+and
+[upstream-cartesian-trajectories-float32-tol](upstream-cartesian-trajectories-float32-tol/README.md).**
+These are the two trajectory workloads with the Metal leg at 1e-7, the
+finest tolerance float32 resolves, and the CPU leg at upstream's 1e-8. They
+measure how fast Metal traces and saves the trajectories at an accuracy
+float32 can deliver, and whether loosening Metal to 1e-7 costs any
+agreement in losses with the CPU's double-precision trace.
 
 **[upstream-boozer-collisional-tight](upstream-boozer-collisional-tight/README.md).**
 This is the Boozer collisional workload at the loosest tolerance at which
