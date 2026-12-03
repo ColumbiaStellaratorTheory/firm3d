@@ -23,6 +23,7 @@ comparison as last written.
 """
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from textwrap import wrap
@@ -43,6 +44,10 @@ END_COLUMNS = ("last_time", "s_end", "t_end", "z_end", "vpar_end")
 START_COLUMNS = ("s_start", "t_start", "z_start", "vpar_start")
 # the speed at the end of a collisional trace, which collisions change
 SPEED_COLUMN = "v_end"
+# a collisional example's file in Cartesian coordinates: the start and the
+# end in (x, y, z) [m], its final states (t, x, y, z, vpar)
+CARTESIAN_END_COLUMNS = ("last_time", "x_end", "y_end", "z_end", "vpar_end")
+CARTESIAN_START_COLUMNS = ("x_start", "y_start", "z_start", "vpar_start")
 # the precision of a file's single unsuffixed trace (collisional examples)
 UNSUFFIXED_TRACE = "double"
 PROSE_WIDTH = (
@@ -91,22 +96,47 @@ class ReferenceTraces:
 
     path: Path  # the CSV they were read from
     sha256: str  # of that CSV, so that a page records exactly which data it used
-    starts: np.ndarray  # (n, 4) s, theta, zeta, vpar at the start
+    # (n, 4) s, theta, zeta, vpar at the start; x, y, z, vpar in Cartesian
+    starts: np.ndarray
     traces: dict[str, np.ndarray]  # TRACES name -> (n, 5) final states
     # (n,) speed at the end [m/s], for a collisional file's single trace
     speeds: np.ndarray | None = None
+    coordinates: str = "boozer"  # or "cartesian": positions in (x, y, z)
 
-    def collisional_final_states(self) -> np.ndarray:
+    def collisional_final_states(
+        self, flux_label: Callable[[np.ndarray], np.ndarray] | None = None
+    ) -> np.ndarray:
         """(n, 6) final (t, s, theta, zeta, vpar, v) of a collisional trace.
+
+        A Cartesian file's end points get their s from flux_label ((n, 3)
+        cylindrical points -> (n,) s), as a Cartesian leg's do, and NaN
+        angles.
 
         Raises
         ------
         ValueError
-            If the file holds no speeds (it is not a collisional example's).
+            If the file holds no speeds (it is not a collisional example's),
+            or is Cartesian and no flux_label is given.
         """
         if self.speeds is None:
             raise ValueError(f"{self.path.name}: no {SPEED_COLUMN} column")
-        return np.column_stack([self.traces[UNSUFFIXED_TRACE], self.speeds])
+        trace = self.traces[UNSUFFIXED_TRACE]
+        if self.coordinates == "boozer":
+            return np.column_stack([trace, self.speeds])
+        if flux_label is None:
+            raise ValueError(f"{self.path.name}: Cartesian ends need a flux_label")
+        xyz = trace[:, 1:4]
+        rphiz = np.column_stack(
+            (
+                np.hypot(xyz[:, 0], xyz[:, 1]),
+                np.arctan2(xyz[:, 1], xyz[:, 0]),
+                xyz[:, 2],
+            )
+        )
+        final = np.full((len(trace), 6), np.nan)
+        final[:, 0], final[:, 1] = trace[:, 0], flux_label(rphiz)
+        final[:, 4], final[:, 5] = trace[:, 4], self.speeds
+        return final
 
 
 def load_references(directory: Path = REFERENCES_DIR) -> list[Reference]:
@@ -147,18 +177,21 @@ def load_traces(ref: Reference, benchmark: str, n: int) -> ReferenceTraces | Non
     with open(path) as f:
         header = f.readline().strip().split(",")
     columns = {name: i for i, name in enumerate(header)}
+    starts, coordinates = START_COLUMNS, "boozer"
     if all(c in columns for c in END_COLUMNS):  # a collisional example's file
         trace_columns = {UNSUFFIXED_TRACE: list(END_COLUMNS)}
         speed: list[str] = [SPEED_COLUMN]
+    elif all(c in columns for c in CARTESIAN_END_COLUMNS):  # ... in Cartesian
+        trace_columns = {UNSUFFIXED_TRACE: list(CARTESIAN_END_COLUMNS)}
+        speed = [SPEED_COLUMN]
+        starts, coordinates = CARTESIAN_START_COLUMNS, "cartesian"
     else:
         trace_columns = {
             name: [f"{c}_{suffix}" for c in END_COLUMNS]
             for name, suffix in TRACES.items()
         }
         speed = []
-    needed = [*START_COLUMNS, *speed] + [
-        c for names in trace_columns.values() for c in names
-    ]
+    needed = [*starts, *speed] + [c for names in trace_columns.values() for c in names]
     if missing := [c for c in needed if c not in columns]:
         raise ValueError(f"{path.name}: no column(s) {', '.join(missing)}")
     rows = np.loadtxt(path, delimiter=",", skiprows=1, max_rows=n, ndmin=2)
@@ -169,12 +202,13 @@ def load_traces(ref: Reference, benchmark: str, n: int) -> ReferenceTraces | Non
     return ReferenceTraces(
         path=path,
         sha256=sha256_of(path),
-        starts=rows[:, [columns[c] for c in START_COLUMNS]],
+        starts=rows[:, [columns[c] for c in starts]],
         traces={
             name: rows[:, [columns[c] for c in names]]
             for name, names in trace_columns.items()
         },
         speeds=rows[:, columns[SPEED_COLUMN]] if speed else None,
+        coordinates=coordinates,
     )
 
 

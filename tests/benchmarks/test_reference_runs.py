@@ -223,6 +223,38 @@ class TestLoadCollisionalTraces(unittest.TestCase):
                 data.collisional_final_states(), final[: N // 2]
             )
 
+    def test_a_cartesian_file_maps_its_ends_to_the_flux_label(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            starts = rng(22).uniform(1.0, 2.0, (N, 4))  # x, y, z, vpar
+            ends = rng(23).uniform(1.0, 2.0, (N, 6))  # t, x, y, z, vpar, v
+            header = [
+                "",
+                *refs.CARTESIAN_START_COLUMNS,
+                *refs.CARTESIAN_END_COLUMNS,
+                refs.SPEED_COLUMN,
+            ]
+            rows = np.column_stack([np.arange(N), starts, ends])
+            path = Path(tmp) / "cart.csv"
+            np.savetxt(path, rows, delimiter=",", header=",".join(header), comments="")
+            ref = refs.Reference.from_entry(
+                "synthetic",
+                {**ENTRY, "data_dir": tmp, "particle_data": {"cart": "cart.csv"}},
+            )
+            data = refs.load_traces(ref, "cart", N)
+            assert data is not None
+            self.assertEqual(data.coordinates, "cartesian")
+            np.testing.assert_array_equal(data.starts, starts)
+            with self.assertRaisesRegex(ValueError, "need a flux_label"):
+                data.collisional_final_states()
+
+            def radius(rphiz: np.ndarray) -> np.ndarray:  # a stand-in label
+                return rphiz[:, 0]
+
+            final = data.collisional_final_states(radius)
+            np.testing.assert_array_equal(final[:, [0, 4, 5]], ends[:, [0, 4, 5]])
+            np.testing.assert_allclose(final[:, 1], np.hypot(ends[:, 1], ends[:, 2]))
+            self.assertTrue(np.all(np.isnan(final[:, 2:4])))
+
     def test_a_loss_file_has_no_collisional_states(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             starts = rng(10).uniform(0.0, 1.0, (N, 4))

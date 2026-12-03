@@ -22,3 +22,4 @@ particle_data:
   upstream-saw: gpu_saw_tracing_particle_data.csv
   upstream-saw-nok: gpu_saw_nok_tracing_particle_data.csv
   upstream-boozer-collisional: gpu_boozer_collisional_tracing_particle_data.csv
+  upstream-cartesian-collisional: gpu_cartesian_collisional_tracing_particle_data.csv

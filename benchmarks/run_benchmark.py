@@ -298,12 +298,15 @@ def run_leg(cmd: list[str]) -> dict[str, Any]:
 
 
 def equilibrium_sha256(cfg: dict[str, Any]) -> str:
-    """SHA-256 of the field's input files: the boozmn file's own, or, for a
-    coil field, that of the coils' and the VMEC file's digests together."""
-    if "boozmn_file" in cfg:
-        return sha256_file(BENCH_DIR / cfg["boozmn_file"])
-    coils = cfg["coils"]
-    digests = [sha256_file(BENCH_DIR / coils[k]) for k in ("coils_file", "wout_file")]
+    """SHA-256 of the field's input files: the boozmn file's own when it is
+    the only one, otherwise that of every input file's digest together (a
+    coil field's coils and VMEC files, after the boozmn file if any)."""
+    files = [cfg["boozmn_file"]] if "boozmn_file" in cfg else []
+    if "coils" in cfg:
+        files += [cfg["coils"][k] for k in ("coils_file", "wout_file")]
+    if len(files) == 1:
+        return sha256_file(BENCH_DIR / files[0])
+    digests = [sha256_file(BENCH_DIR / f) for f in files]
     return hashlib.sha256("".join(digests).encode()).hexdigest()
 
 

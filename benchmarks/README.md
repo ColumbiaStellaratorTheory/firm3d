@@ -46,6 +46,7 @@ backend's one-off field build to a single trace, the worst case.
 | [Upstream's Boozer collisional example](upstream-boozer-collisional.md) | speed and final-state distributions |
 | [Upstream's Boozer collisional example, tight tolerance](upstream-boozer-collisional-tight.md) | the same, with energy-conserving tolerances |
 | [Upstream's Cartesian example](upstream-cartesian.md) | speed and loss statistics, coil field |
+| [Upstream's Cartesian collisional example](upstream-cartesian-collisional.md) | final-state distributions, coil field (no like-for-like CPU leg) |
 
 The upstream ones copy the workloads of examples that upstream firm3d's GPU
 CI runs as regression tests, so that Metal is measured on the cases upstream
@@ -186,6 +187,7 @@ No GitHub account? Zip the run folders and send them to the maintainer.
 | `bench_cpu_conservation.py`, `bench_metal_conservation.py` | p_η legs |
 | `bench_cpu_collisions.py`, `bench_metal_collisions.py` | collisional legs |
 | `bench_cpu_cartesian.py`, `bench_metal_cartesian.py` | Cartesian (coil field) legs |
+| `bench_metal_cartesian_collisions.py` | Cartesian collisional Metal leg (its CPU leg is the collisional one) |
 | `bench_common.py`, `bench_conservation_common.py`, `bench_collisions_common.py`, `bench_cartesian_common.py` | shared leg code |
 | `make_plots.py` | figures and page tables from every run |
 | `plot_common.py`, `plots_conservation.py` | plotting by kind |
