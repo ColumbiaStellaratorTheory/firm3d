@@ -447,7 +447,7 @@ def _vtotal(Ekin, mass):
     return float(np.sqrt(2 * Ekin / mass))
 
 
-def _cpu_format(inits, parallel_speeds, bodies, tmax):
+def _cpu_format(inits, parallel_speeds, bodies, tmax, gc=True):
     """
     Assemble the CPU tracers' (res_tys, res_hits) from GPU results.
 
@@ -468,7 +468,7 @@ def _cpu_format(inits, parallel_speeds, bodies, tmax):
     )
     res_tys = []
     res_hits = []
-    n_elts = bodies.shape[1] - 3
+    n_elts = 5 if gc else 7
     for i in range(nparticles):
         body = np.asarray(bodies[i], dtype=np.float64)[:, :n_elts]
         res_tys.append(np.vstack((first[i], body)))
@@ -568,7 +568,7 @@ def trace_particles_boozer_gpu(
         bodies = save_trajectories_boozer_gpu(
             field, stz_inits, parallel_speeds, _one_tmax(tmax), dt_save, **kwargs
         )
-    return _cpu_format(stz_inits, parallel_speeds, bodies, tmax)
+    return _cpu_format(stz_inits, parallel_speeds, bodies, tmax, gc=True)
 
 
 def trace_particles_boozer_perturbed_gpu(
@@ -659,7 +659,7 @@ def trace_particles_boozer_perturbed_gpu(
         vtotal,
         tol,
     )
-    return _cpu_format(stz_inits, parallel_speeds, _to_boozer(final)[:, None, :], tmax)
+    return _cpu_format(stz_inits, parallel_speeds, _to_boozer(final)[:, None, :], tmax, gc=True)
 
 
 def trace_particles_cartesian_gpu(
@@ -735,7 +735,7 @@ def trace_particles_cartesian_gpu(
         bodies = save_trajectories_cartesian_gpu(
             field, xyz_inits, parallel_speeds, _one_tmax(tmax), dt_save, **kwargs
         )
-    return _cpu_format(xyz_inits, parallel_speeds, bodies, tmax)
+    return _cpu_format(xyz_inits, parallel_speeds, bodies, tmax, gc=gc)
 
 
 def _prepare_backgrounds(backgrounds, mass, charge, collisionless_entry_point):
