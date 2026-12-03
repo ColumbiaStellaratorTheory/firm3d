@@ -83,13 +83,15 @@ def main(names: list[str]) -> None:
     if names:
         bench_dirs = [RESULTS_DIR / name for name in names]
     else:
-        bench_dirs = default_benchmarks(RESULTS_DIR)
+        bench_dirs = default_benchmarks(RESULTS_DIR, BENCH_DIR)
     headlines = []
     plotted = set()  # benchmarks whose glance rows this run rewrites
     for bench_dir in bench_dirs:
-        runs = current_runs(load_runs(bench_dir), bench_dir.name)
+        filed = load_runs(bench_dir) if bench_dir.is_dir() else []
+        runs = current_runs(filed, bench_dir.name)
         if not runs:
             warn(f"{bench_dir.name}: no completed runs of its current workload")
+            fill_placeholders(BENCH_DIR / f"{bench_dir.name}.md")
             continue
         check_comparable(runs)
         series = select_series(runs)
@@ -115,12 +117,38 @@ def main(names: list[str]) -> None:
                 glance = merge_glance(existing, glance, plotted)
         print(f"at a glance:\n\n{glance}\n")
         fill_page(BENCH_DIR / "README.md", {"at-a-glance": glance})
+    elif not names:  # nothing of the current suite run yet
+        fill_page(BENCH_DIR / "README.md", {"at-a-glance": GLANCE_EMPTY})
 
 
-def default_benchmarks(results_dir: Path) -> list[Path]:
-    """The benchmarks plotted when none are named: every results folder but
-    the archive."""
-    return sorted(d for d in results_dir.iterdir() if d.is_dir() and d.name != ARCHIVE)
+def default_benchmarks(results_dir: Path, bench_dir: Path) -> list[Path]:
+    """The benchmarks plotted when none are named: every benchmark of the
+    suite (a config in bench_dir), run or not, and every results folder but
+    the archive (runs of a benchmark no longer in the suite)."""
+    names = {p.stem for p in bench_dir.glob("*.yaml")}
+    if results_dir.is_dir():
+        names |= {
+            d.name for d in results_dir.iterdir() if d.is_dir() and d.name != ARCHIVE
+        }
+    return [results_dir / name for name in sorted(names)]
+
+
+# what a page's tables hold until a run of its benchmark's current workload
+# is filed
+PLACEHOLDER = (
+    "*No runs of the current suite yet: see "
+    "[Benchmark your Mac](README.md#benchmark-your-mac).*"
+)
+PAGE_MARKER = re.compile(r"<!-- make_plots:([a-z-]+) -->")
+
+
+def fill_placeholders(path: Path) -> None:
+    """Put PLACEHOLDER between every pair of make_plots markers of a page,
+    if it exists."""
+    if path.exists():
+        fill_page(
+            path, dict.fromkeys(PAGE_MARKER.findall(path.read_text()), PLACEHOLDER)
+        )
 
 
 def current_runs(runs: list[Run], benchmark: str) -> list[Run]:
@@ -202,6 +230,18 @@ GLANCE_OPEN = (
 )
 GLANCE_CLOSE = "</table>\n<!-- markdownlint-enable MD033 -->"
 GLANCE_BLOCK = re.compile(r"<tbody>.*?</tbody>", re.S)
+# the table before any benchmark of the current suite has been run: a block
+# with no benchmark link, which merge_glance drops once one has
+GLANCE_EMPTY = "\n".join(
+    [
+        GLANCE_OPEN,
+        "<tbody>",
+        f'<tr><td colspan="{len(GLANCE_COLUMNS)}">No runs of the current suite yet: '
+        'see <a href="#benchmark-your-mac">Benchmark your Mac</a>.</td></tr>',
+        "</tbody>",
+        GLANCE_CLOSE,
+    ]
+)
 GLANCE_BENCHMARK = re.compile(r'<a href="([^"]+)\.md">')
 
 

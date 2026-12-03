@@ -56,6 +56,7 @@ data.
 ## Results
 
 <!-- make_plots:summary -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:summary -->
 
 In the archived runs, on the M4:
@@ -109,6 +110,7 @@ bitwise identical between them.
 ## Agreement across machines
 
 <!-- make_plots:agreement -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:agreement -->
 
 Every machine traces the same markers, so its per-marker drifts can be

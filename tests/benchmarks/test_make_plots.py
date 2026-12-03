@@ -92,14 +92,49 @@ class TestWorkloadSubtitle(unittest.TestCase):
 
 
 class TestDefaultBenchmarks(unittest.TestCase):
-    def test_skips_the_archive(self) -> None:
+    def test_every_config_and_results_folder_but_the_archive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            results = Path(tmp) / "results"
-            for name in ("one", "other", mp.ARCHIVE):
+            root = Path(tmp)
+            results = root / "results"
+            for name in ("filed", mp.ARCHIVE):
                 (results / name).mkdir(parents=True)
+            (root / "unrun.yaml").write_text("seed: 1\n")  # in the suite, never run
             self.assertEqual(
-                [d.name for d in mp.default_benchmarks(results)], ["one", "other"]
+                [d.name for d in mp.default_benchmarks(results, root)],
+                ["filed", "unrun"],
             )
+
+
+class TestPlaceholders(unittest.TestCase):
+    """Before any run of the current suite, the tables say so."""
+
+    def test_unrun_benchmarks_and_the_readme_get_placeholders(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "results").mkdir()
+            (root / "unrun.yaml").write_text("seed: 1\n")
+            (root / "unrun.md").write_text(marker_page("summary", "physics"))
+            (root / "README.md").write_text(marker_page("at-a-glance"))
+            run_make_plots(root)
+            page = (root / "unrun.md").read_text()
+            readme = (root / "README.md").read_text()
+        self.assertEqual(page.count(mp.PLACEHOLDER), 2)  # every table
+        self.assertIn(mp.GLANCE_EMPTY, readme)
+
+    def test_a_first_plotted_benchmark_replaces_the_readme_placeholder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_loss_run(
+                root / "results" / "loss-bench", "m4", created="2026-11-01T10:00Z"
+            )
+            (root / "README.md").write_text(
+                "<!-- make_plots:at-a-glance -->\n"
+                f"{mp.GLANCE_EMPTY}\n<!-- /make_plots:at-a-glance -->\n"
+            )
+            run_make_plots(root, ["loss-bench"])
+            readme = (root / "README.md").read_text()
+        self.assertNotIn("No runs of the current suite yet", readme)
+        self.assertIn('<a href="loss-bench.md">', readme)
 
 
 class TestCurrentRuns(unittest.TestCase):

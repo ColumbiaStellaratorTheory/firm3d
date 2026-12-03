@@ -20,6 +20,7 @@ the last bit.
 ## Results
 
 <!-- make_plots:summary -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-boozer-vacuum/scaling.png)
@@ -37,6 +38,7 @@ the last bit.
 ## Physics agreement, marker by marker
 
 <!-- make_plots:physics -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:physics -->
 
 The comparisons are those described on the
@@ -72,6 +74,7 @@ them. The line below the table gives upstream's own double-against-single
 disagreement, the scale to read the others against.
 
 <!-- make_plots:reference -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:reference -->
 
 Upstream's data are not in this repository, so only the maintainer can

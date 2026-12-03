@@ -21,6 +21,7 @@ traces in double.
 ## Results
 
 <!-- make_plots:summary -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-boozer-collisional/scaling.png)
@@ -58,6 +59,7 @@ Nothing is graded: the numbers say how far apart the traces are, and the
 p-values how unlikely chance alone makes that.
 
 <!-- make_plots:distributions -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:distributions -->
 
 ## Upstream's CUDA run, for reference
@@ -74,6 +76,7 @@ Its first 10,000 alphas are this benchmark's, so each machine's traces can
 be set against upstream's with the comparison above.
 
 <!-- make_plots:reference -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:reference -->
 
 In the runs archived on 2026-12-03 (M4, 2026-12-01), the Metal and CUDA traces agree in

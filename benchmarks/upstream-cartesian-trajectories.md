@@ -25,6 +25,7 @@ it, as `upstream-boozer-collisional-tight` does for collisions.
 ## Results
 
 <!-- make_plots:summary -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-cartesian-trajectories/scaling.png)
@@ -43,6 +44,7 @@ saving included.*
 ## Physics agreement, marker by marker
 
 <!-- make_plots:physics -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:physics -->
 
 The comparisons are those described on the
