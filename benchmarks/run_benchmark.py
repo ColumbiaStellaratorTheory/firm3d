@@ -297,7 +297,7 @@ def run_leg(cmd: list[str]) -> dict[str, Any]:
     }
 
 
-def equilibrium_sha256(cfg: dict[str, Any]) -> str:
+def equilibrium_sha256(cfg: dict[str, Any], bench_dir: Path = BENCH_DIR) -> str:
     """SHA-256 of the field's input files: the boozmn file's own when it is
     the only one, otherwise that of every input file's digest together (a
     coil field's coils and VMEC files, after the boozmn file if any)."""
@@ -305,26 +305,37 @@ def equilibrium_sha256(cfg: dict[str, Any]) -> str:
     if "coils" in cfg:
         files += [cfg["coils"][k] for k in ("coils_file", "wout_file")]
     if len(files) == 1:
-        return sha256_file(BENCH_DIR / files[0])
-    digests = [sha256_file(BENCH_DIR / f) for f in files]
+        return sha256_file(bench_dir / files[0])
+    digests = [sha256_file(bench_dir / f) for f in files]
     return hashlib.sha256("".join(digests).encode()).hexdigest()
 
 
 def fingerprints(cfg: dict[str, Any]) -> dict[str, str]:
-    """What must match for two runs to be comparable, and what may differ.
+    """What a run records about its workload and code.
 
-    ``config`` and ``equilibrium`` define the workload: runs that differ in
-    either are never plotted together. ``metal_sources`` is the GPU code;
-    runs that differ in it are plotted together, with a warning. The
-    config's ``execution`` section says how the legs run, not what they
-    compute, so it is left out: tuning it keeps runs comparable.
+    ``config`` and ``equilibrium`` define the workload (workload_fingerprints);
+    ``metal_sources`` is the GPU code: runs that differ in it are plotted
+    together, with a warning.
+    """
+    return {**workload_fingerprints(cfg), "metal_sources": metal_sources_sha256()}
+
+
+def workload_fingerprints(
+    cfg: dict[str, Any], bench_dir: Path = BENCH_DIR
+) -> dict[str, str]:
+    """The fingerprints that define a run's workload: its config's and its
+    input files' (equilibrium_sha256, paths relative to bench_dir).
+
+    make_plots.py plots only the runs whose workload fingerprints match the
+    benchmark's config as it is. The config's ``execution`` section says how
+    the legs run, not what they compute, so it is left out: tuning it keeps
+    runs current.
     """
     workload = {k: v for k, v in cfg.items() if k != "execution"}
     canonical = json.dumps(workload, sort_keys=True).encode()
     return {
         "config": hashlib.sha256(canonical).hexdigest(),
-        "equilibrium": equilibrium_sha256(cfg),
-        "metal_sources": metal_sources_sha256(),
+        "equilibrium": equilibrium_sha256(cfg, bench_dir),
     }
 
 

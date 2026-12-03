@@ -16,7 +16,7 @@ from tests.benchmarks import BENCH_DIR
 # the helicity of analytic_field, and the species the benchmark traces
 CFG = {
     "helicity": {"m": 1, "n": 4},
-    "particle": bc.load_config(BENCH_DIR / "conservation-qh-v2.yaml")["particle"],
+    "particle": bc.load_config(BENCH_DIR / "conservation-qh.yaml")["particle"],
 }
 SPECIES = bc.particle(CFG)
 

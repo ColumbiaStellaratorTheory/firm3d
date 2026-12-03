@@ -27,9 +27,6 @@ the last bit.
 ## Results
 
 <!-- make_plots:summary -->
-| Machine | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
-| --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 312.3 s / 8.2 s | 38.0× | 648.1 s / 14.8 s | 43.9× | 1071 / 1092 |
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-boozer-finitebeta/scaling.png)
@@ -47,9 +44,6 @@ the last bit.
 ## Physics agreement, marker by marker
 
 <!-- make_plots:physics -->
-| Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
-| --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 751 fates differ (365 / 386), p 0.47; losses +2% (95% CI -3% to +7%); loss time ×1.006, p 0.066 | reference | reference |
 <!-- /make_plots:physics -->
 
 The comparisons are those described on the
@@ -85,18 +79,6 @@ them. The line below the table gives upstream's own double-against-single
 disagreement, the scale to read the others against.
 
 <!-- make_plots:reference -->
-| Machine | CUDA double vs CPU | CUDA double vs GPU | CUDA single vs GPU |
-| --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 759 fates differ (400 / 359), p 0.15; losses -4% (95% CI -9% to +1%); loss time ×0.997, p 0.91 | 738 fates differ (379 / 359), p 0.48; losses -2% (95% CI -7% to +3%); loss time ×1.000, p 0.94 | 751 fates differ (375 / 376), p 1; losses +0% (95% CI -5% to +5%); loss time ×1.000, p 0.28 |
-
-CUDA double vs CUDA single, the same 10,000 particles: 769 fates differ (395
-/ 374), p 0.47; losses -2% (95% CI -7% to +3%); loss time ×0.999, p 0.081.
-
-Reference: the first 10,000 particles of
-`gpu_boozer_finitebeta_tracing_particle_data.csv` (sha256 `b183ebc68e74`),
-upstream firm3d's GPU examples on NERSC Perlmutter (NVIDIA A100 80 GB,
-FIRM3D_GPU_BENCHMARK=1, 100,000 alphas), firm3d branch full-orbit at
-15b55288, each traced in double and in single precision.
 <!-- /make_plots:reference -->
 
 Upstream's data are not in this repository, so only the maintainer can

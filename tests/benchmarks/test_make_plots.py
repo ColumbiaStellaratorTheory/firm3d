@@ -1,13 +1,16 @@
 import contextlib
 import io
+import json
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 
 import kinds
 import make_plots as mp
+import run_benchmark as rb
 from plot_common import Headline
 from tests.benchmarks.support import (
     COLLISION_CONFIG,
@@ -89,19 +92,57 @@ class TestWorkloadSubtitle(unittest.TestCase):
 
 
 class TestDefaultBenchmarks(unittest.TestCase):
-    def test_skips_the_archive_and_superseded_benchmarks(self) -> None:
+    def test_skips_the_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp) / "results"
+            for name in ("one", "other", mp.ARCHIVE):
+                (results / name).mkdir(parents=True)
+            self.assertEqual(
+                [d.name for d in mp.default_benchmarks(results)], ["one", "other"]
+            )
+
+
+class TestCurrentRuns(unittest.TestCase):
+    """A benchmark keeps its name when its workload changes: only the runs
+    of its config as it is now are plotted, the others named in a warning."""
+
+    def test_runs_of_an_earlier_workload_are_left_out(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            results = root / "results"
-            for name in ("old", "old-v2", "other", mp.ARCHIVE):
-                (results / name).mkdir(parents=True)
-            (root / "old.yaml").write_text("seed: 1\n")
-            (root / "old-v2.yaml").write_text("supersedes: old\nseed: 1\n")
-            (root / "other.yaml").write_text("seed: 1\n")
-            self.assertEqual(
-                [d.name for d in mp.default_benchmarks(results, root)],
-                ["old-v2", "other"],
-            )
+            (root / "field.nc").write_text("an equilibrium")
+            cfg = {**LOSS_CONFIG, "boozmn_file": "field.nc"}
+            (root / "bench.yaml").write_text(json.dumps(cfg))  # YAML reads JSON
+            current = rb.workload_fingerprints(cfg, root)
+            old = {**current, "config": "an earlier config"}
+            for name, prints, created in (
+                ("now", current, "2026-11-02T10:00Z"),
+                ("before", old, "2026-11-01T10:00Z"),
+            ):
+                write_loss_run(
+                    root / "results" / "bench",
+                    name,
+                    created=created,
+                    fingerprints={**prints, "metal_sources": "m0"},
+                )
+            err = io.StringIO()
+            with (
+                mock.patch.object(mp, "BENCH_DIR", root),
+                contextlib.redirect_stderr(err),
+            ):
+                kept = mp.current_runs(
+                    mp.load_runs(root / "results" / "bench"), "bench"
+                )
+        self.assertEqual([r.folder.name for r in kept], ["now"])
+        self.assertIn("1 run(s) of an earlier workload left out", err.getvalue())
+        self.assertIn("before", err.getvalue())
+
+    def test_a_benchmark_without_a_config_keeps_every_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_loss_run(root / "results" / "gone", "a", created="2026-11-01T10:00Z")
+            with mock.patch.object(mp, "BENCH_DIR", root):
+                runs = mp.load_runs(root / "results" / "gone")
+                self.assertEqual(mp.current_runs(runs, "gone"), runs)
 
 
 class TestGlanceTable(unittest.TestCase):

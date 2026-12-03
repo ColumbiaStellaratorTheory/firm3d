@@ -9,18 +9,6 @@ from every contributor's Mac are filed here and plotted together.
 ## At a glance
 
 <!-- make_plots:at-a-glance -->
-| Benchmark | Machine | Speedup, GPU over CPU | Physics, GPU against CPU |
-| --- | --- | --- | --- |
-| [Alpha losses](alpha-loss-wistell-a-v2.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 12.8× (5,000 × 10 ms) | markers lost +12% (95% CI -3% to +16%) |
-| [Alpha losses](alpha-loss-wistell-a-v2.md) | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 8.4× (5,000 × 10 ms) | markers lost +9% (95% CI -7% to +20%) |
-| [Conservation](conservation-qh-v2.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 9.6× at the GPU's best (1.1× with builds) | best median drift 1.7e-07 CPU, 1.9e-06 GPU |
-| [Conservation](conservation-qh-v2.md) | MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 6.2× at the GPU's best (0.8× with builds) | best median drift 1.7e-07 CPU, 1.9e-06 GPU |
-| [Upstream Boozer collisional](upstream-boozer-collisional.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 20.1× (10,000 × 10 ms) | mean speed at tmax vs CPU -5.8e-04 v0 (95% CI -8.4e-04 to -3.2e-04); vs CUDA +2.0e-04 v0 (95% CI -6.0e-05 to +4.5e-04) |
-| [Upstream Boozer collisional, tight tolerance](upstream-boozer-collisional-tight.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 36.5× (10,000 × 10 ms) | mean speed at tmax vs CPU -6.4e-05 v0 (95% CI -3.1e-04 to +1.9e-04) |
-| [Upstream Boozer finite-beta](upstream-boozer-finitebeta.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 43.9× (10,000 × 10 ms) | markers lost +2% (95% CI -3% to +7%) |
-| [Upstream Boozer vacuum](upstream-boozer-vacuum.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 26.1× (10,000 × 10 ms) | markers lost -0% (95% CI -5% to +5%) |
-| [Upstream SAW](upstream-saw.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 46.8× (10,000 × 10 ms) | markers lost +1% (95% CI -4% to +6%) |
-| [Upstream SAW no-K](upstream-saw-nok.md) | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 47.7× (10,000 × 10 ms) | markers lost -5% (95% CI -9% to -2%) |
 <!-- /make_plots:at-a-glance -->
 
 One row per benchmark and machine. Speedups are wall-time ratios, CPU (MPI,
@@ -37,8 +25,8 @@ backend's one-off field build to a single trace, the worst case.
 
 | Benchmark | What it measures |
 | --- | --- |
-| [Alpha losses in Wistell-A](alpha-loss-wistell-a-v2.md) | speed and loss statistics |
-| [p_η conservation, QH field](conservation-qh-v2.md) | accuracy against a ground truth |
+| [Alpha losses in Wistell-A](alpha-loss-wistell-a.md) | speed and loss statistics |
+| [p_η conservation, QH field](conservation-qh.md) | accuracy against a ground truth |
 | [Upstream's Boozer vacuum example](upstream-boozer-vacuum.md) | speed and loss statistics |
 | [Upstream's Boozer finite-beta example](upstream-boozer-finitebeta.md) | speed and loss statistics |
 | [Upstream's shear-Alfven-wave example](upstream-saw.md) | speed and loss statistics |
@@ -55,12 +43,8 @@ nine of them: the seven its GPU CI runs as regression tests, so that Metal is
 measured on the cases upstream checks its CUDA backend on, and the two that
 save trajectories.
 
-All of them pin the traced particle in their config. The first two supersede
-[alpha-loss-wistell-a](alpha-loss-wistell-a.md) and
-[conservation-qh](conservation-qh.md), which took the alpha's mass from
-firm3d: upstream changed it on 2026-10-31, which shifted every orbit
-without changing any run fingerprint. Their runs stay filed and their pages
-describe the set-up, but `make_plots.py` leaves them out unless named.
+All of them pin the traced particle in their config, rather than take it
+from firm3d, whose alpha mass changed on 2026-10-31.
 
 The machine label in every table and legend reads: model (identifier) ·
 chip · CPU cores (performance + efficiency) · GPU cores · memory · macOS.
@@ -89,8 +73,8 @@ finish:
 
 ```sh
 cd benchmarks
-../.venv/bin/python run_benchmark.py alpha-loss-wistell-a-v2.yaml --tag <you>
-../.venv/bin/python run_benchmark.py conservation-qh-v2.yaml --tag <you>
+../.venv/bin/python run_benchmark.py alpha-loss-wistell-a.yaml --tag <you>
+../.venv/bin/python run_benchmark.py conservation-qh.yaml --tag <you>
 ```
 
 where `<you>` is your GitHub handle. Each run refuses to start on
@@ -169,13 +153,15 @@ No GitHub account? Zip the run folders and send them to the maintainer.
   physics.** It compares CPU and GPU loosely (loss counts within 3σ;
   conservation drifts within 10× where float32 resolves the tolerance).
   Claims about physics rest on each benchmark page's own comparisons.
-- **Comparability is enforced.** `make_plots.py` refuses to plot runs whose
-  workload (config or equilibrium) differs, and warns when the Metal
-  sources differ; a config's `execution` section (how the legs run) is not
-  part of the workload. `run_benchmark.py` refuses to run with any
-  `FIRM3D_METAL_*` debug variable set (`FIRM3D_METAL_FAST_MATH` would shift
-  trajectories at roundoff level). To change a workload, copy its config
-  to a new benchmark name: its runs and plots then live under that name.
+- **Comparability is enforced.** Every run records the fingerprint of its
+  workload (the config, but for its `execution` section, which says how
+  the legs run, and the input files). A benchmark keeps its name when its
+  workload changes: `make_plots.py` plots only the runs whose fingerprint
+  matches the config as it is now, and names the stale ones in a warning,
+  so changing a workload means re-running it. It warns, too, when the
+  plotted runs' Metal sources differ. `run_benchmark.py` refuses to run
+  with any `FIRM3D_METAL_*` debug variable set (`FIRM3D_METAL_FAST_MATH`
+  would shift trajectories at roundoff level).
 
 ## Files
 
@@ -198,7 +184,7 @@ No GitHub account? Zip the run folders and send them to the maintainer.
 | `collision_stats.py` | final-state comparison of collisional traces |
 | `references/`, `reference_runs.py` | runs of other codes (upstream's CUDA) that pages compare with; their data stay off the repository |
 | `results/<benchmark>/` | one folder per run |
-| `results/archive/` | runs never plotted; each folder's README says why |
+| `results/archive/` | runs no longer plotted; each folder's README says why |
 
 A run folder holds `run.json` (machine, conditions, fingerprints, sanity
 check), `cpu.json` and `metal.json` (per-backend results), and per-marker
@@ -213,9 +199,9 @@ To run a leg by hand (for profiling, say), call its script directly from
 this directory, e.g.
 
 ```sh
-../.venv/bin/python bench_metal_gpu.py alpha-loss-wistell-a-v2.yaml metal.json
+../.venv/bin/python bench_metal_gpu.py alpha-loss-wistell-a.yaml metal.json
 mpiexec -n <physical cores> ../.venv/bin/python -m mpi4py \
-    bench_cpu_scaling.py alpha-loss-wistell-a-v2.yaml cpu.json
+    bench_cpu_scaling.py alpha-loss-wistell-a.yaml cpu.json
 ```
 
 Always launch an MPI script through `python -m mpi4py`: it converts an

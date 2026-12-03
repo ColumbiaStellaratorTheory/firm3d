@@ -1,20 +1,21 @@
-# SUPERSEDED by alpha-loss-wistell-a-v2 (2026-11-17); kept for the runs filed under this name.
-# This config does not pin the traced particle, and firm3d's alpha mass changed
-# under it (2026-10-31, merged here 2026-11-13): runs filed up to 2026-11-13
-# used two proton plus two neutron masses. The leg scripts now require a
-# particle section, so this file no longer runs. Comments are not part of the
-# fingerprint, so these lines leave its filed runs comparable.
-#
 # Benchmark "alpha-loss-wistell-a": CPU-vs-Metal tracing of fusion-birth alphas.
 # Both tracers integrate the same ensembles in the same field at the same
 # tolerance; the CPU runs one MPI rank per physical core, the GPU one process.
-# Results from every machine live in results/alpha-loss-wistell-a/ and are only
-# comparable while this file is unchanged: to change the workload, copy it to
-# a new benchmark name instead of editing it.
+# The traced particle is pinned below rather than taken from firm3d, whose
+# alpha mass changed on 2026-10-31. Results from every machine live in
+# results/alpha-loss-wistell-a/; each run records this file's fingerprint, and
+# make_plots.py plots only the runs whose fingerprint matches the file as it is.
+
+kind: loss # selects the leg scripts, sanity check, and plots
 
 description: fusion-birth alphas, Wistell-A vacuum field (ARIES-CS scale) # plot subtitle
 
 boozmn_file: ../examples/inputs/boozmn_aten_rescaled.nc # relative to this directory; run from here
+
+particle: # the traced species, pinned here rather than taken from firm3d.util.constants
+  mass_kg: 6.644657345e-27 # alpha particle mass, firm3d's value since 2026-10-31 [kg]
+  charge_C: 3.204353268e-19 # 2 e [C]
+  energy_J: 5.639661751679999e-13 # 3.52 MeV fusion birth energy [J]
 
 interpolation:
   resolution: 48 # interpolation cells per dimension (ns = ntheta = nzeta), dimensionless

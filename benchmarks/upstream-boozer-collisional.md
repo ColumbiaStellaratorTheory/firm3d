@@ -21,9 +21,6 @@ traces in double.
 ## Results
 
 <!-- make_plots:summary -->
-| Machine | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
-| --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 107.5 s / 5.6 s | 19.1× | 198.6 s / 9.9 s | 20.1× | 1 / 1 |
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-boozer-collisional/scaling.png)
@@ -61,9 +58,6 @@ Nothing is graded: the numbers say how far apart the traces are, and the
 p-values how unlikely chance alone makes that.
 
 <!-- make_plots:distributions -->
-| Machine | Traces | Paired | v / v0 | pitch | s |
-| --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 9,998 | shift -5.8e-04 (-8.4e-04 to -3.2e-04); spread ×0.989; KS D 0.021, p 0.022; AD p 0.012 | shift +4.6e-04 (-2.5e-03 to +3.4e-03); spread ×0.998; KS D 0.008, p 0.92; AD p ≥ 0.25 | shift -2.8e-04 (-1.2e-03 to +6.4e-04); spread ×0.994; KS D 0.007, p 0.95; AD p ≥ 0.25 |
 <!-- /make_plots:distributions -->
 
 ## Upstream's CUDA run, for reference
@@ -80,20 +74,9 @@ Its first 10,000 alphas are this benchmark's, so each machine's traces can
 be set against upstream's with the comparison above.
 
 <!-- make_plots:reference -->
-| Machine | Traces | Paired | v / v0 | pitch | s |
-| --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CUDA double vs CPU | 9,997 | shift +7.8e-04 (+5.2e-04 to +1.0e-03); spread ×1.015; KS D 0.025, p 0.0037; AD p ≤ 0.001 | shift -3.7e-04 (-3.4e-03 to +2.6e-03); spread ×1.002; KS D 0.007, p 0.97; AD p ≥ 0.25 | shift +2.5e-04 (-6.8e-04 to +1.2e-03); spread ×1.002; KS D 0.006, p 1; AD p ≥ 0.25 |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CUDA double vs GPU | 9,997 | shift +2.0e-04 (-6.0e-05 to +4.5e-04); spread ×1.005; KS D 0.012, p 0.43; AD p ≥ 0.25 | shift -3.9e-05 (-3.0e-03 to +2.9e-03); spread ×1.000; KS D 0.006, p 0.99; AD p ≥ 0.25 | shift +1.5e-05 (-9.1e-04 to +9.4e-04); spread ×0.997; KS D 0.008, p 0.91; AD p ≥ 0.25 |
-
-Reference: the first 10,000 particles of
-`gpu_boozer_collisional_tracing_particle_data.csv` (sha256 `fb646cd9ef13`),
-upstream firm3d's GPU examples on NERSC Perlmutter (NVIDIA A100 80 GB,
-FIRM3D_GPU_BENCHMARK=1, 100,000 alphas), firm3d branch full-orbit at
-15b55288, each traced in double and in single precision (collisional
-examples in double only).
 <!-- /make_plots:reference -->
 
-On the M4 (2026-12-01), the Metal and CUDA traces agree in
+In the runs archived on 2026-12-03 (M4, 2026-12-01), the Metal and CUDA traces agree in
 every variable, the speed included (Metal minus CUDA +2.0e-4 v0, interval
 straddling zero). The CPU tracer is the one apart: it slows the alphas less
 than both GPUs, by 5.8e-4 v0 against Metal and 7.8e-4 v0 against CUDA,

@@ -23,19 +23,13 @@ class TestParticle(unittest.TestCase):
         self.assertEqual(species, bc.Particle(mass=2.0, charge=3.0, energy=4.0))
         self.assertEqual(species.velocity, 2.0)  # sqrt(2 E / m)
 
-    def test_superseded_configs_no_longer_run(self) -> None:
-        # written before the pinning: their runs used firm3d's old alpha mass
-        for name in ("alpha-loss-wistell-a", "conservation-qh"):
-            cfg = bc.load_config(BENCH_DIR / f"{name}.yaml")
-            with self.assertRaisesRegex(ValueError, "-v2"):
-                bc.particle(cfg)
+    def test_a_config_without_a_particle_does_not_run(self) -> None:
+        with self.assertRaisesRegex(ValueError, "no particle section"):
+            bc.particle({"seed": 1})
 
-    def test_every_current_config_pins_a_particle(self) -> None:
-        superseded = {
-            bc.load_config(p).get("supersedes") for p in BENCH_DIR.glob("*.yaml")
-        }
+    def test_every_config_pins_a_particle(self) -> None:
         for path in BENCH_DIR.glob("*.yaml"):
-            if path.stem not in superseded:
+            with self.subTest(config=path.name):
                 self.assertGreater(bc.particle(bc.load_config(path)).mass, 0.0)
 
 

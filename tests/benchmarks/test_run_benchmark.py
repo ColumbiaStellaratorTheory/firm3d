@@ -1,4 +1,3 @@
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -110,24 +109,6 @@ class TestFingerprints(unittest.TestCase):
             self.assertNotEqual(rb.equilibrium_sha256(cfg), before)
             coils.write_text("other coils")
             self.assertNotEqual(rb.equilibrium_sha256(cfg), before)
-
-    def test_filed_runs_match_their_benchmark_config(self) -> None:
-        """Editing a benchmark's workload in place would orphan its runs.
-
-        Every filed run must still fingerprint like its benchmark's config;
-        a changed workload belongs under a new benchmark name.
-        """
-        runs = sorted((BENCH_DIR / "results").glob("*/*/run.json"))
-        runs = [r for r in runs if r.parts[-3] != "archive"]
-        self.assertTrue(runs, "no filed runs found")
-        for run in runs:
-            benchmark = run.parts[-3]
-            recorded = json.loads(run.read_text())["fingerprints"]
-            current = rb.fingerprints(config(benchmark))
-            for key in ("config", "equilibrium"):
-                self.assertEqual(
-                    recorded[key], current[key], f"{run.parent.name}: {key}"
-                )
 
 
 class TestParseArgs(unittest.TestCase):
