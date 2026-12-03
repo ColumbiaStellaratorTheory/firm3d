@@ -23,6 +23,7 @@ cd benchmarks
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -65,6 +66,11 @@ def main() -> None:
     config_path = Path(args.config).resolve()
     cfg = bc.load_config(config_path)
     kind = kinds.kind(cfg)
+    if missing := missing_packages(kind):
+        sys.exit(
+            f"{config_path.stem} needs {', '.join(missing)}, which is not "
+            f"installed; run {INSTALL_SCRIPT} again (it installs the benchmarks extra)"
+        )
     bc.validate_workload(cfg)  # a bad option fails now, not after the CPU leg
     at_launch = preflight(args.allow_dirty)
     # the code and inputs the run starts from; edits made while it runs must
@@ -139,6 +145,11 @@ def parse_args() -> argparse.Namespace:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", args.tag):
         parser.error(f"--tag {args.tag!r}: use letters, digits, and hyphens only")
     return args
+
+
+def missing_packages(kind: kinds.Kind) -> list[str]:
+    """The packages a kind's legs need that this environment lacks."""
+    return [name for name in kind.requires if importlib.util.find_spec(name) is None]
 
 
 def preflight(allow_dirty: bool) -> dict[str, Any]:
