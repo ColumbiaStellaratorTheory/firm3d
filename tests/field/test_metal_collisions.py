@@ -12,6 +12,7 @@ double-precision field is refused.
 """
 
 import os
+import re
 import unittest
 
 import numpy as np
@@ -23,6 +24,7 @@ from firm3d.catapult.field import CatapultBoozerField
 from firm3d.catapult.tracing import (
     trace_particles_boozer_gpu,
     trace_particles_boozer_with_collisions_gpu,
+    trace_particles_cartesian_with_collisions_gpu,
 )
 from firm3d.field.boozermagneticfield import (
     BoozerRadialInterpolant,
@@ -424,6 +426,13 @@ class TestMetalCollisionsBoozer(unittest.TestCase):
                 backgrounds=reactor_backgrounds(),
             )
 
+    def test_cartesian_collisions_are_refused(self):
+        # no Cartesian collisional kernel yet: refused before the field is read
+        with self.assertRaisesRegex(NotImplementedError, "Cartesian collisions"):
+            trace_particles_cartesian_with_collisions_gpu(
+                None, np.zeros((1, 3)), np.zeros(1), reactor_backgrounds()
+            )
+
 
 # A collisional trace in a fresh interpreter, whose environment sets how the
 # host splits it into dispatches; saves the final states.
@@ -460,10 +469,26 @@ class TestMetalCollisionDispatchChunking(unittest.TestCase):
         memory between dispatches, so however the host splits a collisional
         trace, it must draw, and end, exactly as one dispatch does.
         """
-        traces = {}
+        traces, dispatches = {}, {}
         for max_steps in ("100000", "1", "7"):
-            env = dict(os.environ, FIRM3D_METAL_MAX_STEPS=max_steps)
-            traces[max_steps], _ = run_fresh_interpreter(SPLIT_SCRIPT, env)
+            env = dict(
+                os.environ, FIRM3D_METAL_MAX_STEPS=max_steps, FIRM3D_METAL_PROFILE="1"
+            )
+            traces[max_steps], stderr = run_fresh_interpreter(SPLIT_SCRIPT, env)
+            counts = re.findall(r"trace: \d+ particles, (\d+) dispatches", stderr)
+            self.assertEqual(len(counts), 1, stderr)
+            dispatches[max_steps] = int(counts[0])
+            # the page-aligned table, as for collisionless traces, not a copy
+            self.assertEqual(
+                re.findall(r"field table: \d+ bytes, ([a-z ]+)", stderr),
+                ["read in place"],
+                stderr,
+            )
+        self.assertEqual(dispatches["100000"], 1, "the reference must be one dispatch")
+        for max_steps in ("1", "7"):
+            self.assertGreater(
+                dispatches[max_steps], 1, f"FIRM3D_METAL_MAX_STEPS={max_steps}"
+            )
         for max_steps in ("1", "7"):
             np.testing.assert_array_equal(
                 traces[max_steps],

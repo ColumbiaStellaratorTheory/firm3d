@@ -74,6 +74,11 @@ class TestWorkloadSubtitle(unittest.TestCase):
         cfg = {**self.CFG, "tracing": {"tol": {"cpu": 1e-8, "metal": 1e-7}}}
         self.assertIn("tol 1e-8 CPU, 1e-7 GPU ·", mp.workload(cfg, 1e-2))
 
+    def test_tolerances_differing_past_print_precision_print_by_leg(self) -> None:
+        # :g keeps 6 digits: the legs differ, so the subtitle must not merge them
+        cfg = {**self.CFG, "tracing": {"tol": {"cpu": 1e-7, "metal": 1.0000001e-7}}}
+        self.assertIn(" CPU, ", mp.workload(cfg, 1e-2))
+
 
 class TestDefaultBenchmarks(unittest.TestCase):
     def test_skips_the_archive_and_superseded_benchmarks(self) -> None:
@@ -263,6 +268,44 @@ class TestPlottingNamedBenchmarks(unittest.TestCase):
         self.assertEqual(len(rows), 3)
         self.assertIn("loss-bench.md", rows[0])  # ordered by benchmark name
         self.assertEqual(rows[1:], [other, later])
+
+
+class TestPlottingUnplottableBenchmarks(unittest.TestCase):
+    """A named benchmark with nothing to plot keeps its glance row; a name
+    typed with a trailing slash replaces its row rather than adding one."""
+
+    STALE = "| [Alpha losses](loss-bench.md) | M4 | 1.0× | stale |"
+
+    def plot(self, names: list[str], sanity: bool) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results = root / "results"
+            write_loss_run(
+                results / "loss-bench", "m4", created="2026-11-01T10:00Z", sanity=sanity
+            )
+            (root / "README.md").write_text(
+                "<!-- make_plots:at-a-glance -->\n"
+                f"{mp.GLANCE_HEADER}\n| --- | --- | --- | --- |\n"
+                f"{self.STALE}\n<!-- /make_plots:at-a-glance -->\n"
+            )
+            with (
+                mock.patch.object(mp, "RESULTS_DIR", results),
+                mock.patch.object(mp, "PLOTS_DIR", root / "plots"),
+                mock.patch.object(mp, "BENCH_DIR", root),
+                contextlib.redirect_stderr(io.StringIO()),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                mp.main(names)
+            return (root / "README.md").read_text()
+
+    def test_benchmark_with_no_passing_run_keeps_its_row(self) -> None:
+        glance = self.plot(["loss-bench"], sanity=False)
+        self.assertIn(self.STALE, glance)
+
+    def test_trailing_slash_replaces_the_row(self) -> None:
+        glance = self.plot(["loss-bench/"], sanity=True)
+        self.assertNotIn("stale", glance)
+        self.assertEqual(glance.count("(loss-bench.md)"), 1)
 
 
 class TestCollisionBenchmark(unittest.TestCase):

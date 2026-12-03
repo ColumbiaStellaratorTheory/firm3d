@@ -826,7 +826,7 @@ inline void build_state(int deriv_id,
         x_temp[tid] = t[tid] + dp5_t_wgts[deriv_id]*dt[tid];
     }
 
-    for (uint idx = tid; idx < 4*PARTICLES_PER_BLOCK; idx += PARTICLES_PER_BLOCK) {
+    for (uint idx = tid; idx < 4*PARTICLES_PER_BLOCK; idx += THREADS_PER_BLOCK) {
         int particle_id = idx % PARTICLES_PER_BLOCK;
         int state_var = idx / PARTICLES_PER_BLOCK;
 
@@ -1262,6 +1262,7 @@ inline void collision_kick(thread float& v, thread float& xi, float s, float h,
 // Error estimation, step acceptance and step-size control; a port of
 // cuda_kernel.cu::adjust_time.
 inline void adjust_time(threadgroup float* t,
+                        threadgroup float* t_lo,
                         threadgroup float* dt,
                         threadgroup const float* tmax,
                         threadgroup float* state,
@@ -1337,7 +1338,18 @@ inline void adjust_time(threadgroup float* t,
             }
             // a collisional step sized to land on tmax (below) lands there
             // exactly, whatever the rounding of t + dt
-            t[p] = collisional && dt_p >= tmax[p] - t[p] ? tmax[p] : t[p] + dt_p;
+            if (collisional && dt_p >= tmax[p] - t[p]) {
+                t[p] = tmax[p];
+                t_lo[p] = 0.0f;
+            } else {
+                // compensated (Kahan) sum: t_lo carries the rounding error of
+                // each t + dt into the next, which a float32 clock would
+                // otherwise accumulate (up to ~0.4% of 10 ms at dt ~ 3e-8 s)
+                const float y = dt_p - t_lo[p];
+                const float t_new = t[p] + y;
+                t_lo[p] = (t_new - t[p]) - y;
+                t[p] = t_new;
+            }
         }
         dt_new = min(dt_new, dtmax[p]);
         // Collisional traces land exactly on tmax, as solve_sde and the CUDA
@@ -1345,7 +1357,10 @@ inline void adjust_time(threadgroup float* t,
         if (collisional && t[p] < tmax[p]) {
             dt_new = min(dt_new, tmax[p] - t[p]);
         }
-        dt[p] = dt_new;
+        // A non-finite error (a NaN or infinite RHS) would otherwise shrink
+        // dt forever without advancing t: mark the particle with a NaN step,
+        // which the host reports as an error after this dispatch
+        dt[p] = isfinite(max_err) ? dt_new : NAN;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (collisional && accept && state_id == 0) {
@@ -1475,6 +1490,7 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
                          device const float* coll [[buffer(11)]],
                          device uint* rng_draws_g [[buffer(12)]],
                          device float* v_tot_g [[buffer(13)]],
+                         device float* t_lo_g [[buffer(14)]],
                          uint tid [[thread_index_in_threadgroup]],
                          uint bid [[threadgroup_position_in_grid]]) {
     uint idx = tid + bid*PARTICLES_PER_BLOCK;
@@ -1492,6 +1508,7 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
     threadgroup bool is_active[PARTICLES_PER_BLOCK];
     threadgroup bool needs_stage0[PARTICLES_PER_BLOCK];
     threadgroup float block_t[PARTICLES_PER_BLOCK];
+    threadgroup float block_t_lo[PARTICLES_PER_BLOCK];
     threadgroup float block_dt[PARTICLES_PER_BLOCK];
     threadgroup float block_tmax[PARTICLES_PER_BLOCK];
     threadgroup float block_dtmax[PARTICLES_PER_BLOCK];
@@ -1515,6 +1532,7 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         block_dtmax[tid] = dtmax_g[idx];
         block_mu[tid] = mu_g[idx];
         has_left[tid] = has_left_g[idx] != 0;
+        block_t_lo[tid] = t_lo_g[idx];
         symmetry_exploited[tid] = false;
         if (collisional) {
             rng_draws[tid] = rng_draws_g[idx];
@@ -1562,7 +1580,7 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
                          shape_fun_vals, block_t, block_dt, symmetry_exploited, state,
                          block_mu, is_active, interp_pt, block_interpolants, saw, P, tid);
         }
-        adjust_time(block_t, block_dt, block_tmax, state, block_derivs, x_temp,
+        adjust_time(block_t, block_t_lo, block_dt, block_tmax, state, block_derivs, x_temp,
                     has_left, block_dtmax, is_valid_arr, block_interpolants, block_mu,
                     rng_draws, v_tot, coll, bid*PARTICLES_PER_BLOCK, P, tid);
         // orders adjust_time's reads of derivs, and its first-same-as-last
@@ -1575,6 +1593,7 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
             state_g[4*idx + i] = state[i*PARTICLES_PER_BLOCK + tid];
         }
         t_g[idx] = block_t[tid];
+        t_lo_g[idx] = block_t_lo[tid];
         dt_g[idx] = block_dt[tid];
         has_left_g[idx] = has_left[tid] ? 1 : 0;
         if (collisional) {

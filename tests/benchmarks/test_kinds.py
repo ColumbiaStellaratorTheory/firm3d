@@ -81,6 +81,17 @@ class TestConservationSanity(unittest.TestCase):
         gpu = conservation_leg({1e-6: 1e-5})
         self.assertFalse(kinds.conservation_sanity(cpu, gpu)["passed"])
 
+    def test_two_zero_drifts_agree(self) -> None:
+        leg = conservation_leg({1e-6: 0.0})
+        self.assertTrue(kinds.conservation_sanity(leg, leg)["passed"])
+
+    def test_nothing_checkable_fails(self) -> None:
+        # every tolerance below float32's resolution: nothing is compared
+        leg = conservation_leg({1e-8: 1e-7, 1e-10: 1e-7})
+        result = kinds.conservation_sanity(leg, leg)
+        self.assertFalse(result["passed"])
+        self.assertIn("no cell", result["checks"][0]["workload"])
+
 
 def collision_leg(validation_lost: int, mean_speed: float) -> dict:
     leg = loss_leg([0], validation_lost)

@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <strings.h>
@@ -290,22 +291,21 @@ id<MTLBuffer> make_buffer(id<MTLDevice> device, size_t bytes, const void* data,
     return buffer;
 }
 
-// The kernels interpolate a Boozer table's flux functions (G, I, iota and
-// their s derivatives) in s alone, from the cells at theta = zeta = 0, so
-// throw unless each takes the same value, to within float32 rounding, at
-// every theta and zeta. Checks the nodes on every third grid line in theta
-// and zeta (each cell's corner, node (ii, 0, 0)), which costs about 1/16 of
-// a pass over those functions' share of the table.
-void check_flux_functions(const float* data, size_t n_floats,
-                          const TraceParams& params) {
-    const int n_flux = n_flux_functions(params.rhs_id);
-    if (n_flux == 0) {
-        return;
-    }
+// Throw unless the table holds every cell its grid needs, and the kernels'
+// 32-bit table offsets can address all of them. A Boozer table may be longer
+// than needed: CatapultBoozerField pads it to whole pages.
+void check_table_size(size_t n_floats, const TraceParams& params) {
     const int n = n_interpolants(params.rhs_id);
     const size_t n_x1 = ((size_t)params.grid_ranges[2] - 1) / 3;
     const size_t n_x2 = params.n_x2, n_x3 = params.n_x3;
     const size_t needed = 64 * (size_t)n * n_x1 * n_x2 * n_x3;
+    if (needed > (size_t)std::numeric_limits<int>::max()) {
+        throw std::runtime_error(
+            "The field table's grid of " + std::to_string(n_x1) + " x " +
+            std::to_string(n_x2) + " x " + std::to_string(n_x3) + " cells needs " +
+            std::to_string(needed) + " values, more than the Metal kernels can "
+            "index (2^31 - 1); reduce the interpolation resolution");
+    }
     if (n_floats < needed) {
         throw std::runtime_error(
             "The field table holds " + std::to_string(n_floats) +
@@ -314,6 +314,23 @@ void check_flux_functions(const float* data, size_t n_floats,
             std::to_string(n_x3) + " cells with " + std::to_string(n) +
             " interpolants needs");
     }
+}
+
+// The kernels interpolate a Boozer table's flux functions (G, I, iota and
+// their s derivatives) in s alone, from the cells at theta = zeta = 0, so
+// throw unless each takes the same value, to within float32 rounding, at
+// every theta and zeta. Checks the nodes on every third grid line in theta
+// and zeta (each cell's corner, node (ii, 0, 0)), which costs about 1/16 of
+// a pass over those functions' share of the table. Call check_table_size
+// first.
+void check_flux_functions(const float* data, const TraceParams& params) {
+    const int n_flux = n_flux_functions(params.rhs_id);
+    if (n_flux == 0) {
+        return;
+    }
+    const int n = n_interpolants(params.rhs_id);
+    const size_t n_x1 = ((size_t)params.grid_ranges[2] - 1) / 3;
+    const size_t n_x2 = params.n_x2, n_x3 = params.n_x3;
     const char* names[6] = {"G", "dG/ds", "I", "dI/ds", "iota", "diota/ds"};
     const bool vacuum = params.rhs_id == RHS_BOOZER_VACUUM;
     for (size_t i = 0; i < n_x1; ++i) {
@@ -348,7 +365,8 @@ void check_flux_functions(const float* data, size_t n_floats,
 id<MTLBuffer> table_buffer(id<MTLDevice> device, py::array_t<float>& quad_pts,
                            const TraceParams& params) {
     const float* data = quad_pts.data();
-    check_flux_functions(data, (size_t)quad_pts.size(), params);
+    check_table_size((size_t)quad_pts.size(), params);
+    check_flux_functions(data, params);
     const size_t bytes = quad_pts.size() * sizeof(float);
     const size_t page = (size_t)getpagesize();
     id<MTLBuffer> buffer = nil;
@@ -371,29 +389,33 @@ id<MTLBuffer> table_buffer(id<MTLDevice> device, py::array_t<float>& quad_pts,
 double run_command(id<MTLCommandQueue> queue, id<MTLComputePipelineState> pipeline,
                    NSArray<id<MTLBuffer>>* buffers, const TraceParams& params,
                    int params_index, int nblocks) {
-    id<MTLCommandBuffer> cb = [queue commandBuffer];
-    id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-    [enc setComputePipelineState:pipeline];
-    for (NSUInteger i = 0; i < buffers.count; ++i) {
-        [enc setBuffer:buffers[i] offset:0 atIndex:i];
+    // a pool per dispatch: the command buffer and encoder are autoreleased,
+    // and a long trace runs thousands of dispatches inside one outer pool
+    @autoreleasepool {
+        id<MTLCommandBuffer> cb = [queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        [enc setComputePipelineState:pipeline];
+        for (NSUInteger i = 0; i < buffers.count; ++i) {
+            [enc setBuffer:buffers[i] offset:0 atIndex:i];
+        }
+        [enc setBytes:&params length:sizeof(TraceParams) atIndex:params_index];
+        [enc dispatchThreadgroups:MTLSizeMake(nblocks, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(THREADS_PER_BLOCK, 1, 1)];
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.error != nil) {
+            throw std::runtime_error(
+                std::string("Metal command buffer failed: ") +
+                [[[cb.error localizedDescription] description] UTF8String]);
+        }
+        const double gpu_s = cb.GPUEndTime - cb.GPUStartTime;
+        ProfileStats& prof = profile_stats();
+        if (prof.enabled) {
+            prof.gpu_s += gpu_s;
+        }
+        return gpu_s;
     }
-    [enc setBytes:&params length:sizeof(TraceParams) atIndex:params_index];
-    [enc dispatchThreadgroups:MTLSizeMake(nblocks, 1, 1)
-        threadsPerThreadgroup:MTLSizeMake(THREADS_PER_BLOCK, 1, 1)];
-    [enc endEncoding];
-    [cb commit];
-    [cb waitUntilCompleted];
-    if (cb.error != nil) {
-        throw std::runtime_error(
-            std::string("Metal command buffer failed: ") +
-            [[[cb.error localizedDescription] description] UTF8String]);
-    }
-    const double gpu_s = cb.GPUEndTime - cb.GPUStartTime;
-    ProfileStats& prof = profile_stats();
-    if (prof.enabled) {
-        prof.gpu_s += gpu_s;
-    }
-    return gpu_s;
 }
 
 // Capture one trace dispatch into an Xcode .gputrace document (for the Metal
@@ -459,10 +481,14 @@ vector<float> pack_waves(TraceParams& params, const char* name, double saw_omega
                          py::array_t<double>& saw_srange, py::array_t<int>& saw_m,
                          py::array_t<int>& saw_n, py::array_t<float>& saw_phihats,
                          int saw_nharmonics) {
+    if (saw_srange.size() != 3) {
+        throw std::runtime_error(std::string(name) +
+                                 ": saw_srange needs (start, end, n_pts), 3 entries");
+    }
     const double* sr = array_ptr(saw_srange);
     const long nh = saw_nharmonics;
     const long ns = (long)sr[2];
-    if (saw_srange.size() != 3 || nh < 0 || saw_m.size() != nh || saw_n.size() != nh ||
+    if (nh < 0 || saw_m.size() != nh || saw_n.size() != nh ||
         (nh > 0 && (ns < 2 || saw_phihats.size() != ns * nh))) {
         throw std::runtime_error(
             std::string(name) + ": the waves' arrays disagree: saw_srange needs "
@@ -614,6 +640,9 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         id<MTLBuffer> tmax_b = make_buffer(ctx.device, n*sizeof(float), tmax_f.data(),
                                            "tmax");
         id<MTLBuffer> t_b = make_buffer(ctx.device, n*sizeof(float), nullptr, "t");
+        // the clock's compensation term (trace_boozer's Kahan sum), from 0
+        id<MTLBuffer> t_lo_b = make_buffer(ctx.device, n*sizeof(float), nullptr,
+                                           "t_lo");
         id<MTLBuffer> dt_b = make_buffer(ctx.device, n*sizeof(float),
                                          array_ptr(dt_in), "dt");
         id<MTLBuffer> dtmax_b = make_buffer(ctx.device, n*sizeof(float), nullptr,
@@ -623,6 +652,7 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         id<MTLBuffer> waves_b = make_buffer(ctx.device, waves.size()*sizeof(float),
                                             waves.data(), "the waves");
         memset(t_b.contents, 0, n*sizeof(float));
+        memset(t_lo_b.contents, 0, n*sizeof(float));
         memset(left_b.contents, 0, n*sizeof(uint8_t));
         // collisional traces: the backgrounds, then each particle's Philox
         // draw count (from 0) and speed (from v_total); collisionless ones
@@ -647,9 +677,10 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         // setBytes then replaces
         NSArray<id<MTLBuffer>>* trace_buffers =
             @[state_b, quad_b, derivs_b, mu_b, tmax_b, t_b, dt_b, dtmax_b, left_b,
-              waves_b, waves_b, coll_b, draws_b, v_tot_b];
+              waves_b, waves_b, coll_b, draws_b, v_tot_b, t_lo_b];
         id<MTLComputePipelineState> trace = collisional ? ctx.trace_coll : ctx.trace;
         const float* t_host = (const float*)t_b.contents;
+        const float* dt_host = (const float*)dt_b.contents;
         const uint8_t* left_host = (const uint8_t*)left_b.contents;
         ProfileStats& prof = profile_stats();
         const double prof_gpu0 = prof.gpu_s;
@@ -661,6 +692,14 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         while (true) {
             long active = 0;
             for (int i = 0; i < nparticles; ++i) {
+                if (std::isnan(dt_host[i])) {  // the kernel's mark (trace_step)
+                    throw std::runtime_error(
+                        "Metal tracing: particle " + std::to_string(i) +
+                        " hit a non-finite step error at t = " +
+                        std::to_string(t_host[i]) +
+                        " s (a NaN or infinite field or RHS, e.g. a start on the "
+                        "magnetic axis)");
+                }
                 active += (!left_host[i] && t_host[i] < tmax_f[i]) ? 1 : 0;
             }
             if (active == 0) {
@@ -706,7 +745,6 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         }
 
         const float* state_host = (const float*)state_b.contents;
-        const float* dt_host = (const float*)dt_b.contents;
         const float* mu_host = (const float*)mu_b.contents;
         const float* v_host = (const float*)v_tot_b.contents;
         const int ncols = collisional ? 8 : 7;

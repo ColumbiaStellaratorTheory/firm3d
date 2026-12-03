@@ -100,6 +100,19 @@ class TestFieldOptions(unittest.TestCase):
             bc.gpu_table_from(bc.load_config(path))
 
 
+# the plain sections every loss config needs, under the options a test adds
+WORKLOAD = {
+    "tracing": {"tmax_s": 1e-3, "tol": 1e-6},
+    "validation": {"nparticles": 100, "tmax_s": 1e-3, "tmin_s": 1e-6},
+    "interpolation": {"degree": 3, "resolution": 16},
+}
+
+
+def with_tol(tol: object) -> dict:
+    """WORKLOAD with tracing.tol set to tol."""
+    return {**WORKLOAD, "tracing": {"tmax_s": 1e-3, "tol": tol}}
+
+
 class TestWorkloadOptions(unittest.TestCase):
     """The no-K, waves and sampling options of upstream's SAW examples."""
 
@@ -149,9 +162,11 @@ class TestWorkloadOptions(unittest.TestCase):
             ({**waves, "enforce_vacuum": False}, "vacuum .* or no-K"),
         ):
             with self.subTest(cfg=cfg), self.assertRaisesRegex(ValueError, message):
-                bc.validate_workload(cfg)
-        bc.validate_workload({**waves, "enforce_vacuum": False, "no_K": True})
-        bc.validate_workload(waves)
+                bc.validate_workload({**WORKLOAD, **cfg})
+        bc.validate_workload(
+            {**WORKLOAD, **waves, "enforce_vacuum": False, "no_K": True}
+        )
+        bc.validate_workload({**WORKLOAD, **waves})
 
     def test_every_config_passes_workload_validation(self) -> None:
         for path in BENCH_DIR.glob("*.yaml"):
@@ -159,8 +174,9 @@ class TestWorkloadOptions(unittest.TestCase):
                 bc.validate_workload(bc.load_config(path))
 
     def test_collisional_benchmark_needs_backgrounds(self) -> None:
+        tracing = {**WORKLOAD["tracing"], "rng_seed": 0}
         with self.assertRaisesRegex(ValueError, "backgrounds section"):
-            bc.validate_workload({"kind": "collisions"})
+            bc.validate_workload({**WORKLOAD, "kind": "collisions", "tracing": tracing})
 
     def test_one_tolerance_serves_both_legs(self) -> None:
         cfg = {"tracing": {"tol": 1e-6}}
@@ -182,9 +198,71 @@ class TestWorkloadOptions(unittest.TestCase):
                 self.subTest(tol=tol),
                 self.assertRaisesRegex(ValueError, "expected exactly"),
             ):
-                bc.validate_workload({"tracing": {"tol": tol}})
+                bc.validate_workload(
+                    {**WORKLOAD, "tracing": {"tmax_s": 1e-3, "tol": tol}}
+                )
         with self.assertRaisesRegex(ValueError, "unknown leg"):
             bc.tracing_tol({"tracing": {"tol": 1e-6}}, "cuda")
+
+    def test_valid_tolerances_pass_validation(self) -> None:
+        for tol in (1e-6, {"cpu": 1e-8, "metal": 1e-7}):
+            with self.subTest(tol=tol):
+                bc.validate_workload(
+                    {**WORKLOAD, "tracing": {"tmax_s": 1e-3, "tol": tol}}
+                )
+
+    def test_tolerances_must_be_positive_finite_numbers(self) -> None:
+        for tol in (
+            0,
+            -1e-6,
+            float("inf"),
+            None,
+            True,
+            "1e-6",
+            {"cpu": 1e-8, "metal": None},
+        ):
+            with (
+                self.subTest(tol=tol),
+                self.assertRaisesRegex(ValueError, "positive finite number"),
+            ):
+                bc.validate_workload(
+                    {**WORKLOAD, "tracing": {"tmax_s": 1e-3, "tol": tol}}
+                )
+
+    def test_sections_need_exactly_their_keys(self) -> None:
+        misspelt = {**WORKLOAD["validation"], "tmin": 1e-6}
+        del misspelt["tmin_s"]
+        for cfg, section in (
+            ({**WORKLOAD, "validation": misspelt}, "validation"),
+            ({**WORKLOAD, "tracing": {"tmax_s": 1e-3}}, "tracing"),
+            (
+                {k: v for k, v in WORKLOAD.items() if k != "interpolation"},
+                "interpolation",
+            ),
+            ({**WORKLOAD, "kind": "collisions"}, "tracing"),  # no rng_seed
+        ):
+            with (
+                self.subTest(section=section),
+                self.assertRaisesRegex(ValueError, f"{section} section needs exactly"),
+            ):
+                bc.validate_workload(cfg)
+
+    def test_conservation_sections_have_no_tol(self) -> None:
+        bc.check_sections(
+            {
+                "kind": "conservation",
+                "tracing": {"tmax_s": 1e-4, "dt_save_s": 1e-5},
+                "interpolation": {"degree": 3},
+            }
+        )
+
+    def test_unknown_kind_fails(self) -> None:
+        with self.assertRaisesRegex(ValueError, "kind 'orbits'"):
+            bc.check_sections({**WORKLOAD, "kind": "orbits"})
+
+    def test_empty_sampling_section_fails(self) -> None:
+        with self.assertRaisesRegex(ValueError, "sampling: expected a section"):
+            bc.Sampling.from_config({"sampling": None})
 
     def test_perturbed_equations_follow_the_equilibrium(self) -> None:
         self.assertEqual(bc.perturbed_mode("vac"), "gc_vac")

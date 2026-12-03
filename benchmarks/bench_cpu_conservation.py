@@ -93,7 +93,8 @@ def main(config_path: Path, out_path: Path) -> None:
     cells = []
     drift = np.zeros((len(resolutions), len(tols), n))
     for i, res in enumerate(resolutions):
-        comm_world.Barrier()
+        if comm_world is not None:  # None when run without MPI
+            comm_world.Barrier()
         t0 = time.time()
         field = InterpolatedBoozerField(
             spline,
@@ -107,7 +108,8 @@ def main(config_path: Path, out_path: Path) -> None:
         )
         build_s = time.time() - t0
         for j, tol in enumerate(tols):
-            comm_world.Barrier()  # rank 0's drift evaluation must not be timed
+            if comm_world is not None:  # rank 0's drift evaluation must not be timed
+                comm_world.Barrier()
             t0 = time.time()
             res_tys = trace(field, points, vpar, tmax, dt_save, tol, species)
             wall = time.time() - t0

@@ -5,6 +5,7 @@ that both tracers integrate the same markers in the same field.
 """
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -232,10 +233,12 @@ class Sampling:
         Raises
         ------
         ValueError
-            On an unknown key or scheme, or a population missing from (or
-            given to) the scheme that needs (or ignores) it.
+            On an empty section, an unknown key or scheme, or a population
+            missing from (or given to) the scheme that needs (or ignores) it.
         """
         section = cfg.get("sampling", {"scheme": "seeded"})
+        if not isinstance(section, dict):
+            raise ValueError(f"sampling: expected a section of keys, got {section!r}")
         if unknown := set(section) - SAMPLING_KEYS:
             raise ValueError(f"sampling: unknown key(s) {sorted(unknown)}")
         scheme = section.get("scheme")
@@ -498,21 +501,66 @@ class Backgrounds:
         ]
 
 
-def validate_workload(cfg: dict[str, Any]) -> None:
-    """Fail on a loss config's workload options before any leg runs.
+# Each kind's plain sections and their exact keys, checked before any leg
+# runs so that a misspelt or missing key fails at load, not mid-run
+SECTION_KEYS = {
+    "loss": {
+        "tracing": {"tmax_s", "tol"},
+        "validation": {"nparticles", "tmax_s", "tmin_s"},
+        "interpolation": {"degree", "resolution"},
+    },
+    "collisions": {
+        "tracing": {"tmax_s", "tol", "rng_seed"},
+        "validation": {"nparticles", "tmax_s", "tmin_s"},
+        "interpolation": {"degree", "resolution"},
+    },
+    "conservation": {
+        "tracing": {"tmax_s", "dt_save_s"},
+        "interpolation": {"degree"},
+    },
+}
+
+
+def check_sections(cfg: dict[str, Any]) -> None:
+    """Fail unless each of the kind's plain sections has exactly its keys.
 
     Raises
     ------
     ValueError
-        On an unknown GPU table source, sampling, perturbation, or
-        backgrounds section, a tolerance mapping without exactly one entry
-        per leg, no_K without enforce_vacuum: false, waves with a
-        GPU table not taken from the interpolated field (the waves'
-        equilibrium), or a collisional benchmark without backgrounds.
+        On an unknown kind, or a section missing, empty, or with missing or
+        unknown keys.
     """
+    kind = cfg.get("kind", "loss")  # as kinds.kind_of, which imports this module
+    if kind not in SECTION_KEYS:
+        raise ValueError(f"kind {kind!r} is not one of {', '.join(SECTION_KEYS)}")
+    for name, keys in SECTION_KEYS[kind].items():
+        section = cfg.get(name)
+        if not isinstance(section, dict) or set(section) != keys:
+            found = sorted(section) if isinstance(section, dict) else section
+            raise ValueError(
+                f"a {kind} config's {name} section needs exactly the keys "
+                f"{sorted(keys)}, got {found!r}"
+            )
+
+
+def validate_workload(cfg: dict[str, Any]) -> None:
+    """Fail on a config's workload options before any leg runs.
+
+    Raises
+    ------
+    ValueError
+        On a plain section without exactly its kind's keys (check_sections),
+        an unknown GPU table source, sampling, perturbation, or backgrounds
+        section, a tolerance that is not positive and finite, a tolerance
+        mapping without exactly one entry per leg, no_K without
+        enforce_vacuum: false, waves with a GPU table not taken from the
+        interpolated field (the waves' equilibrium), or a collisional
+        benchmark without backgrounds.
+    """
+    check_sections(cfg)
     gpu_table_from(cfg)
     Sampling.from_config(cfg)
-    if "tol" in cfg.get("tracing", {}):
+    if "tol" in cfg["tracing"]:
         for backend in TOL_BACKENDS:
             tracing_tol(cfg, backend)
     if cfg.get("kind") == "collisions" or "backgrounds" in cfg:
@@ -556,20 +604,28 @@ def tracing_tol(cfg: dict[str, Any], backend: str) -> float:
     Raises
     ------
     ValueError
-        If the backend is unknown, or a mapping does not name exactly the
-        legs in TOL_BACKENDS.
+        If the backend is unknown, a mapping does not name exactly the legs
+        in TOL_BACKENDS, or the tolerance is not a positive finite number.
     """
     if backend not in TOL_BACKENDS:
         raise ValueError(f"unknown leg {backend!r}: expected one of {TOL_BACKENDS}")
     tol = cfg["tracing"]["tol"]
-    if not isinstance(tol, dict):
-        return float(tol)
-    if set(tol) != set(TOL_BACKENDS):
-        raise ValueError(
-            f"tracing.tol by leg names {sorted(tol)}: "
-            f"expected exactly {sorted(TOL_BACKENDS)}"
-        )
-    return float(tol[backend])
+    where = "tracing.tol"
+    if isinstance(tol, dict):
+        if set(tol) != set(TOL_BACKENDS):
+            raise ValueError(
+                f"tracing.tol by leg names {sorted(tol)}: "
+                f"expected exactly {sorted(TOL_BACKENDS)}"
+            )
+        tol, where = tol[backend], f"tracing.tol.{backend}"
+    # bool is an int to Python; YAML reads a forgotten value as None
+    if (
+        isinstance(tol, bool)
+        or not isinstance(tol, int | float)
+        or not 0 < tol < math.inf
+    ):
+        raise ValueError(f"{where} must be a positive finite number, got {tol!r}")
+    return float(tol)
 
 
 def sample_particles(

@@ -270,7 +270,7 @@ class TestMetalTracingBoozerVacuum(unittest.TestCase):
                 )
             ]
         )
-        np.testing.assert_allclose(saved[:, :5], traced, rtol=1e-6, atol=1e-9)
+        np.testing.assert_array_equal(saved[:, :5], traced)
 
 
 @unittest.skipUnless(HAS_METAL, "Metal backend not available")
@@ -559,6 +559,20 @@ class TestMetalTracingCartesianVacuum(unittest.TestCase):
             )
         )
 
+    def test_short_table_refused(self):
+        _, cfield = self.field(0.05, self.CELLS_TOROIDAL)
+        rphiz = np.array(self.points(1, 1.0, 1.0), dtype=np.float32)
+        with self.assertRaisesRegex(RuntimeError, "fewer than"):
+            firm3dpp.test_gpu_interpolation(
+                np.ascontiguousarray(cfield.quad_info[:-1]),
+                cfield.rrange,
+                cfield.phirange,
+                cfield.zrange,
+                rphiz,
+                "cartesian_vacuum",
+                1,
+            )
+
     def test_interpolant(self):
         field, cfield = self.field(0.05, self.CELLS_PERTURBED)
         rphiz = self.points(2000, 1.5, 2.5)  # both signs of z, every phi period
@@ -686,7 +700,11 @@ class TestMetalTracingCartesianCoils(unittest.TestCase):
     field: CATAPULTField
 
     def setUp(self):
-        np.random.seed(5)  # upstream's set-up samples with the global generator
+        # upstream's set-up samples with the global generator: seed it, and
+        # hand it back as found so that later tests' draws do not depend on
+        # whether this class ran first
+        self.addCleanup(np.random.set_state, np.random.get_state())
+        np.random.seed(5)
         # upstream's coil-field set-up (stz as (r, phi, z), bsh, sc_particle,
         # field), called through its module: imported by name, its CUDA-only
         # test class would be collected as part of this file. (Borrowed, it
@@ -814,17 +832,35 @@ FRESH_TRACE_SETUP = (
 )
 
 
+# far above any script's run time here, so that a trace that never finishes
+# fails its test instead of hanging the suite
+FRESH_INTERPRETER_TIMEOUT_S = 600
+
+
 def run_fresh_interpreter(script: str, env: dict[str, str]) -> tuple[np.ndarray, str]:
-    """Run script in a new interpreter; return the array it saved, and stderr."""
+    """Run script in a new interpreter; return the array it saved, and stderr.
+
+    Raises
+    ------
+    AssertionError
+        If the script fails, or runs past FRESH_INTERPRETER_TIMEOUT_S.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out.npy"
-        proc = subprocess.run(
-            [sys.executable, "-c", script, str(out)],
-            env=env,
-            capture_output=True,
-            text=True,
-            cwd=Path(__file__).parents[2],
-        )
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", script, str(out)],
+                env=env,
+                capture_output=True,
+                text=True,
+                cwd=Path(__file__).parents[2],
+                timeout=FRESH_INTERPRETER_TIMEOUT_S,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise AssertionError(
+                f"script ran past {FRESH_INTERPRETER_TIMEOUT_S} s; "
+                f"stderr so far:\n{e.stderr}"
+            ) from e
         if proc.returncode != 0:
             raise AssertionError(proc.stderr)
         return np.load(out), proc.stderr
@@ -976,6 +1012,12 @@ class TestMetalTracingBoozerVacuumSAW(unittest.TestCase):
 
     def test_selects_saw_kernel(self):
         self.assertEqual(self.field.field_type, self.field_type)
+
+    def test_short_saw_srange_refused(self):
+        # upstream's CATAPULTField sets saw_srange only for wave fields
+        self.field.saw_srange = self.field.saw_srange[:2]  # pyright: ignore[reportAttributeAccessIssue]
+        with self.assertRaisesRegex(RuntimeError, "saw_srange needs"):
+            self.gpu_derivatives(self.time)
 
     def test_interpolant(self):
         # the ignore: see TestMetalTracingBoozerVacuum.test_interpolant
@@ -1231,6 +1273,16 @@ class TestMetalFluxFunctions(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "fewer than"):
             self.interpolate(quad_info[:-1], ranges, kind)
 
+    def test_grid_beyond_32_bit_offsets_refused(self):
+        # 200^3 cells of 6 interpolants need 3.1e9 values, past the kernels'
+        # int offsets: the grid alone is refused, before any table is read
+        quad_info, ranges, kind = self.table(vacuum=True)
+        huge = tuple(np.array([r[0], r[1], 601.0]) for r in ranges)
+        with self.assertRaisesRegex(
+            RuntimeError, "more than the Metal kernels can index"
+        ):
+            self.interpolate(quad_info, huge, kind)
+
 
 @unittest.skipUnless(HAS_METAL, "Metal backend not available")
 class TestMetalTracingEdgeCases(unittest.TestCase):
@@ -1268,6 +1320,14 @@ class TestMetalTracingEdgeCases(unittest.TestCase):
             forget_exact_path=True,
         )
         return res_tys
+
+    def test_non_finite_step_error_raises(self):
+        # a start on the magnetic axis makes the vacuum RHS NaN (1/s at s = 0):
+        # the host must report it, not shrink that particle's step forever
+        stz = self.stz.copy()
+        stz[0] = 0.0
+        with self.assertRaisesRegex(RuntimeError, "particle 0 hit a non-finite step"):
+            self.trace(stz, self.vpar, self.tmax)
 
     def test_partial_simd_block_matches_full(self):
         # 13 and 5 particles both leave a partial 8-particle block; a
@@ -1407,6 +1467,7 @@ class TestMetalEnvKnobs(unittest.TestCase):
             capture_output=True,
             text=True,
             cwd=Path(__file__).parents[2],
+            timeout=FRESH_INTERPRETER_TIMEOUT_S,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return proc.stderr.count("[metal-profile]")
