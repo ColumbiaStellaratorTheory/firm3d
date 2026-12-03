@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -357,6 +358,54 @@ void check_flux_functions(const float* data, const TraceParams& params) {
     }
 }
 
+// The read-only table whose flux functions last passed check_flux_functions,
+// and the grid it passed with. A CatapultBoozerField's table is read-only
+// and passed again on every launch (once per saved interval in a
+// conservation trace), and the check reads an appreciable share of it (26 ms
+// for an 805 MB table): a read-only array still alive cannot have changed,
+// nor can another table take its memory. Held weakly, so that it keeps no
+// table alive; allocated once and never freed, as a static Python object
+// would be destroyed after the interpreter.
+struct CheckedTable {
+    py::object array_ref;  // a weakref to the array, or None
+    int rhs_id = -1;
+    int n_x2 = 0;
+    int n_x3 = 0;
+    float grid_ranges[12] = {};
+};
+
+CheckedTable& checked_table() {
+    static CheckedTable* checked = new CheckedTable{py::none()};
+    return *checked;
+}
+
+bool same_grid(const CheckedTable& c, const TraceParams& params) {
+    return c.rhs_id == params.rhs_id && c.n_x2 == params.n_x2 &&
+           c.n_x3 == params.n_x3 &&
+           std::equal(std::begin(c.grid_ranges), std::end(c.grid_ranges),
+                      std::begin(params.grid_ranges));
+}
+
+// check_flux_functions, skipped for the read-only table it last passed with
+// the same grid
+void check_flux_functions_once(py::array_t<float>& quad_pts,
+                               const TraceParams& params) {
+    CheckedTable& c = checked_table();
+    if (!c.array_ref.is_none() && c.array_ref().is(quad_pts) && same_grid(c, params)) {
+        return;
+    }
+    check_flux_functions(quad_pts.data(), params);
+    if (quad_pts.writeable()) {
+        return;  // it may change before the next launch
+    }
+    c.array_ref = py::weakref(quad_pts);
+    c.rhs_id = params.rhs_id;
+    c.n_x2 = params.n_x2;
+    c.n_x3 = params.n_x3;
+    std::copy(std::begin(params.grid_ranges), std::end(params.grid_ranges),
+              std::begin(c.grid_ranges));
+}
+
 // The field table is the one large input, passed again on every launch, so
 // the GPU reads it in place when Metal allows that: memory that starts on a
 // page boundary and spans whole pages, as CatapultBoozerField allocates its
@@ -366,7 +415,7 @@ id<MTLBuffer> table_buffer(id<MTLDevice> device, py::array_t<float>& quad_pts,
                            const TraceParams& params) {
     const float* data = quad_pts.data();
     check_table_size((size_t)quad_pts.size(), params);
-    check_flux_functions(data, params);
+    check_flux_functions_once(quad_pts, params);
     const size_t bytes = quad_pts.size() * sizeof(float);
     const size_t page = (size_t)getpagesize();
     id<MTLBuffer> buffer = nil;
