@@ -9,7 +9,9 @@
 # tracer, which takes no save interval: it records every accepted step, more
 # often than the Metal leg's every microsecond, so the CPU leg times somewhat
 # more output. Tolerance 1e-8 is upstream's and is kept, though it is finer
-# than float32 resolves (see upstream-boozer-trajectories.yaml). Results from
+# than float32 resolves (see upstream-boozer-trajectories/config.yaml;
+# upstream-cartesian-trajectories-float32-tol is the variant with the Metal leg
+# at 1e-7). Results from
 # every machine live in results/upstream-cartesian-trajectories/; each run
 # records this file's fingerprint and the suite version, and make_plots.py
 # plots only the runs that match the file as it is now.

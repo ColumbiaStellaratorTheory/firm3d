@@ -1,0 +1,56 @@
+# Benchmark "upstream-boozer-trajectories-float32-tol": the workload of
+# upstream-boozer-trajectories (upstream firm3d's
+# examples/gpu_boozer_trajectories) with the Metal leg at tolerance 1e-7 instead
+# of upstream's 1e-8, which is finer than float32 resolves: there the Metal
+# leg's step control chases rounding, which costs it time (about 2.3x in earlier
+# measurements) and can turn survivors into spurious losses. The CPU leg stays
+# at upstream's 1e-8. The speedup is therefore at each precision's accuracy, not
+# at matched tolerance. The CPU tracer gathers every saved trajectory onto every
+# rank, so each holds all of them: about 0.8 GB per rank for the validation
+# ensemble (execution below caps the ranks to fit the Mac's memory). Results
+# from every machine live in results/upstream-boozer-trajectories-float32-tol/;
+# each run records this file's fingerprint and the suite version, and
+# make_plots.py plots only the runs that match the file as it is now.
+
+kind: trajectories # selects the leg scripts, sanity check, and plots
+
+description: alphas with saved trajectories, ATEN equilibrium, Metal at tol 1e-7 # plot subtitle
+glance_title: Upstream Boozer trajectories, float32 tolerance # names this benchmark's rows in the README at-a-glance table
+
+boozmn_file: examples/inputs/boozmn_aten_rescaled.nc # relative to the repository root
+enforce_vacuum: true # trace the vacuum (gc_vac) equations, as the example does
+gpu_table_from: radial_interpolant # tabulate BoozerRadialInterpolant for the GPU, as the example does
+
+particle: # the traced species, pinned here rather than taken from firm3d.util.constants
+  mass_kg: 6.644657345e-27 # alpha particle mass, firm3d's value since 2026-10-31 [kg]
+  charge_C: 3.204353268e-19 # 2 e [C]
+  energy_J: 5.639661751679999e-13 # 3.52 MeV fusion birth energy [J]
+
+interpolation:
+  resolution: 15 # interpolation cells per dimension (ns = ntheta = nzeta), dimensionless
+  degree: 3 # degree of the 3D interpolant, dimensionless
+
+tracing:
+  tmax_s: 1.0e-3 # physical tracing time per marker [s]
+  tol: # ODE solver tolerance (abstol = reltol) by leg, dimensionless
+    cpu: 1.0e-8 # upstream's
+    metal: 1.0e-7 # the finest float32 resolves; at 1e-8 its step control chases rounding
+  dt_save_s: 1.0e-6 # interval at which every trajectory is saved [s]
+
+scaling_nparticles: [100, 500, 1000, 5000] # ensemble sizes for the scaling curve
+
+validation:
+  nparticles: 10000 # the example's ensemble, dimensionless
+  tmax_s: 1.0e-3 # physical tracing time [s]
+  tmin_s: 1.0e-6 # start of the loss-fraction curve [s]
+
+sampling: # as the example: numpy's global generator, seeded once
+  scheme: global_seed # all positions are drawn, then all parallel speeds
+  population: 10000 # particles the example draws; an ensemble is its first n
+
+seed: 8 # the example's global seed
+
+execution: # how the legs run, not what they compute: left out of the run fingerprint
+  # peak memory per CPU MPI rank [GB]: measured on an M4 (2026-12-03) at 45 bytes
+  # per saved row (0.45 GB for 10,000 alphas x 1,001 rows) over a 0.3 GB base
+  cpu_rank_memory_gb: 1.0

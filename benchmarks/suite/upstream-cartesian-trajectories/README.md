@@ -18,9 +18,8 @@ is on file, so this benchmark compares the two legs only. Tolerance 1e-8 is
 upstream's and is kept, though it is finer than float32 resolves: the Metal
 leg's step control then chases rounding, which costs it time (about 2.3× in
 this fork's earlier measurements) and can turn survivors into spurious
-losses. A per-leg tolerance (`tracing.tol: {cpu: 1.0e-8, metal: 1.0e-7}`),
-in a copy of the config under a new name, would give a variant that avoids
-it, as `upstream-boozer-collisional-tight` does for collisions.
+losses. [Its float32-tolerance variant](../upstream-cartesian-trajectories-float32-tol/README.md)
+traces the Metal leg at 1e-7 instead, the finest tolerance float32 honours.
 
 ## Results
 

@@ -51,6 +51,8 @@ different workload.
 | [Upstream's Cartesian collisional example](suite/upstream-cartesian-collisional/README.md) | final-state distributions, coil field (no like-for-like CPU leg) |
 | [Upstream's Boozer trajectory example](suite/upstream-boozer-trajectories/README.md) | speed and loss statistics, trajectories saved |
 | [Upstream's Cartesian trajectory example](suite/upstream-cartesian-trajectories/README.md) | speed and loss statistics, trajectories saved, coil field |
+| [Upstream's Boozer trajectory example, float32 tolerance](suite/upstream-boozer-trajectories-float32-tol/README.md) | the same, Metal at 1e-7 |
+| [Upstream's Cartesian trajectory example, float32 tolerance](suite/upstream-cartesian-trajectories-float32-tol/README.md) | the same, Metal at 1e-7 |
 
 The upstream ones copy the workloads of upstream firm3d's GPU examples, all
 nine of them: the seven its GPU CI runs as regression tests, so that Metal is
