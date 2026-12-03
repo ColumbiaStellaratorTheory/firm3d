@@ -195,6 +195,7 @@ def write_loss_run(
     gpu_states: np.ndarray | None = None,
     sanity: bool = True,
     config: dict[str, Any] | None = None,
+    fingerprints: dict[str, str] | None = None,
 ) -> Path:
     """A loss run: GPU final states default to the CPU's (identical traces)."""
     cpu_states = final_states(N, TMAX, float(CONFIG["lost_fraction"]))
@@ -213,6 +214,7 @@ def write_loss_run(
             "metal_final_states.npz": {"final_states": gpu},
         },
         sanity=sanity,
+        fingerprints=fingerprints,
     )
 
 

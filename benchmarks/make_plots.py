@@ -21,8 +21,7 @@ a verdict. Prints Markdown tables per benchmark for the README.
 
 Usage
 -----
-python make_plots.py [benchmark ...]    (default: every benchmark in results/
-                                         that no benchmark config supersedes)
+python make_plots.py [benchmark ...]    (default: every benchmark in results/)
 """
 
 import re
@@ -39,6 +38,7 @@ from matplotlib.lines import Line2D
 import bench_common as bc
 import collision_stats as cs
 import kinds
+import run_benchmark as rb
 import physics_check as phys
 import plots_conservation
 import reference_runs as refs
@@ -82,13 +82,13 @@ def main(names: list[str]) -> None:
     if names:
         bench_dirs = [RESULTS_DIR / name for name in names]
     else:
-        bench_dirs = default_benchmarks(RESULTS_DIR, BENCH_DIR)
+        bench_dirs = default_benchmarks(RESULTS_DIR)
     headlines = []
     plotted = set()  # benchmarks whose glance rows this run rewrites
     for bench_dir in bench_dirs:
-        runs = load_runs(bench_dir)
+        runs = current_runs(load_runs(bench_dir), bench_dir.name)
         if not runs:
-            warn(f"{bench_dir.name}: no completed runs")
+            warn(f"{bench_dir.name}: no completed runs of its current workload")
             continue
         check_comparable(runs)
         series = select_series(runs)
@@ -117,22 +117,35 @@ def main(names: list[str]) -> None:
         fill_page(BENCH_DIR / "README.md", {"at-a-glance": glance})
 
 
-def default_benchmarks(results_dir: Path, bench_dir: Path) -> list[Path]:
+def default_benchmarks(results_dir: Path) -> list[Path]:
     """The benchmarks plotted when none are named: every results folder but
-    the archive and those a benchmark config in bench_dir ``supersedes``.
+    the archive."""
+    return sorted(d for d in results_dir.iterdir() if d.is_dir() and d.name != ARCHIVE)
 
-    A superseded benchmark traced a workload that has since changed under it,
-    so its runs stay filed but would mix with its successor's in the
-    at-a-glance table; naming it on the command line still plots it.
+
+def current_runs(runs: list[Run], benchmark: str) -> list[Run]:
+    """The runs of the benchmark's workload as its config is now.
+
+    A benchmark keeps its name when its workload changes, so its folder can
+    hold runs of earlier workloads: those are left out, with a warning that
+    names them for re-running. Without a config (a benchmark no longer in
+    the suite, plotted by name) every run is kept.
     """
-    superseded = {
-        bc.load_config(path).get("supersedes") for path in bench_dir.glob("*.yaml")
-    }
-    return sorted(
-        d
-        for d in results_dir.iterdir()
-        if d.is_dir() and d.name != ARCHIVE and d.name not in superseded
-    )
+    path = BENCH_DIR / f"{benchmark}.yaml"
+    if not path.exists():
+        return runs
+    want = rb.workload_fingerprints(bc.load_config(path), BENCH_DIR)
+    current = [
+        r
+        for r in runs
+        if all(r.record["fingerprints"][k] == v for k, v in want.items())
+    ]
+    if stale := [r.folder.name for r in runs if r not in current]:
+        warn(
+            f"{benchmark}: {len(stale)} run(s) of an earlier workload left out; "
+            f"re-run to replace them: {', '.join(stale)}"
+        )
+    return current
 
 
 def fill_page(path: Path, tables: dict[str, str]) -> None:

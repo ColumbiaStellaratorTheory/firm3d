@@ -2,12 +2,12 @@
 
 [← All benchmarks](README.md)
 
-**Superseded** by [alpha-loss-wistell-a-v2](alpha-loss-wistell-a-v2.md),
-the same workload with the traced particle pinned in its config. This
-benchmark took the alpha's mass from firm3d, which upstream changed on
-2026-10-31 (merged here on 2026-11-13); its filed runs, all from before
-that merge, used two proton plus two neutron masses. The set-up and
-method below still apply.
+The traced alpha particle is pinned in `alpha-loss-wistell-a.yaml` rather
+than taken from firm3d, whose alpha mass changed on 2026-10-31 (from two
+proton plus two neutron masses to the measured alpha mass, 0.76% lighter).
+Runs filed before 2026-12-03, under this name and as
+`alpha-loss-wistell-a-v2`, are in `results/archive/`; the numbers quoted in
+the prose below come from them.
 
 **Question:** how much faster is the Metal GPU than all CPU cores of the
 same Mac at production ensemble sizes, and does float32 reproduce the
@@ -43,10 +43,6 @@ Two workloads, defined once in `alpha-loss-wistell-a.yaml`:
 ## Results
 
 <!-- make_plots:summary -->
-| Machine | CPU ranks | 10,000 × 1 ms: CPU / GPU | Speedup | 5,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
-| --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 33.1 s / 5.4 s | 6.1× | 165.4 s / 28.4 s | 5.8× | 44 / 42 |
-| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 | 39.1 s / 5.3 s | 7.4× | 194.4 s / 28.3 s | 6.9× | 44 / 44 |
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/alpha-loss-wistell-a/scaling.png)
@@ -55,17 +51,17 @@ Two workloads, defined once in `alpha-loss-wistell-a.yaml`:
 near-linear throughout — MPI over particles saturates all cores already at
 small ensembles. The GPU curve is almost flat up to ~1,000 markers because
 small ensembles under-fill the GPU; once it fills, the GPU scales linearly
-too, at a 6–7× lower slope on a base M4. Bottom: the resulting speedup,
+too, at a lower slope (6–7× lower on a base M4 in the archived runs). Bottom: the resulting speedup,
 labelled at each machine's largest ensemble — the GPU advantage is largest
 exactly where the physics needs it, at large Monte Carlo ensembles.*
 
 ![Loss fraction vs time](plots/alpha-loss-wistell-a/validation.png)
 
 *Validation leg: cumulative loss fraction of 5,000 alphas over 10 ms
-(log–log). On the M4 the float32 GPU curve tracks the float64 CPU
-reference across the full trace — same prompt-loss onset, same shape —
-ending at 0.84% vs 0.88% (42 vs 44 lost), well inside a ±1σ Poisson band
-of ±0.13 percentage points.*
+(log–log). In the archived M4 runs the float32 GPU curve tracked the
+float64 CPU reference across the full trace — same prompt-loss onset,
+same shape — ending at 0.84% vs 0.88% (42 vs 44 lost), well inside a ±1σ
+Poisson band of ±0.13 percentage points.*
 
 ![Metal GPU wall time by machine](plots/alpha-loss-wistell-a/gpu_machines.png)
 
@@ -75,10 +71,6 @@ comparison, free of each machine's CPU baseline.*
 ## Physics agreement, marker by marker
 
 <!-- make_plots:physics -->
-| Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
-| --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 8 fates differ (5 / 3), p 0.73; losses -5% (95% CI -15% to +9%); loss time ×1.001, p 0.39 | reference | reference |
-| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 fates differ (5 / 5), p 1; losses +0% (95% CI -14% to +14%); loss time ×1.001, p 0.08 | 12 fates differ (5 / 7), p 0.77; losses +5% (95% CI -13% to +20%); loss time ×1.000, p 0.45 | identical |
 <!-- /make_plots:physics -->
 
 Every trace follows the same seeded markers, so `make_plots.py` compares
@@ -90,8 +82,9 @@ and each machine's traces against the first machine's. Per comparison:
   test asks whether they split evenly, i.e. whether one trace
   systematically loses more.
 - **losses ±x% (95% CI):** the relative change in the number of markers
-  lost, with an exact interval. On the M4 the GPU loses 5% fewer than the
-  CPU, and the data allow anything from 15% fewer to 9% more.
+  lost, with an exact interval. In the archived M4 runs the GPU lost 5%
+  fewer than the CPU, and the data allowed anything from 15% fewer to 9%
+  more.
 - **loss time ×r:** the median loss-time ratio of markers lost in both,
   with a Wilcoxon signed-rank test for one trace losing them
   systematically sooner.

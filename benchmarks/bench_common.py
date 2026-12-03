@@ -57,7 +57,7 @@ def particle(cfg: dict[str, Any]) -> Particle:
     ------
     ValueError
         If the config has no ``particle`` section, as configs written before
-        the pinning do; their benchmarks were superseded by a ``-v2`` name.
+        the pinning (2026-11-17) did.
     """
     if "particle" not in cfg:
         raise ValueError(

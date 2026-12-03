@@ -9,8 +9,9 @@
 # control then chases rounding, which costs it time (about 2.3x in earlier
 # measurements) and can turn survivors into spurious losses; a per-leg
 # tolerance (tracing.tol: {cpu: ..., metal: ...}) would make a variant that
-# avoids it. Holding 10,000 saved trajectories (about 400 MB) on every CPU rank,
-# as the CPU tracer gathers them, needs some 4 GB across 10 ranks. Results
+# avoids it. The CPU tracer gathers every saved trajectory onto every rank, so
+# each holds all of them: about 0.8 GB per rank for the validation ensemble
+# (execution below caps the ranks to fit the Mac's memory). Results
 # from every machine live in results/upstream-boozer-trajectories/ and are
 # only comparable while this file is unchanged: to change the workload, copy
 # it to a new benchmark name instead of editing it.
@@ -50,3 +51,8 @@ sampling: # as the example: numpy's global generator, seeded once
   population: 10000 # particles the example draws; an ensemble is its first n
 
 seed: 8 # the example's global seed
+
+execution: # how the legs run, not what they compute: left out of the run fingerprint
+  # peak memory per CPU MPI rank [GB]: measured on an M4 (2026-12-03) at 45 bytes
+  # per saved row (0.45 GB for 10,000 alphas x 1,001 rows) over a 0.3 GB base
+  cpu_rank_memory_gb: 1.0

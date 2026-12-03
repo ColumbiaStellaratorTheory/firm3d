@@ -2,12 +2,10 @@
 
 [← All benchmarks](README.md)
 
-**Superseded** by [conservation-qh-v2](conservation-qh-v2.md),
-the same workload with the traced particle pinned in its config. This
-benchmark took the alpha's mass from firm3d, which upstream changed on
-2026-10-31 (merged here on 2026-11-13); its filed runs, all from before
-that merge, used two proton plus two neutron masses. The set-up and
-method below still apply.
+The traced alpha particle is pinned in `conservation-qh.yaml` rather than
+taken from firm3d, whose alpha mass changed on 2026-10-31. Runs filed
+before 2026-12-03, under this name and as `conservation-qh-v2`, are in
+`results/archive/`; the findings quoted in the prose below come from them.
 
 **Question:** measured against a known answer rather than against the CPU,
 how accurate is float32 tracing on the Metal GPU, and at what cost
@@ -58,13 +56,9 @@ data.
 ## Results
 
 <!-- make_plots:summary -->
-| Machine | CPU ranks | Best median drift, CPU | Best median drift, GPU | Tracing to the GPU's best, CPU / GPU | Speedup | With field builds |
-| --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 10 | 1.7e-07 (64³, tol 1e-10) | 1.9e-06 (32³, tol 1e-8) | 3.43 s (16³, tol 1e-8) / 0.85 s (32³, tol 1e-8) | 4.0× | 0.9× |
-| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | 10 | 1.7e-07 (64³, tol 1e-10) | 1.9e-06 (32³, tol 1e-8) | 4.54 s (32³, tol 1e-8) / 0.92 s (32³, tol 1e-8) | 4.9× | 0.9× |
 <!-- /make_plots:summary -->
 
-On the M4:
+In the archived runs, on the M4:
 
 - **Where float32 resolves the tolerance (1e-4, 1e-6), CPU and GPU
   conserve p_η identically,** within 5% on every grid, the GPU tracing
@@ -99,7 +93,7 @@ sooner) down to its floor near 2e-6; below that only the CPU goes.*
 
 The speedups count tracing only. Before tracing, each backend builds its
 field representation once per resolution: the CPU's 3-D interpolant
-(MPI-parallel; 1.3 s at 32³ and 8 s at 64³ on the M4) and the GPU's
+(MPI-parallel; 1.3 s at 32³ and 8 s at 64³ on the M4, in the archived runs) and the GPU's
 CATAPULT table (one process, sampling the field at (3N + 1)³ points;
 3.6 s at 32³ and 66 s at 64³). A build serves every tolerance and every
 later trace at that resolution, so in production it is paid once. This
@@ -108,17 +102,13 @@ builds" column charges a whole build to one trace, which brings the two
 backends about level at the GPU's best cell. Parallelising the table
 build would remove most of that cost.
 
-CPU tracing times are noisier than the drifts: at 64³ two back-to-back M4
-runs took 11.7 s and 5.7 s at tol 1e-8, while every per-marker drift was
+CPU tracing times are noisier than the drifts: at 64³ two back-to-back
+archived M4 runs took 11.7 s and 5.7 s at tol 1e-8, while every per-marker drift was
 bitwise identical between them.
 
 ## Agreement across machines
 
 <!-- make_plots:agreement -->
-| Machine | GPU drifts vs reference GPU | CPU drifts vs reference CPU |
-| --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | reference | reference |
-| MacBook Pro (MacBookPro18,3) · Apple M1 Pro · CPU 10 (8P+2E) · GPU 14-core · 32 GB · macOS 26.6.2 | median ratio ×1.000, p 0.00032 | identical |
 <!-- /make_plots:agreement -->
 
 Every machine traces the same markers, so its per-marker drifts can be
