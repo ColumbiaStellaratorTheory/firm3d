@@ -289,6 +289,12 @@ vector<double> boozer_collision_gpu_tracing(py::array_t<float> quad_pts, py::arr
         py::array_t<double> trange, py::array_t<double> zrange, py::array_t<double> stz_init, double m, double q, double vtotal, py::array_t<double> vtang,
         py::array_t<double> tmax, double tol, py::array_t<double> dt_in, double psi0, int nparticles,
         const vector<ThermalBackground>& backgrounds, bool vacuum=false, unsigned long long rng_seed=0);
+// Collisional Cartesian tracing on Metal, likewise (the table's eighth column
+// is the flux label).
+vector<double> cartesian_collision_gpu_tracing(py::array_t<float> quad_pts, py::array_t<double> rrange,
+        py::array_t<double> phirange, py::array_t<double> zrange, py::array_t<double> xyz_init, double m, double q, double vtotal, py::array_t<double> vtang,
+        py::array_t<double> tmax, double tol, py::array_t<double> dt_in, int nparticles,
+        const vector<ThermalBackground>& backgrounds, unsigned long long rng_seed=0);
 // The Metal collision kernels' building blocks, for the tests.
 py::tuple test_gpu_collisions(int mode, py::array_t<float> in_f, py::array_t<uint32_t> in_u, int n_items,
         const vector<ThermalBackground>& backgrounds, double m, double q, unsigned long long rng_seed);

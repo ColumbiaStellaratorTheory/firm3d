@@ -1061,6 +1061,55 @@ void init_tracing(py::module_ &m){
         py::arg("rng_seed")=(unsigned long long)0
     );
 
+    // as for boozer_collision_gpu_tracing: the float overload first
+    m.def("cartesian_collision_gpu_tracing",
+        py::overload_cast<py::array_t<float>, py::array_t<double>, py::array_t<double>,
+                          py::array_t<double>, py::array_t<double>, double, double, double,
+                          py::array_t<double>, py::array_t<double>, double,
+                          py::array_t<double>, int,
+                          const vector<ThermalBackground>&, unsigned long long>(
+            &cartesian_collision_gpu_tracing),
+        py::arg("quad_pts").noconvert(),
+        py::arg("rrange"),
+        py::arg("phirange"),
+        py::arg("zrange"),
+        py::arg("xyz_init").noconvert(),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("vtotal"),
+        py::arg("vtang").noconvert(),
+        py::arg("tmax"),
+        py::arg("tol"),
+        py::arg("dt_in").noconvert(),
+        py::arg("nparticles"),
+        py::arg("backgrounds"),
+        py::arg("rng_seed")=(unsigned long long)0
+    );
+
+    m.def("cartesian_collision_gpu_tracing",
+        py::overload_cast<py::array_t<double>, py::array_t<double>, py::array_t<double>,
+                          py::array_t<double>, py::array_t<double>, double, double, double,
+                          py::array_t<double>, py::array_t<double>, double,
+                          py::array_t<double>, int,
+                          const vector<ThermalBackground>&, unsigned long long>(
+            &cartesian_collision_gpu_tracing),
+        py::arg("quad_pts").noconvert(),
+        py::arg("rrange"),
+        py::arg("phirange"),
+        py::arg("zrange"),
+        py::arg("xyz_init").noconvert(),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("vtotal"),
+        py::arg("vtang").noconvert(),
+        py::arg("tmax"),
+        py::arg("tol"),
+        py::arg("dt_in").noconvert(),
+        py::arg("nparticles"),
+        py::arg("backgrounds"),
+        py::arg("rng_seed")=(unsigned long long)0
+    );
+
     m.def("test_gpu_collisions", &test_gpu_collisions,
         py::arg("mode"),
         py::arg("in_f").noconvert(),

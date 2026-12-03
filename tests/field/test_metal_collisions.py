@@ -20,16 +20,18 @@ import firm3dpp
 from scipy.special import erf
 from scipy.stats import kstest
 
-from firm3d.catapult.field import CatapultBoozerField
+from firm3d.catapult.field import CatapultBoozerField, CatapultCartesianField
 from firm3d.catapult.tracing import (
     trace_particles_boozer_gpu,
     trace_particles_boozer_with_collisions_gpu,
+    trace_particles_cartesian_gpu,
     trace_particles_cartesian_with_collisions_gpu,
 )
 from firm3d.field.boozermagneticfield import (
     BoozerRadialInterpolant,
     InterpolatedBoozerField,
 )
+from firm3d.field.coordinates import boozer_to_cylindrical
 from firm3d.field.collisions import (
     ThermalBackground,
     trace_particles_boozer_with_collisions,
@@ -48,7 +50,15 @@ from firm3d.util.constants import (
 from firm3d.util.constants import (
     FUSION_ALPHA_PARTICLE_ENERGY as ENERGY,
 )
-from tests.field.test_gpu_collisions import zero_background
+from tests.field.test_gpu_collisions import (
+    HAS_SIMSOPT,
+    build_cartesian_field,
+    distance_flux_label,
+    equilibrium_flux_label,
+    rphiz_to_xyz,
+    sample_rphiz_inside,
+    zero_background,
+)
 from tests.field.test_metal import run_fresh_interpreter
 
 HAS_METAL = getattr(firm3dpp, "gpu_backend", None) == "metal"
@@ -425,12 +435,221 @@ class TestMetalCollisionsBoozer(unittest.TestCase):
                 backgrounds=reactor_backgrounds(),
             )
 
-    def test_cartesian_collisions_are_refused(self):
-        # no Cartesian collisional kernel yet: refused before the field is read
-        with self.assertRaisesRegex(NotImplementedError, "Cartesian collisions"):
-            trace_particles_cartesian_with_collisions_gpu(
-                None, np.zeros((1, 3)), np.zeros(1), reactor_backgrounds()
+
+@unittest.skipUnless(HAS_METAL and HAS_SIMSOPT, "Metal backend or simsopt missing")
+class TestMetalCollisionsCartesian(unittest.TestCase):
+    """
+    Upstream's TestGPUCollisionsCartesian, ported to the Metal backend: the
+    kick in Cartesian coordinates reads the background profiles at the flux
+    label of the table's eighth column. Single-precision fields, float32
+    tolerances, and tol 1e-7, the finest float32 resolves.
+    """
+
+    TOL = 1e-7
+
+    def setUp(self) -> None:
+        # upstream's samplers draw from numpy's global generator
+        self.addCleanup(np.random.set_state, np.random.get_state())
+        np.random.seed(0)
+        self.surf, self.sc, self.bsh, self.rrange, _, self.zrange = (
+            build_cartesian_field()
+        )
+
+    def test_zero_density_matches_the_collisionless_cartesian_path(self):
+        n = 128
+        rphiz = sample_rphiz_inside(n, self.rrange, self.zrange, self.sc, lo=0.2)
+        xyz = rphiz_to_xyz(rphiz)
+        vpar = 0.5 * V_ALPHA * np.ones(n)
+        kw = {"mass": MASS, "charge": CHARGE, "Ekin": ENERGY, "tol": self.TOL}
+        plain = CatapultCartesianField(self.bsh, self.sc, precision="single")
+        labelled = CatapultCartesianField(
+            self.bsh,
+            self.sc,
+            flux_label=distance_flux_label(self.sc),
+            precision="single",
+        )
+        res_tys, _ = trace_particles_cartesian_gpu(
+            plain, xyz.copy(), vpar, tmax=1e-6, forget_exact_path=True, **kw
+        )
+        without = np.array([ty[-1] for ty in res_tys])
+        # land where the collisionless run stopped: the kick is the only
+        # difference, and the eighth column must not perturb the orbit
+        no_kick = trace_particles_cartesian_with_collisions_gpu(
+            labelled,
+            xyz.copy(),
+            vpar,
+            backgrounds=zero_background(),
+            tmax=without[:, 0],  # pyright: ignore[reportArgumentType]
+            rng_seed=0,
+            **kw,
+        )
+        self.assertEqual(no_kick.shape, (n, 7))
+        self.assertTrue(np.all(np.isfinite(no_kick)), "non-finite results")
+        np.testing.assert_array_equal(
+            no_kick[:, 0].astype(np.float32), without[:, 0].astype(np.float32)
+        )
+        scale = np.linalg.norm(xyz, axis=1)
+        same_position = (
+            np.linalg.norm(no_kick[:, 1:4] - without[:, 1:4], axis=1) < 1e-4 * scale
+        )
+        same_vpar = np.abs(no_kick[:, 4] - without[:, 4]) < 1e-4 * V_ALPHA
+        agree = np.mean(same_position & same_vpar)
+        self.assertGreater(agree, 0.9, f"only {agree:.2f} follow the collisionless run")
+        # as for Boozer: v is rebuilt from v_par, mu and the interpolated |B|
+        np.testing.assert_allclose(no_kick[:, 5], V_ALPHA, rtol=1e-4)
+
+    def test_cartesian_collisions_read_the_flux_label(self):
+        # the density cut at s = 0.5 sits at boundary distance 0.15, between
+        # the deep band (collides) and the shallow band (must not)
+        label = distance_flux_label(self.sc, scale=0.3)
+        cfield = CatapultCartesianField(
+            self.bsh, self.sc, flux_label=label, precision="single"
+        )
+        n_deep, n_shallow = 64, 64
+        deep = sample_rphiz_inside(n_deep, self.rrange, self.zrange, self.sc, lo=0.2)
+        shallow = sample_rphiz_inside(
+            n_shallow, self.rrange, self.zrange, self.sc, lo=0.04, hi=0.10
+        )
+        xyz = rphiz_to_xyz(np.vstack((deep, shallow)))
+        n = n_deep + n_shallow
+        dense_core = ThermalBackground(
+            n_profile=lambda s: 1e21 if s < 0.5 else 0.0,
+            T_profile=lambda s: 1e3,
+            mass=2 * PROTON_MASS,
+            charge=ELEMENTARY_CHARGE,
+        )
+        energy = 0.01 * ENERGY  # 0.1 v_alpha: orbits stay near their surface
+        vtotal = np.sqrt(2 * energy / MASS)
+        kw = {
+            "xyz_inits": xyz,
+            "parallel_speeds": 0.5 * vtotal * np.ones(n),
+            "tmax": 1e-6,
+            "mass": MASS,
+            "charge": CHARGE,
+            "Ekin": energy,
+            "tol": self.TOL,
+            "rng_seed": 0,
+        }
+        out = trace_particles_cartesian_with_collisions_gpu(
+            cfield, backgrounds=dense_core, **kw
+        )
+        control = trace_particles_cartesian_with_collisions_gpu(
+            cfield, backgrounds=zero_background(), **kw
+        )
+        self.assertTrue(np.all(np.isfinite(out)), "non-finite results")
+        moved = np.mean(np.abs(out[:n_deep, 5] - vtotal) > 1e-4 * vtotal)
+        self.assertGreater(moved, 0.9, f"only {moved:.2f} of the deep ensemble kicked")
+        identical = np.all(out[n_deep:] == control[n_deep:], axis=1)
+        self.assertGreater(
+            np.mean(identical),
+            0.9,
+            f"only {np.mean(identical):.2f} of the shallow ensemble matches the "
+            "zero-density control; the flux label reaching the kick is wrong",
+        )
+
+    def test_cross_coordinate_alpha_relaxation(self):
+        """
+        Upstream's cross-coordinate check: one ensemble relaxes alike traced
+        in Boozer coordinates (the equilibrium field, s from the state) and
+        in Cartesian ones (the coil field, s from the flux label), and a
+        constant label misses by far more than the two differ.
+        """
+        bri = BoozerRadialInterpolant(
+            "examples/inputs/wout_aten_rescaled.nc", 3, enforce_vacuum=True
+        )
+        bfield = InterpolatedBoozerField(
+            bri, 3, ns_interp=RES, ntheta_interp=RES, nzeta_interp=RES
+        )
+        cbooz = CatapultBoozerField(bfield, RES, RES, RES, precision="single")
+        ccart = CatapultCartesianField(
+            self.bsh,
+            self.sc,
+            flux_label=equilibrium_flux_label(bfield, bri.nfp),
+            precision="single",
+        )
+        cwrong = CatapultCartesianField(
+            self.bsh,
+            self.sc,
+            flux_label=lambda pts: np.zeros(len(pts)),
+            precision="single",
+        )
+
+        # 50/50 DT with electrons, density boosted 500x so that the full
+        # slowing down fits in a sub-millisecond trace
+        def ne(s):
+            return 5e22 * (1.0 - 0.8 * s**2)
+
+        def te(s):
+            return 10e3 * (1.0 - 0.8 * s) + 1e3
+
+        bgs = [
+            ThermalBackground(
+                lambda s: 0.5 * ne(s), te, 2 * PROTON_MASS, ELEMENTARY_CHARGE
+            ),
+            ThermalBackground(
+                lambda s: 0.5 * ne(s), te, 3 * PROTON_MASS, ELEMENTARY_CHARGE
+            ),
+            ThermalBackground(ne, te, ELECTRON_MASS, -ELEMENTARY_CHARGE),
+        ]
+        n, xi0 = 512, 0.9
+        rng = np.random.default_rng(0)
+        stz = np.column_stack(
+            [
+                rng.uniform(0.05, 0.6, n),
+                rng.uniform(0, 2 * np.pi, n),
+                rng.uniform(0, 2 * np.pi, n),
+            ]
+        )
+        xyz = rphiz_to_xyz(boozer_to_cylindrical(bfield, stz.copy()))
+        vpar = xi0 * V_ALPHA * np.ones(n)
+        kw = {
+            "backgrounds": bgs,
+            "mass": MASS,
+            "charge": CHARGE,
+            "Ekin": ENERGY,
+            "tol": self.TOL,
+            "rng_seed": 0,
+        }
+
+        def moments(out: np.ndarray, tmax: float, who: str) -> tuple[float, float]:
+            confined = out[:, 0] == np.float32(tmax)
+            self.assertGreater(np.mean(confined), 0.95, f"{who} losses at {tmax:g}")
+            v = out[confined, 5]
+            return np.mean(v**2) / V_ALPHA**2, np.mean(out[confined, 4] / v)
+
+        def trace(cf, tmax: float) -> np.ndarray:
+            if cf is cbooz:
+                return trace_particles_boozer_with_collisions_gpu(
+                    cf, stz.copy(), vpar.copy(), tmax=tmax, **kw
+                )
+            return trace_particles_cartesian_with_collisions_gpu(
+                cf, xyz.copy(), vpar.copy(), tmax=tmax, **kw
             )
+
+        # drag stage: a quarter of the energy gone, the pitch not scattered
+        t_early = 1e-4
+        e_b, xi_b = moments(trace(cbooz, t_early), t_early, "Boozer")
+        e_c, xi_c = moments(trace(ccart, t_early), t_early, "Cartesian")
+        self.assertLess(e_b, 0.85, "drag has not started; the regime is wrong")
+        self.assertLess(
+            abs(e_b - e_c), 0.02, f"drag stage <E>/E0 {e_b:.4f} vs {e_c:.4f}"
+        )
+        for who, xi in (("Boozer", xi_b), ("Cartesian", xi_c)):
+            self.assertGreater(xi, xi0 - 0.03, f"{who} pitch scattered by drag")
+
+        # scattering stage: the pitch decayed alike in both
+        t_late = 6e-4
+        booz, cart = trace(cbooz, t_late), trace(ccart, t_late)
+        e_b, xi_b = moments(booz, t_late, "Boozer")
+        e_c, xi_c = moments(cart, t_late, "Cartesian")
+        e_w, _ = moments(trace(cwrong, t_late), t_late, "control")
+        self.assertLess(abs(e_b - e_c), 0.02, f"late <E>/E0 {e_b:.4f} vs {e_c:.4f}")
+        for who, xi in (("Boozer", xi_b), ("Cartesian", xi_c)):
+            self.assertLess(xi, xi0 - 0.03, f"{who} pitch did not decay")
+        self.assertLess(abs(xi_b - xi_c), 0.05, f"<xi> {xi_b:.3f} vs {xi_c:.3f}")
+        self.assertGreater(
+            abs(e_b - e_w), 0.04, "a constant label agrees too: the check is blind"
+        )
 
 
 # A collisional trace in a fresh interpreter, whose environment sets how the

@@ -107,6 +107,14 @@ inline int n_interpolants(int rhs_id) {
     return rhs_id == RHS_CARTESIAN_VACUUM ? 7 : 12;
 }
 
+// The interpolants of a trace's table: a collisional Cartesian table adds the
+// flux label, which the kick reads the background profiles at (slot 7), as
+// CUDA's collisional Cartesian layout does.
+inline int n_table_interpolants(constant TraceParams& P) {
+    const bool label = P.rhs_id == RHS_CARTESIAN_VACUUM && P.coll_n_species > 0;
+    return n_interpolants(P.rhs_id) + (label ? 1 : 0);
+}
+
 // Flux functions among a Boozer table's interpolants: G and iota (vacuum);
 // G, dG/ds, I, dI/ds and iota (general); those and diota/ds (SAW). They
 // always occupy slots 4 .. 4 + n_flux_functions - 1, after |B| and its three
@@ -717,7 +725,7 @@ inline void calc_derivs(int deriv_id,
                         device const float* saw,
                         constant TraceParams& P,
                         uint tid) {
-    int n = n_interpolants(P.rhs_id);
+    int n = n_table_interpolants(P);
     interpolate(n, block_interpolants, quadpts_arr, cell_index_start, shape_fun_vals,
                 is_valid, P, tid);
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1364,17 +1372,24 @@ inline void adjust_time(threadgroup float* t,
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (collisional && accept && state_id == 0) {
-        // the last stage's point is the accepted state, so its interpolants
-        // hold |B| there (slot 0 of every Boozer table)
-        const float B = block_interpolants[0*PARTICLES_PER_BLOCK + p];
+        // the last stage's point (x_temp) is the accepted state, so its
+        // interpolants hold |B| there: slot 0 of every Boozer table, the
+        // norm of slots 0-2 of a Cartesian one. The flux label the profiles
+        // are read at is the Boozer state's radius, or a Cartesian table's
+        // slot 7.
+        const bool cartesian = P.rhs_id == RHS_CARTESIAN_VACUUM;
+        const float B = cartesian
+                      ? modB_cartesian(block_interpolants, x_temp, p)
+                      : block_interpolants[0*PARTICLES_PER_BLOCK + p];
         const float v_par = state[3*PARTICLES_PER_BLOCK + p];
         float v = sqrt(v_par*v_par + 2.0f*mu[p]*B);
         float xi = v_par / v;
         const float x1 = state[0*PARTICLES_PER_BLOCK + p];
         const float x2 = state[1*PARTICLES_PER_BLOCK + p];
+        const float s = cartesian ? block_interpolants[7*PARTICLES_PER_BLOCK + p]
+                                  : sqrt(x1*x1 + x2*x2);
         uint draw = rng_draws[p];
-        collision_kick(v, xi, sqrt(x1*x1 + x2*x2), dt_p, draw, first_particle + p,
-                       coll, P);
+        collision_kick(v, xi, s, dt_p, draw, first_particle + p, coll, P);
         rng_draws[p] = draw;
         state[3*PARTICLES_PER_BLOCK + p] = v*xi;
         mu[p] = v*v*(1.0f - xi)*(1.0f + xi) / (2.0f*B);
@@ -1436,7 +1451,7 @@ kernel void setup_boozer(device const float* state_g [[buffer(0)]],
     build_state(0, x_temp, symmetry_exploited, cell_index_start, shape_fun_vals,
                 state, block_derivs, block_t, block_dt, is_valid_arr, interp_pt, P, tid);
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    int n = n_interpolants(P.rhs_id);
+    int n = n_table_interpolants(P);
     interpolate(n, block_interpolants, quadpts_arr, cell_index_start, shape_fun_vals,
                 is_valid_arr, P, tid);
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1626,7 +1641,7 @@ kernel void test_interp_boozer(device const float* quadpts_arr [[buffer(0)]],
     threadgroup float block_t[PARTICLES_PER_BLOCK];
     threadgroup float block_dt[PARTICLES_PER_BLOCK];
 
-    int n = n_interpolants(P.rhs_id);
+    int n = n_table_interpolants(P);
 
     bool is_valid = idx < (uint)P.nparticles && tid < (uint)PARTICLES_PER_BLOCK;
     if (tid < (uint)PARTICLES_PER_BLOCK) {

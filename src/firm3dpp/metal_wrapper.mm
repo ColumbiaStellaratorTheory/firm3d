@@ -96,6 +96,14 @@ struct TraceParams {
     uint32_t coll_seed[2];
 };
 
+// The interpolants of a trace's table; must match n_table_interpolants in
+// metal_kernel.metal: a collisional Cartesian table adds the flux label.
+int n_table_interpolants(const TraceParams& params) {
+    const bool label =
+        params.rhs_id == RHS_CARTESIAN_VACUUM && params.coll_n_species > 0;
+    return n_interpolants(params.rhs_id) + (label ? 1 : 0);
+}
+
 // The wave data buffer of the SAW kernels: m, then n, then the profiles. A
 // kernel without waves never reads it, but Metal wants every declared buffer
 // bound, so it then gets this one-element stand-in.
@@ -296,7 +304,7 @@ id<MTLBuffer> make_buffer(id<MTLDevice> device, size_t bytes, const void* data,
 // 32-bit table offsets can address all of them. A Boozer table may be longer
 // than needed: CatapultBoozerField pads it to whole pages.
 void check_table_size(size_t n_floats, const TraceParams& params) {
-    const int n = n_interpolants(params.rhs_id);
+    const int n = n_table_interpolants(params);
     const size_t n_x1 = ((size_t)params.grid_ranges[2] - 1) / 3;
     const size_t n_x2 = params.n_x2, n_x3 = params.n_x3;
     const size_t needed = 64 * (size_t)n * n_x1 * n_x2 * n_x3;
@@ -915,6 +923,47 @@ vector<double> boozer_collision_gpu_tracing(
     py::array_t<double>, double, py::array_t<double>, double, int,
     const vector<ThermalBackground>&, bool, unsigned long long) {
     throw_no_fp64("boozer_collision_gpu_tracing");
+}
+
+// Collisional Cartesian tracing: cartesian_gpu_tracing plus the kick, which
+// reads the background profiles at the flux label of the table's eighth
+// column (CatapultCartesianField's flux_label), as CUDA's does. Initial
+// conditions in double, as for the Boozer collisional entry point.
+vector<double> cartesian_collision_gpu_tracing(
+    py::array_t<float> quad_pts, py::array_t<double> rrange,
+    py::array_t<double> phirange, py::array_t<double> zrange,
+    py::array_t<double> xyz_init, double m, double q, double vtotal,
+    py::array_t<double> vtang, py::array_t<double> tmax, double tol,
+    py::array_t<double> dt_in, int nparticles,
+    const vector<ThermalBackground>& backgrounds, unsigned long long rng_seed) {
+    TraceParams params =
+        make_params(array_ptr(rrange), array_ptr(phirange), array_ptr(zrange), m, q,
+                    vtotal, nparticles, RHS_CARTESIAN_VACUUM);
+    set_tolerance(params, tol);
+    vector<float> coll = pack_backgrounds(params, "cartesian_collision_gpu_tracing",
+                                          backgrounds, m, q, rng_seed);
+
+    const size_t n = (size_t)nparticles;
+    if ((size_t)xyz_init.size() != 3*n || (size_t)vtang.size() != n ||
+        (size_t)tmax.size() != n || (size_t)dt_in.size() != n) {
+        throw std::runtime_error(
+            "cartesian_collision_gpu_tracing: xyz_init needs 3 values per particle, "
+            "vtang, tmax and dt_in one each");
+    }
+    py::array_t<float> xyz_f = to_float(xyz_init), vtang_f = to_float(vtang),
+                       dt_f = to_float(dt_in), mu_f(n);
+    std::fill_n(mu_f.mutable_data(), n, -1.0f); // sentinel: derive mu from vtotal
+    vector<float> out = trace_on_gpu(quad_pts, params, xyz_f, vtang_f, tmax, dt_f, mu_f,
+                                     nparticles, NO_WAVES, coll);
+    return vector<double>(out.begin(), out.end());
+}
+
+vector<double> cartesian_collision_gpu_tracing(
+    py::array_t<double>, py::array_t<double>, py::array_t<double>, py::array_t<double>,
+    py::array_t<double>, double, double, double, py::array_t<double>,
+    py::array_t<double>, double, py::array_t<double>, int,
+    const vector<ThermalBackground>&, unsigned long long) {
+    throw_no_fp64("cartesian_collision_gpu_tracing");
 }
 
 // The collision kernels' building blocks on n_items inputs, for the tests:
