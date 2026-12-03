@@ -36,8 +36,12 @@ def trace(
     tmax: float,
     tol: float,
     species: bc.Particle,
+    save: dict,
 ) -> list[np.ndarray]:
-    """One Metal trace; returns the per-particle trajectory rows."""
+    """One Metal trace; returns the per-particle trajectory rows.
+
+    save: the trajectory-saving arguments (bench_common.save_options).
+    """
     res_tys, _ = trace_particles_boozer_gpu(
         cfield,
         points,
@@ -47,7 +51,7 @@ def trace(
         charge=species.charge,
         Ekin=species.energy,
         tol=tol,
-        forget_exact_path=True,
+        **save,
     )
     return res_tys
 
@@ -74,8 +78,9 @@ def make_tracer(
     if waves is None:
         source = bc.gpu_table_source(cfg, bri, field)
         cfield = CatapultBoozerField(source, res, res, res, precision="single")
+        save = bc.save_options(cfg)
         return lambda points, vpar, tmax: trace(
-            cfield, points, vpar, tmax, tol, species
+            cfield, points, vpar, tmax, tol, species, save
         )
     pfield = CatapultPerturbedBoozerField(waves, res, res, res, precision="single")
 

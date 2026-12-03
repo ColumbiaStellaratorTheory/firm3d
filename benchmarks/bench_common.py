@@ -707,6 +707,20 @@ def n_lost(res_tys: list[np.ndarray], tmax: float) -> int:
     return int(np.sum(lost_mask(np.array([ty[-1, 0] for ty in res_tys]), tmax)))
 
 
+def save_options(cfg: dict[str, Any]) -> dict[str, Any]:
+    """The tracers' trajectory-saving arguments.
+
+    A trajectories benchmark's tracing section sets dt_save_s: the tracers
+    then record every particle's state every dt_save_s [s], as upstream's
+    trajectory examples do, and the legs time that. Otherwise they keep
+    only each trace's start and end.
+    """
+    dt_save = cfg["tracing"].get("dt_save_s")
+    if dt_save is None:
+        return {"forget_exact_path": True}
+    return {"forget_exact_path": False, "dt_save": float(dt_save)}
+
+
 # (points, vpar, tmax) -> per-particle trajectories, column 0 time [s]
 LossTracer = Callable[[np.ndarray, np.ndarray, float], list[np.ndarray]]
 # nparticles -> the benchmark's first nparticles: (n, 3) positions, (n,) vpar
@@ -780,6 +794,8 @@ def run_loss_workloads(
         "loss_times_s": times.tolist(),
         "loss_fraction": loss_frac.tolist(),
     }
+    if not save_options(cfg)["forget_exact_path"]:  # trajectories were saved
+        results["validation"]["saved_rows"] = int(sum(len(ty) for ty in res_tys))
     if verbose:
         print(
             f"validation n={n_val}, tmax={tmax_val:g}: {wall:.2f} s wall, "
