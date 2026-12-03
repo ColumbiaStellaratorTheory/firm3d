@@ -145,11 +145,28 @@ class TestCurrentRuns(unittest.TestCase):
                 self.assertEqual(mp.current_runs(runs, "gone"), runs)
 
 
+def glance_block(name: str, title: str, *rows: tuple[str, str, str]) -> str:
+    """A glance-table block of one benchmark: (machine, speedup, physics) rows."""
+    return mp.glance_block(
+        name,
+        title,
+        {(i,): Headline(datetime(2026, 11, 1 + i), *row) for i, row in enumerate(rows)},
+    )
+
+
+def glance_readme(*blocks: str) -> str:
+    """A README whose at-a-glance table holds the given blocks."""
+    table = "\n".join([mp.GLANCE_OPEN, *blocks, mp.GLANCE_CLOSE])
+    return (
+        f"<!-- make_plots:at-a-glance -->\n{table}\n<!-- /make_plots:at-a-glance -->\n"
+    )
+
+
 class TestGlanceTable(unittest.TestCase):
     EARLY = datetime.fromisoformat("2026-11-01T10:00:00+00:00")
     LATE = datetime.fromisoformat("2026-11-03T10:00:00+00:00")
 
-    def test_one_row_per_benchmark_and_machine(self) -> None:
+    def test_a_benchmark_spans_its_machines_rows(self) -> None:
         loss: dict[tuple[str | int, ...], Headline] = {
             ("a",): Headline(self.LATE, "Mac A", "6.7×", "lost +1%")
         }
@@ -157,21 +174,36 @@ class TestGlanceTable(unittest.TestCase):
             ("a",): Headline(self.LATE, "Mac A", "5.0×", "drift 2e-6"),
             ("b",): Headline(self.EARLY, "Mac B", "4.0×", "drift 3e-6"),
         }
-        lines = mp.glance_table([("Loss", loss), ("Cons", conservation)]).splitlines()
-        self.assertEqual(lines[0], mp.GLANCE_HEADER)
-        # benchmarks in the order given; within one, machines by first run
-        self.assertEqual(lines[2], "| Loss | Mac A | 6.7× | lost +1% |")
-        self.assertEqual(lines[3], "| Cons | Mac B | 4.0× | drift 3e-6 |")
-        self.assertEqual(lines[4], "| Cons | Mac A | 5.0× | drift 2e-6 |")
-        self.assertEqual(len(lines), 5)  # a bare table: no blank cells, no comments
+        table = mp.glance_table(
+            [("loss", "Loss", loss), ("cons", "Cons", conservation)]
+        )
+        lines = table.splitlines()
+        self.assertTrue(table.startswith(mp.GLANCE_OPEN))
+        self.assertTrue(table.endswith(mp.GLANCE_CLOSE))
+        rows = [line for line in lines if line.startswith("<tr>")]
+        # benchmarks in the order given; the title spans its machines' rows,
+        # which follow their first run
+        self.assertEqual(
+            rows[0],
+            '<tr><td rowspan="1"><a href="loss.md">Loss</a></td>'
+            "<td>Mac A</td><td>6.7×</td><td>lost +1%</td></tr>",
+        )
+        self.assertIn(
+            '<td rowspan="2"><a href="cons.md">Cons</a></td><td>Mac B</td>', rows[1]
+        )
+        self.assertEqual(
+            rows[2], "<tr><td>Mac A</td><td>5.0×</td><td>drift 2e-6</td></tr>"
+        )
+        self.assertEqual(table.count("<tbody>"), 2)  # one block per benchmark
 
-    def test_a_new_benchmark_adds_rows_not_columns(self) -> None:
+    def test_cells_are_escaped(self) -> None:
         rows: dict[tuple[str | int, ...], Headline] = {
-            ("a",): Headline(self.EARLY, "Mac A", "6.7×", "lost +1%")
+            ("a",): Headline(self.EARLY, "Mac <A> & co", "6.7×", "p < 0.05")
         }
-        lines = mp.glance_table([(f"B{i}", rows) for i in range(6)]).splitlines()
-        self.assertEqual(len(lines), 2 + 6)
-        self.assertTrue(all(line.count("|") == 5 for line in lines))
+        table = mp.glance_table([("b", "B & C", rows)])
+        self.assertIn("Mac &lt;A&gt; &amp; co", table)
+        self.assertIn("p &lt; 0.05", table)
+        self.assertIn(">B &amp; C</a>", table)
 
 
 class TestEndToEnd(unittest.TestCase):
@@ -239,10 +271,14 @@ class TestEndToEnd(unittest.TestCase):
         cons_page = (self.root / "cons-bench.md").read_text()
         self.assertIn("identical", cons_page)  # same synthetic drifts on both machines
         glance = (self.root / "README.md").read_text()
-        self.assertIn("| [Alpha losses](loss-bench.md) | MacBook", glance)
-        self.assertIn("| [Conservation](cons-bench.md) | MacBook", glance)
+        self.assertIn(
+            '<td rowspan="2"><a href="loss-bench.md">Alpha losses</a></td>', glance
+        )
+        self.assertIn(
+            '<td rowspan="2"><a href="cons-bench.md">Conservation</a></td>', glance
+        )
         self.assertIn("best median drift", glance)
-        self.assertEqual(glance.count("| MacBook"), 4)  # 2 benchmarks x 2 machines
+        self.assertEqual(glance.count("<td>MacBook"), 4)  # 2 benchmarks x 2 machines
         self.assertEqual(glance.count("memory-capped"), 1)  # only the capped Mac
 
     def test_biased_gpu_is_not_graded(self) -> None:
@@ -264,8 +300,8 @@ class TestTwoLossBenchmarks(unittest.TestCase):
             (root / "README.md").write_text(marker_page("at-a-glance"))
             run_make_plots(root)
             glance = (root / "README.md").read_text()
-        self.assertIn("| [Alpha losses](untitled.md) |", glance)
-        self.assertIn("| [Upstream losses](titled.md) |", glance)
+        self.assertIn('<a href="untitled.md">Alpha losses</a>', glance)
+        self.assertIn('<a href="titled.md">Upstream losses</a>', glance)
         self.assertEqual(glance.count("markers lost"), 2)
 
 
@@ -273,32 +309,33 @@ class TestPlottingNamedBenchmarks(unittest.TestCase):
     """Plotting some benchmarks keeps the other benchmarks' glance rows."""
 
     def test_other_rows_survive(self) -> None:
-        other = "| [Upstream SAW](upstream-saw.md) | M4 | 46.8× | markers lost +1% |"
-        later = "| [Zeta](zeta.md) | M4 | 2.0× | markers lost +0% |"
+        other = glance_block(
+            "upstream-saw",
+            "Upstream SAW",
+            ("M4", "46.8×", "markers lost +1%"),
+            ("M1 Pro", "30.1×", "markers lost +2%"),
+        )
+        later = glance_block("zeta", "Zeta", ("M4", "2.0×", "markers lost +0%"))
+        stale = glance_block("loss-bench", "Alpha losses", ("stale", "1.0×", "stale"))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             results = root / "results"
             write_loss_run(results / "loss-bench", "m4", created="2026-11-01T10:00Z")
-            (root / "README.md").write_text(
-                "<!-- make_plots:at-a-glance -->\n"
-                f"{mp.GLANCE_HEADER}\n| --- | --- | --- | --- |\n"
-                "| [Alpha losses](loss-bench.md) | stale | 1.0× | stale |\n"
-                f"{other}\n{later}\n<!-- /make_plots:at-a-glance -->\n"
-            )
+            (root / "README.md").write_text(glance_readme(stale, other, later))
             run_make_plots(root, ["loss-bench"])
             glance = (root / "README.md").read_text()
         self.assertNotIn("stale", glance)
-        rows = [line for line in glance.splitlines() if line.startswith("| [")]
-        self.assertEqual(len(rows), 3)
-        self.assertIn("loss-bench.md", rows[0])  # ordered by benchmark name
-        self.assertEqual(rows[1:], [other, later])
+        blocks = mp.GLANCE_BLOCK.findall(glance)
+        self.assertEqual(len(blocks), 3)
+        self.assertIn("loss-bench.md", blocks[0])  # ordered by benchmark name
+        self.assertEqual(blocks[1:], [other, later])
 
 
 class TestPlottingUnplottableBenchmarks(unittest.TestCase):
     """A named benchmark with nothing to plot keeps its glance row; a name
     typed with a trailing slash replaces its row rather than adding one."""
 
-    STALE = "| [Alpha losses](loss-bench.md) | M4 | 1.0× | stale |"
+    STALE = glance_block("loss-bench", "Alpha losses", ("M4", "1.0×", "stale"))
 
     def plot(self, names: list[str], sanity: bool) -> str:
         with tempfile.TemporaryDirectory() as tmp:
@@ -307,11 +344,7 @@ class TestPlottingUnplottableBenchmarks(unittest.TestCase):
             write_loss_run(
                 results / "loss-bench", "m4", created="2026-11-01T10:00Z", sanity=sanity
             )
-            (root / "README.md").write_text(
-                "<!-- make_plots:at-a-glance -->\n"
-                f"{mp.GLANCE_HEADER}\n| --- | --- | --- | --- |\n"
-                f"{self.STALE}\n<!-- /make_plots:at-a-glance -->\n"
-            )
+            (root / "README.md").write_text(glance_readme(self.STALE))
             run_make_plots(root, names)
             return (root / "README.md").read_text()
 
@@ -322,7 +355,7 @@ class TestPlottingUnplottableBenchmarks(unittest.TestCase):
     def test_trailing_slash_replaces_the_row(self) -> None:
         glance = self.plot(["loss-bench/"], sanity=True)
         self.assertNotIn("stale", glance)
-        self.assertEqual(glance.count("(loss-bench.md)"), 1)
+        self.assertEqual(glance.count('href="loss-bench.md"'), 1)
 
 
 class TestIncomparableTimings(unittest.TestCase):
@@ -401,8 +434,9 @@ class TestCollisionBenchmark(unittest.TestCase):
 
     def test_glance_row_reports_the_speed_shift(self) -> None:
         glance = (self.root / "README.md").read_text()
-        self.assertIn("| [Collisional alphas](coll-bench.md) |", glance)
-        m4, m1 = (line for line in glance.splitlines() if "coll-bench" in line)
+        self.assertIn('<a href="coll-bench.md">Collisional alphas</a>', glance)
+        (block,) = mp.GLANCE_BLOCK.findall(glance)
+        m4, m1 = (line for line in block.splitlines() if line.startswith("<tr>"))
         self.assertIn("mean speed at tmax vs CPU", m4)
         self.assertIn("; vs CUDA ", m4)  # and against the reference run
         self.assertIn("(95% CI +", m1)  # the M1's shift of 0.01 v0 is resolved
