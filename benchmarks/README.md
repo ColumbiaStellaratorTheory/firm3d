@@ -172,8 +172,14 @@ No GitHub account? Zip the run folders and send them to the maintainer.
   the legs run, and the input files). A benchmark keeps its name when its
   workload changes: `make_plots.py` plots only the runs whose fingerprint
   matches the config as it is now, and names the stale ones in a warning,
-  so changing a workload means re-running it. It warns, too, when the
-  plotted runs' Metal sources differ. `run_benchmark.py` refuses to run
+  so changing a workload means re-running it. Every run also records the
+  suite's version (`SUITE_VERSION` in `bench_common.py`), raised with any
+  change that could move results or timings (the Metal kernel or wrapper,
+  the tracers, the timed parts of the legs), and only the current
+  version's runs are plotted. The Metal sources' fingerprint, a hash of
+  the kernel and wrapper files, is recorded as well, and `make_plots.py`
+  warns when plotted runs differ in it: the check on a version bump
+  forgotten. `run_benchmark.py` refuses to run
   with any `FIRM3D_METAL_*` debug variable set (`FIRM3D_METAL_FAST_MATH`
   would shift trajectories at roundoff level).
 

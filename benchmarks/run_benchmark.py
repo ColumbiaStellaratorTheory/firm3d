@@ -98,6 +98,7 @@ def main() -> None:
     metal = json.loads((out / "metal.json").read_text())
     record = {
         "benchmark": benchmark,
+        "suite_version": bc.SUITE_VERSION,
         "kind": kinds.kind_of(cfg),
         "run_id": run_id,
         "created": created.isoformat(timespec="seconds"),

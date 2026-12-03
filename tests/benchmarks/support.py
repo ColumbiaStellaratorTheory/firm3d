@@ -160,6 +160,7 @@ def write_run(
     sanity: bool = True,
     fingerprints: dict[str, str] | None = None,
     mpi_ranks: int | None = None,
+    suite_version: int | None = None,
 ) -> Path:
     """Write one run folder; arrays maps .npz file names to their arrays.
 
@@ -172,6 +173,7 @@ def write_run(
     for filename, data in arrays.items():
         np.savez_compressed(folder / filename, **data)
     record = {
+        "suite_version": bc.SUITE_VERSION if suite_version is None else suite_version,
         "created": created,
         "tag": tag,
         "machine": machine,
