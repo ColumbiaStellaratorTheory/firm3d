@@ -4,9 +4,9 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from unittest import mock
 
 
+import kinds
 import make_plots as mp
 from plot_common import Headline
 from tests.benchmarks.support import (
@@ -16,7 +16,9 @@ from tests.benchmarks.support import (
     collisional_final_states,
     final_states,
     machine_record,
+    marker_page,
     rng,
+    run_make_plots,
     write_collision_run,
     write_conservation_run,
     write_loss_run,
@@ -61,6 +63,11 @@ class TestFillPage(unittest.TestCase):
             self.assertEqual(page.read_text(), PAGE)
         self.assertIn("make_plots:physics", err.getvalue())
         self.assertIn("missing.md", err.getvalue())
+
+
+class TestPlotters(unittest.TestCase):
+    def test_every_kind_has_a_plotter(self) -> None:
+        self.assertEqual(set(mp.PLOTTERS), set(kinds.KINDS))
 
 
 class TestWorkloadSubtitle(unittest.TestCase):
@@ -128,14 +135,16 @@ class TestGlanceTable(unittest.TestCase):
 class TestEndToEnd(unittest.TestCase):
     """make_plots.main over synthetic runs of both kinds and two machines."""
 
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        root = Path(self.tmp.name)
-        self.results, self.plots = root / "results", root / "plots"
+    @classmethod
+    def setUpClass(cls) -> None:
+        # the tests only read what it wrote: one make_plots run serves them all
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        cls.results, cls.plots = root / "results", root / "plots"
         m1 = machine_record(
             chip="Apple M1", gpu_cores=7, model_identifier="MacBookAir10,1"
         )
-        loss = self.results / "loss-bench"
+        loss = cls.results / "loss-bench"
         write_loss_run(loss, "m4", created="2026-11-01T10:00:00+00:00")
         biased = final_states(N, TMAX, 0.1)
         biased[N // 10 : N // 10 + 40, 0] = 0.5 * TMAX  # 40 extra GPU losses
@@ -147,7 +156,7 @@ class TestEndToEnd(unittest.TestCase):
             machine=m1,
             gpu_states=biased,
         )
-        cons = self.results / "cons-bench"
+        cons = cls.results / "cons-bench"
         write_conservation_run(cons, "m4", created="2026-11-01T11:00:00+00:00")
         write_conservation_run(  # a Mac whose CPU leg was memory-capped
             cons,
@@ -162,24 +171,13 @@ class TestEndToEnd(unittest.TestCase):
             ("cons-bench.md", ("summary", "agreement")),
             ("README.md", ("at-a-glance",)),
         ):
-            text = "".join(
-                f"<!-- make_plots:{m} -->\n<!-- /make_plots:{m} -->\n" for m in markers
-            )
-            (root / page).write_text(text)
-        self.root = root
-        err, out = io.StringIO(), io.StringIO()
-        with (
-            mock.patch.object(mp, "RESULTS_DIR", self.results),
-            mock.patch.object(mp, "PLOTS_DIR", self.plots),
-            mock.patch.object(mp, "BENCH_DIR", root),
-            contextlib.redirect_stderr(err),
-            contextlib.redirect_stdout(out),
-        ):
-            mp.main([])
-        self.warned = err.getvalue()
+            (root / page).write_text(marker_page(*markers))
+        cls.root = root
+        cls.warned = run_make_plots(root)
 
-    def tearDown(self) -> None:
-        self.tmp.cleanup()
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
 
     def test_writes_every_figure(self) -> None:
         for figure in (
@@ -221,17 +219,8 @@ class TestTwoLossBenchmarks(unittest.TestCase):
             write_loss_run(
                 results / "titled", "m4", created="2026-11-01T11:00:00Z", config=titled
             )
-            (root / "README.md").write_text(
-                "<!-- make_plots:at-a-glance -->\n<!-- /make_plots:at-a-glance -->\n"
-            )
-            with (
-                mock.patch.object(mp, "RESULTS_DIR", results),
-                mock.patch.object(mp, "PLOTS_DIR", root / "plots"),
-                mock.patch.object(mp, "BENCH_DIR", root),
-                contextlib.redirect_stderr(io.StringIO()),
-                contextlib.redirect_stdout(io.StringIO()),
-            ):
-                mp.main([])
+            (root / "README.md").write_text(marker_page("at-a-glance"))
+            run_make_plots(root)
             glance = (root / "README.md").read_text()
         self.assertIn("| [Alpha losses](untitled.md) |", glance)
         self.assertIn("| [Upstream losses](titled.md) |", glance)
@@ -254,14 +243,7 @@ class TestPlottingNamedBenchmarks(unittest.TestCase):
                 "| [Alpha losses](loss-bench.md) | stale | 1.0× | stale |\n"
                 f"{other}\n{later}\n<!-- /make_plots:at-a-glance -->\n"
             )
-            with (
-                mock.patch.object(mp, "RESULTS_DIR", results),
-                mock.patch.object(mp, "PLOTS_DIR", root / "plots"),
-                mock.patch.object(mp, "BENCH_DIR", root),
-                contextlib.redirect_stderr(io.StringIO()),
-                contextlib.redirect_stdout(io.StringIO()),
-            ):
-                mp.main(["loss-bench"])
+            run_make_plots(root, ["loss-bench"])
             glance = (root / "README.md").read_text()
         self.assertNotIn("stale", glance)
         rows = [line for line in glance.splitlines() if line.startswith("| [")]
@@ -288,14 +270,7 @@ class TestPlottingUnplottableBenchmarks(unittest.TestCase):
                 f"{mp.GLANCE_HEADER}\n| --- | --- | --- | --- |\n"
                 f"{self.STALE}\n<!-- /make_plots:at-a-glance -->\n"
             )
-            with (
-                mock.patch.object(mp, "RESULTS_DIR", results),
-                mock.patch.object(mp, "PLOTS_DIR", root / "plots"),
-                mock.patch.object(mp, "BENCH_DIR", root),
-                contextlib.redirect_stderr(io.StringIO()),
-                contextlib.redirect_stdout(io.StringIO()),
-            ):
-                mp.main(names)
+            run_make_plots(root, names)
             return (root / "README.md").read_text()
 
     def test_benchmark_with_no_passing_run_keeps_its_row(self) -> None:
@@ -311,10 +286,12 @@ class TestPlottingUnplottableBenchmarks(unittest.TestCase):
 class TestCollisionBenchmark(unittest.TestCase):
     """A collisional benchmark: its figures, tables, reference, and glance row."""
 
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        root = Path(self.tmp.name)
-        self.plots = root / "plots"
+    @classmethod
+    def setUpClass(cls) -> None:
+        # the tests only read what it wrote: one make_plots run serves them all
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        cls.plots = root / "plots"
         results = root / "results" / "coll-bench"
         write_collision_run(results, "m4", created="2026-12-01T10:00:00Z")
         write_collision_run(  # a GPU that slows the alphas too little
@@ -338,26 +315,14 @@ class TestCollisionBenchmark(unittest.TestCase):
             f"data_dir: {data}\nparticle_data:\n  coll-bench: coll.csv\n"
         )
         markers = ("summary", "distributions", "reference")
-        (root / "coll-bench.md").write_text(
-            "".join(
-                f"<!-- make_plots:{m} -->\n<!-- /make_plots:{m} -->\n" for m in markers
-            )
-        )
-        (root / "README.md").write_text(
-            "<!-- make_plots:at-a-glance -->\n<!-- /make_plots:at-a-glance -->\n"
-        )
-        self.root = root
-        with (
-            mock.patch.object(mp, "RESULTS_DIR", root / "results"),
-            mock.patch.object(mp, "PLOTS_DIR", self.plots),
-            mock.patch.object(mp, "BENCH_DIR", root),
-            contextlib.redirect_stderr(io.StringIO()),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            mp.main([])
+        (root / "coll-bench.md").write_text(marker_page(*markers))
+        (root / "README.md").write_text(marker_page("at-a-glance"))
+        cls.root = root
+        run_make_plots(root)
 
-    def tearDown(self) -> None:
-        self.tmp.cleanup()
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
 
     def test_writes_every_figure(self) -> None:
         for figure in ("scaling.png", "gpu_machines.png", "distributions.png"):

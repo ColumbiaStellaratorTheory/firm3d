@@ -10,13 +10,12 @@ tolerances, and measure p_eta on that exact field, so the two backends are
 held to one yardstick.
 """
 
-import json
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from bench_common import particle
+from bench_common import n_lost, particle, write_json
 from firm3d.field.boozermagneticfield import BoozerSplineField
 from firm3d.field.tracing_helpers import (
     initialize_position_uniform_vol,
@@ -142,19 +141,63 @@ def peta_drift(
     m, n = cfg["helicity"]["m"], cfg["helicity"]["n"]
     species = particle(cfg)
     scale = peta_scale(field, species.charge)
-    drift = np.empty(len(res_tys))
-    for i, ty in enumerate(res_tys):
-        peta = compute_peta(
-            field,
-            np.ascontiguousarray(ty[:, 1:4]),
-            np.ascontiguousarray(ty[:, 4]),
-            species.mass,
-            species.charge,
-            m,
-            n,
-        )
-        drift[i] = np.max(np.abs(peta - peta[0])) / scale
-    return drift
+    if not res_tys:
+        return np.empty(0)
+    # every marker's rows in one call (p_eta is pointwise), then per marker
+    lengths = np.array([len(ty) for ty in res_tys])
+    starts = np.concatenate(([0], np.cumsum(lengths)[:-1]))
+    rows = np.concatenate(res_tys)
+    peta = compute_peta(
+        field,
+        np.ascontiguousarray(rows[:, 1:4]),
+        np.ascontiguousarray(rows[:, 4]),
+        species.mass,
+        species.charge,
+        m,
+        n,
+    )
+    change = np.abs(peta - np.repeat(peta[starts], lengths))
+    return np.maximum.reduceat(change, starts) / scale
+
+
+def record_cell(
+    field: BoozerSplineField,
+    res_tys: list[np.ndarray],
+    cfg: dict[str, Any],
+    cell: dict[str, Any],
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """A (resolution, tolerance) cell's drifts and its results record.
+
+    Parameters
+    ----------
+    field : BoozerSplineField
+        The exact field the traces are measured on.
+    res_tys : list[np.ndarray]
+        The cell's traces, rows (t, s, theta, zeta, vpar).
+    cfg : dict[str, Any]
+        Parsed benchmark config.
+    cell : dict[str, Any]
+        ``resolution``, ``tol``, ``field_build_s`` and ``wall_s``, to which
+        the record adds ``n_lost`` and the ``drift`` summary.
+
+    Returns
+    -------
+    tuple[np.ndarray, dict[str, Any]]
+        (nparticles,) per-marker drift (peta_drift), and the record, which
+        is also printed.
+    """
+    drift = peta_drift(field, res_tys, cfg)
+    record = {
+        **cell,
+        "n_lost": n_lost(res_tys, float(cfg["tracing"]["tmax_s"])),
+        "drift": summarise(drift),
+    }
+    print(
+        f"res {record['resolution']}, tol {record['tol']:g}: "
+        f"{record['wall_s']:.2f} s wall, median drift {record['drift']['p50']:.2e}",
+        flush=True,
+    )
+    return drift, record
 
 
 def summarise(drift: np.ndarray) -> dict[str, float]:
@@ -189,7 +232,5 @@ def write_results(
     peta0 : np.ndarray
         (nparticles,) float64 initial p_eta of the markers (initial_peta).
     """
-    with open(path, "w") as f:
-        json.dump(results, f, indent=2)
-        f.write("\n")  # the repo's end-of-file-fixer hook would rewrite it
+    write_json(path, results)
     np.savez_compressed(drift_path(path), drift=drift.astype(np.float32), peta0=peta0)

@@ -16,8 +16,8 @@ physics comparison), and its own printed summary.
 """
 
 import math
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 Results = dict[str, Any]
@@ -41,12 +41,17 @@ SANITY_SPEED_SHIFT = 0.01
 
 @dataclass(frozen=True)
 class Kind:
-    """The leg scripts, sanity check, and summary of one kind of benchmark."""
+    """The leg scripts, sanity check, and summary of one kind of benchmark,
+    and the config sections its legs read."""
 
     cpu_script: str
     metal_script: str
     sanity_check: Callable[[Results, Results], Results]
     summary: Callable[[Results, Results], list[str]]
+    # the plain config sections and their exact keys (bench_common.check_sections)
+    sections: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    # whether its config needs a backgrounds section (bench_common.Backgrounds)
+    needs_backgrounds: bool = False
     # environment for the MPI ranks, passed as mpiexec -x NAME=VALUE
     mpi_env: tuple[str, ...] = ()
 
@@ -54,6 +59,20 @@ class Kind:
 def kind_of(cfg: dict[str, Any]) -> str:
     """The config's kind; configs from before kinds existed are loss ones."""
     return cfg.get("kind", "loss")
+
+
+def kind(cfg: dict[str, Any]) -> Kind:
+    """The config's Kind.
+
+    Raises
+    ------
+    ValueError
+        If the config names a kind not in KINDS.
+    """
+    name = kind_of(cfg)
+    if name not in KINDS:
+        raise ValueError(f"kind {name!r} is not one of {', '.join(KINDS)}")
+    return KINDS[name]
 
 
 def loss_sanity(cpu: Results, metal: Results) -> Results:
@@ -192,15 +211,30 @@ def collisions_summary(cpu: Results, metal: Results) -> list[str]:
     return lines
 
 
+# the sections of the fusion-birth kinds (loss and collisions)
+ALPHA_SECTIONS = {
+    "tracing": frozenset({"tmax_s", "tol"}),
+    "validation": frozenset({"nparticles", "tmax_s", "tmin_s"}),
+    "interpolation": frozenset({"degree", "resolution"}),
+}
+
 KINDS = {
     "loss": Kind(
-        "bench_cpu_scaling.py", "bench_metal_gpu.py", loss_sanity, loss_summary
+        "bench_cpu_scaling.py",
+        "bench_metal_gpu.py",
+        loss_sanity,
+        loss_summary,
+        sections=ALPHA_SECTIONS,
     ),
     "conservation": Kind(
         "bench_cpu_conservation.py",
         "bench_metal_conservation.py",
         conservation_sanity,
         conservation_summary,
+        sections={
+            "tracing": frozenset({"tmax_s", "dt_save_s"}),
+            "interpolation": frozenset({"degree"}),
+        },
         # one maths thread per rank: the field builds otherwise oversubscribe
         # the cores, doubling build time and per-rank memory
         mpi_env=("VECLIB_MAXIMUM_THREADS=1", "OMP_NUM_THREADS=1"),
@@ -210,5 +244,10 @@ KINDS = {
         "bench_metal_collisions.py",
         collisions_sanity,
         collisions_summary,
+        sections={
+            **ALPHA_SECTIONS,
+            "tracing": ALPHA_SECTIONS["tracing"] | {"rng_seed"},
+        },
+        needs_backgrounds=True,
     ),
 }

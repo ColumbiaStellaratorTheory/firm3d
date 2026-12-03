@@ -85,27 +85,17 @@ def main(config_path: Path, out_path: Path) -> None:
         cfield = CatapultBoozerField(spline, res, res, res, precision="single")
         build_s = time.time() - t0
         # warm up: first use compiles the Metal pipelines for this table
-        trace(cfield, points[:8], vpar[:8], 1e-7, 1e-7, tols[0], species)
+        w, t_w = bc.WARMUP_PARTICLES, bc.WARMUP_TMAX_S
+        trace(cfield, points[:w], vpar[:w], t_w, t_w, tols[0], species)
         for j, tol in enumerate(tols):
             t0 = time.time()
             res_tys = trace(cfield, points, vpar, tmax, dt_save, tol, species)
             wall = time.time() - t0
-            drift[i, j] = cc.peta_drift(spline, res_tys, cfg)
-            cells.append(
-                {
-                    "resolution": res,
-                    "tol": tol,
-                    "field_build_s": build_s,
-                    "wall_s": wall,
-                    "n_lost": bc.n_lost(res_tys, tmax),
-                    "drift": cc.summarise(drift[i, j]),
-                }
+            cell = {"resolution": res, "tol": tol, "field_build_s": build_s}
+            drift[i, j], record = cc.record_cell(
+                spline, res_tys, cfg, {**cell, "wall_s": wall}
             )
-            print(
-                f"res {res}, tol {tol:g}: {wall:.2f} s wall, "
-                f"median drift {cells[-1]['drift']['p50']:.2e}",
-                flush=True,
-            )
+            cells.append(record)
         del cfield
     results["cells"] = cells
     cc.write_results(

@@ -1,11 +1,14 @@
-"""Shared pieces of the CPU and Metal scaling benchmarks.
+"""Shared pieces of the CPU and Metal benchmark legs.
 
-Field setup and fusion-birth sampling, identical between the two scripts so
-that both tracers integrate the same markers in the same field.
+Config loading and validation, field setup, and fusion-birth sampling,
+identical between the legs so that both tracers integrate the same markers
+in the same field, and the loss legs' workload driver and results files.
 """
 
 import json
 import math
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,6 +16,7 @@ from typing import Any
 import numpy as np
 from ruamel.yaml import YAML
 
+import kinds
 from firm3d.field.boozermagneticfield import (
     BoozerRadialInterpolant,
     InterpolatedBoozerField,
@@ -24,6 +28,7 @@ from firm3d.field.tracing_helpers import (
     initialize_velocity_uniform,
 )
 from firm3d.saw.ae3d import AE3DEigenvector
+from firm3d.trajectory_helpers import compute_loss_fraction
 from firm3d.util.functions import sigmav
 
 
@@ -91,7 +96,7 @@ def snap_survivor_times_inplace(res_tys: list[np.ndarray], tmax: float) -> None:
         Requested tracing time [s].
     """
     for ty in res_tys:
-        if ty[-1, 0] >= tmax * (1.0 - TMAX_REL_TOL):
+        if not lost_mask(ty[-1, 0], tmax):
             ty[-1, 0] = tmax
 
 
@@ -144,6 +149,19 @@ def gpu_table_from(cfg: dict[str, Any]) -> str:
             f"gpu_table_from: {source!r} is not one of {', '.join(GPU_TABLE_SOURCES)}"
         )
     return source
+
+
+def gpu_table_source(
+    cfg: dict[str, Any], bri: BoozerRadialInterpolant, field: InterpolatedBoozerField
+) -> BoozerRadialInterpolant | InterpolatedBoozerField:
+    """The object a Metal leg tabulates, as the config's gpu_table_from says."""
+    return field if gpu_table_from(cfg) == "interpolated_field" else bri
+
+
+# markers and tracing time [s] of each Metal leg's warm-up trace, which
+# compiles the Metal pipelines before anything is timed
+WARMUP_PARTICLES = 8
+WARMUP_TMAX_S = 1e-7
 
 
 def build_field(
@@ -296,12 +314,43 @@ def sample_ensemble(
     population = sampling.population
     if population is None or nparticles > population:
         raise ValueError(f"{nparticles} particles from a population of {population}")
+    points, vpar = global_seed_population(field, population, seed, velocity)
+    # copies: a tracer may modify its inputs, which would alter the population
+    return points[:nparticles].copy(), vpar[:nparticles].copy()
+
+
+# the last population drawn, as (field, (population, seed, velocity), arrays):
+# a leg samples one population for every ensemble, and each draw costs
+# seconds; the field is held so that its identity cannot be reused
+_last_population: tuple[Any, tuple, tuple[np.ndarray, np.ndarray]] | None = None
+
+
+def global_seed_population(
+    field: InterpolatedBoozerField, population: int, seed: int, velocity: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """The global_seed scheme's population, drawn once per process.
+
+    Returns
+    -------
+    tuple[np.ndarray, np.ndarray]
+        (population, 3) positions and (population,) parallel speeds, as
+        upstream's examples draw them from numpy's global generator.
+    """
+    global _last_population
+    key = (population, seed, velocity)
+    if (
+        _last_population is not None
+        and _last_population[0] is field
+        and _last_population[1] == key
+    ):
+        return _last_population[2]
     np.random.seed(seed)  # the legacy global generator, as the examples use
     points = initialize_position_profile(field, population, reactivity)
     if points is None:  # only a non-root rank given a communicator gets None
         raise RuntimeError(f"sampling {population} positions returned nothing")
     vpar = np.random.uniform(-velocity, velocity, (population,))
-    return points[:nparticles], vpar[:nparticles]
+    _last_population = (field, key, (points, vpar))
+    return points, vpar
 
 
 PERTURBATION_KEYS = {"ae3d_file", "max_dB_normal_by_B0", "minor_radius_m"}
@@ -501,28 +550,11 @@ class Backgrounds:
         ]
 
 
-# Each kind's plain sections and their exact keys, checked before any leg
-# runs so that a misspelt or missing key fails at load, not mid-run
-SECTION_KEYS = {
-    "loss": {
-        "tracing": {"tmax_s", "tol"},
-        "validation": {"nparticles", "tmax_s", "tmin_s"},
-        "interpolation": {"degree", "resolution"},
-    },
-    "collisions": {
-        "tracing": {"tmax_s", "tol", "rng_seed"},
-        "validation": {"nparticles", "tmax_s", "tmin_s"},
-        "interpolation": {"degree", "resolution"},
-    },
-    "conservation": {
-        "tracing": {"tmax_s", "dt_save_s"},
-        "interpolation": {"degree"},
-    },
-}
-
-
 def check_sections(cfg: dict[str, Any]) -> None:
     """Fail unless each of the kind's plain sections has exactly its keys.
+
+    Each kind's sections are in kinds.KINDS; checking them before any leg
+    runs makes a misspelt or missing key fail at load, not mid-run.
 
     Raises
     ------
@@ -530,16 +562,13 @@ def check_sections(cfg: dict[str, Any]) -> None:
         On an unknown kind, or a section missing, empty, or with missing or
         unknown keys.
     """
-    kind = cfg.get("kind", "loss")  # as kinds.kind_of, which imports this module
-    if kind not in SECTION_KEYS:
-        raise ValueError(f"kind {kind!r} is not one of {', '.join(SECTION_KEYS)}")
-    for name, keys in SECTION_KEYS[kind].items():
+    for name, keys in kinds.kind(cfg).sections.items():
         section = cfg.get(name)
         if not isinstance(section, dict) or set(section) != keys:
             found = sorted(section) if isinstance(section, dict) else section
             raise ValueError(
-                f"a {kind} config's {name} section needs exactly the keys "
-                f"{sorted(keys)}, got {found!r}"
+                f"a {kinds.kind_of(cfg)} config's {name} section needs exactly "
+                f"the keys {sorted(keys)}, got {found!r}"
             )
 
 
@@ -563,7 +592,7 @@ def validate_workload(cfg: dict[str, Any]) -> None:
     if "tol" in cfg["tracing"]:
         for backend in TOL_BACKENDS:
             tracing_tol(cfg, backend)
-    if cfg.get("kind") == "collisions" or "backgrounds" in cfg:
+    if kinds.kind(cfg).needs_backgrounds or "backgrounds" in cfg:
         Backgrounds.from_config(cfg)
     if no_k(cfg) and enforce_vacuum(cfg):
         raise ValueError("no_K: true needs enforce_vacuum: false")
@@ -678,6 +707,88 @@ def n_lost(res_tys: list[np.ndarray], tmax: float) -> int:
     return int(np.sum(lost_mask(np.array([ty[-1, 0] for ty in res_tys]), tmax)))
 
 
+# (points, vpar, tmax) -> per-particle trajectories, column 0 time [s]
+LossTracer = Callable[[np.ndarray, np.ndarray, float], list[np.ndarray]]
+# nparticles -> the benchmark's first nparticles: (n, 3) positions, (n,) vpar
+Sampler = Callable[[int], tuple[np.ndarray, np.ndarray]]
+
+
+def run_loss_workloads(
+    cfg: dict[str, Any],
+    trace: LossTracer,
+    sample: Sampler,
+    results: dict[str, Any],
+    verbose: bool,
+) -> np.ndarray:
+    """Trace a loss benchmark's scaling and validation ensembles.
+
+    Both loss legs trace the same ensembles in the same order: the scaling
+    ensembles, timed, then the validation ensemble, whose loss-fraction curve
+    and final states are filed. Only the tracer differs between the legs.
+
+    Parameters
+    ----------
+    cfg : dict[str, Any]
+        Parsed benchmark config.
+    trace : LossTracer
+        The leg's tracer.
+    sample : Sampler
+        The benchmark's ensembles.
+    results : dict[str, Any]
+        Gains ``scaling`` (wall time and losses per ensemble) and
+        ``validation`` (wall time, losses, and the loss-fraction curve).
+    verbose : bool
+        Print progress (rank 0 of an MPI leg).
+
+    Returns
+    -------
+    np.ndarray
+        (nparticles, ncols) final rows of the validation ensemble's
+        trajectories, survivors' times snapped onto tmax.
+    """
+    tmax = float(cfg["tracing"]["tmax_s"])
+    scaling = []
+    for n in cfg["scaling_nparticles"]:
+        points, vpar = sample(int(n))
+        t0 = time.time()
+        res_tys = trace(points, vpar, tmax)
+        wall = time.time() - t0
+        snap_survivor_times_inplace(res_tys, tmax)
+        lost = n_lost(res_tys, tmax)
+        scaling.append(
+            {"nparticles": int(n), "tmax_s": tmax, "wall_s": wall, "n_lost": lost}
+        )
+        if verbose:
+            print(f"n={n}: {wall:.2f} s wall, {lost} lost", flush=True)
+    results["scaling"] = scaling
+
+    val = cfg["validation"]
+    n_val, tmax_val = int(val["nparticles"]), float(val["tmax_s"])
+    points, vpar = sample(n_val)
+    t0 = time.time()
+    res_tys = trace(points, vpar, tmax_val)
+    wall = time.time() - t0
+    snap_survivor_times_inplace(res_tys, tmax_val)
+    times, loss_frac = compute_loss_fraction(
+        res_tys, tmin=float(val["tmin_s"]), tmax=tmax_val
+    )
+    results["validation"] = {
+        "nparticles": n_val,
+        "tmax_s": tmax_val,
+        "wall_s": wall,
+        "n_lost": n_lost(res_tys, tmax_val),
+        "loss_times_s": times.tolist(),
+        "loss_fraction": loss_frac.tolist(),
+    }
+    if verbose:
+        print(
+            f"validation n={n_val}, tmax={tmax_val:g}: {wall:.2f} s wall, "
+            f"final loss fraction {loss_frac[-1]:.4f}",
+            flush=True,
+        )
+    return np.array([ty[-1, :] for ty in res_tys])
+
+
 def final_states_path(results_path: Path) -> Path:
     """Where the final states belonging to a results JSON are stored."""
     return results_path.with_name(f"{results_path.stem}_final_states.npz")
@@ -702,7 +813,12 @@ def write_results(
         (nparticles, 5) float64 final (t, s, theta, zeta, vpar) of the
         validation ensemble; collisional benchmarks append the speed v.
     """
+    write_json(path, results)
+    np.savez_compressed(final_states_path(path), final_states=final_states)
+
+
+def write_json(path: Path, results: dict[str, Any]) -> None:
+    """Write a leg's results as indented JSON, ending in a newline."""
     with open(path, "w") as f:
         json.dump(results, f, indent=2)
         f.write("\n")  # the repo's end-of-file-fixer hook would rewrite it
-    np.savez_compressed(final_states_path(path), final_states=final_states)

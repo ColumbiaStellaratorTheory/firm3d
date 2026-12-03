@@ -21,9 +21,9 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.stats import wilcoxon
 
 import bench_conservation_common as cc
+import physics_check as phys
 from plot_common import (
     ALPHA,
     C_CPU,
@@ -35,6 +35,7 @@ from plot_common import (
     Series,
     Tables,
     add_legend,
+    tol_text,
     headline,
     style_axis,
 )
@@ -276,14 +277,8 @@ def compare_drifts(a: np.ndarray, b: np.ndarray) -> str:
     if np.array_equal(a, b):
         return "identical"
     both = (a > 0) & (b > 0)
-    log_ratio = np.log(b[both] / a[both])
-    shifted = log_ratio[log_ratio != 0.0]
-    p = 1.0
-    if shifted.size:
-        result = wilcoxon(shifted)
-        # scipy's stubs do not declare the result's pvalue attribute
-        p = float(result.pvalue)  # pyright: ignore[reportAttributeAccessIssue]
-    return f"median ratio ×{np.exp(np.median(log_ratio)):.3f}, p {p:.2g}"
+    ratio, p = phys.median_ratio(a[both], b[both])
+    return f"median ratio ×{ratio:.3f}, p {p:.2g}"
 
 
 def cpu_ranks(run: Run) -> str:
@@ -317,8 +312,7 @@ def fastest_reaching(
 
 def cell_name(cell: dict[str, Any]) -> str:
     """Short name of a cell, e.g. "64³, tol 1e-8"."""
-    tol = f"{cell['tol']:g}".replace("e-0", "e-")
-    return f"{cell['resolution']}³, tol {tol}"
+    return f"{cell['resolution']}³, tol {tol_text(cell['tol'])}"
 
 
 def workload(cfg: dict[str, Any]) -> str:

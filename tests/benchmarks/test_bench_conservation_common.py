@@ -62,6 +62,29 @@ class TestPetaDrift(unittest.TestCase):
         self.assertGreater(drift, 0.0)
         self.assertAlmostEqual(drift, expected, delta=1e-12 * expected)
 
+    def test_markers_of_different_lengths_are_measured_apart(self) -> None:
+        # one batched p_eta call for all markers: each marker's drift must be
+        # what it would be alone, bit for bit
+        field = analytic_field()
+        rng = np.random.default_rng(7)
+        traces = []
+        for length in (1, 4, 2, 7):
+            rows = np.column_stack(
+                (
+                    np.arange(length) * 1e-5,
+                    rng.uniform(0.1, 0.9, length),
+                    rng.uniform(0, 2 * np.pi, (length, 2)),
+                    rng.uniform(-1e6, 1e6, length),
+                )
+            )
+            traces.append(rows)
+        alone = [cc.peta_drift(field, [t], CFG)[0] for t in traces]
+        np.testing.assert_array_equal(cc.peta_drift(field, traces, CFG), alone)
+        self.assertEqual(alone[0], 0.0)  # a single row has not drifted
+
+    def test_no_markers_no_drifts(self) -> None:
+        self.assertEqual(len(cc.peta_drift(analytic_field(), [], CFG)), 0)
+
     def test_scale_is_charge_times_edge_flux(self) -> None:
         self.assertEqual(cc.peta_scale(field_with_psi0(-2.0), 3.0), 6.0)
 

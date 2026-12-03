@@ -6,13 +6,17 @@ come from config.yaml; every trace of one benchmark follows the same
 markers, as real runs do.
 """
 
+import contextlib
+import io
 import json
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import numpy as np
 from ruamel.yaml import YAML
 
+import bench_common as bc
 import collision_stats as cs
 
 CONFIG = YAML(typ="safe").load((Path(__file__).parent / "config.yaml").read_text())
@@ -88,7 +92,7 @@ def final_states(
 
 def loss_results(states: np.ndarray, wall_scale: float) -> dict[str, Any]:
     """cpu.json / metal.json of a loss run with these validation final states."""
-    lost = states[:, 0] < TMAX * (1 - 1e-6)
+    lost = bc.lost_mask(states[:, 0], TMAX)
     times = np.logspace(-5, np.log10(TMAX), 50)
     fraction = [float(np.sum(states[lost, 0] < t)) / len(states) for t in times]
     return {
@@ -312,3 +316,31 @@ def write_conservation_run(
         },
         mpi_ranks=mpi_ranks,
     )
+
+
+def marker_page(*names: str) -> str:
+    """A page holding only empty make_plots marker pairs, one per name."""
+    return "".join(
+        f"<!-- make_plots:{n} -->\n<!-- /make_plots:{n} -->\n" for n in names
+    )
+
+
+def run_make_plots(root: Path, names: list[str] | None = None) -> str:
+    """make_plots.main over a benchmarks directory laid out under root.
+
+    root holds results/ (the runs), the pages, and gets plots/; names are
+    main's arguments (none: every benchmark). Returns what it warned
+    (stderr); its printed tables are discarded.
+    """
+    import make_plots as mp  # matplotlib: only the plotting tests need it
+
+    err = io.StringIO()
+    with (
+        mock.patch.object(mp, "RESULTS_DIR", root / "results"),
+        mock.patch.object(mp, "PLOTS_DIR", root / "plots"),
+        mock.patch.object(mp, "BENCH_DIR", root),
+        contextlib.redirect_stderr(err),
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        mp.main(names or [])
+    return err.getvalue()

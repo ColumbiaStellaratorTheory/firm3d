@@ -168,7 +168,7 @@ def load_traces(ref: Reference, benchmark: str, n: int) -> ReferenceTraces | Non
         )
     return ReferenceTraces(
         path=path,
-        sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+        sha256=sha256_of(path),
         starts=rows[:, [columns[c] for c in START_COLUMNS]],
         traces={
             name: rows[:, [columns[c] for c in names]]
@@ -220,10 +220,26 @@ def table(
         rows.append(f"| {label} | {' | '.join(cells)} |")
     floor = phys.describe(phys.compare(double, single, tmax))
     n = len(double)
-    notes = [
-        f"{lab} double vs {lab} single, the same {n:,} particles: {floor}.",
+    floor_note = f"{lab} double vs {lab} single, the same {n:,} particles: {floor}."
+    return "\n\n".join(
+        [
+            "\n".join(rows),
+            "\n".join(wrap(floor_note, PROSE_WIDTH, break_on_hyphens=False)),
+            reference_note(ref, data, n),
+        ]
+    )
+
+
+def reference_note(ref: Reference, data: "ReferenceTraces", n: int) -> str:
+    """The note under a reference comparison naming the run's file, wrapped."""
+    note = (
         f"Reference: the first {n:,} particles of `{data.path.name}` "
-        f"(sha256 `{data.sha256[:12]}`), {ref.description}.",
-    ]
-    wrapped = [wrap(note, PROSE_WIDTH, break_on_hyphens=False) for note in notes]
-    return "\n\n".join(["\n".join(rows), *("\n".join(lines) for lines in wrapped)])
+        f"(sha256 `{data.sha256[:12]}`), {ref.description}."
+    )
+    return "\n".join(wrap(note, PROSE_WIDTH, break_on_hyphens=False))
+
+
+def sha256_of(path: Path) -> str:
+    """Hex SHA-256 of a file, streamed rather than read whole."""
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()

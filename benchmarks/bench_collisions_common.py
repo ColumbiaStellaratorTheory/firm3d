@@ -28,8 +28,7 @@ def snap_survivor_times(final: np.ndarray, tmax: float) -> np.ndarray:
     states rather than per-particle trajectories.
     """
     snapped = final.copy()
-    survived = snapped[:, 0] >= tmax * (1.0 - bc.TMAX_REL_TOL)
-    snapped[survived, 0] = tmax
+    snapped[~bc.lost_mask(snapped[:, 0], tmax), 0] = tmax
     return snapped
 
 

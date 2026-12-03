@@ -64,7 +64,7 @@ def main() -> None:
     args = parse_args()
     config_path = Path(args.config).resolve()
     cfg = bc.load_config(config_path)
-    kind = kinds.KINDS[kinds.kind_of(cfg)]
+    kind = kinds.kind(cfg)
     bc.validate_workload(cfg)  # a bad option fails now, not after the CPU leg
     at_launch = preflight(args.allow_dirty)
     # the code and inputs the run starts from; edits made while it runs must

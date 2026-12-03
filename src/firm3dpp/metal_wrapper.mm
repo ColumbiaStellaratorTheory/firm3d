@@ -468,6 +468,46 @@ void fill_grid(TraceParams& params, const double* x1, const double* x2,
     params.n_x3 = ((int)x3[2] - 1) / 3;
 }
 
+// The parameters every kernel reads: the grid, the species, the particle
+// count and the right-hand side. Boozer callers add the flux (set_flux),
+// tracing ones the tolerance (set_tolerance); the rest stays zero.
+TraceParams make_params(const double* x1, const double* x2, const double* x3,
+                        double m, double q, double v_total, int nparticles,
+                        int rhs_id) {
+    TraceParams params = {};
+    fill_grid(params, x1, x2, x3);
+    params.mass = (float)m;
+    params.charge = (float)q;
+    params.v_total = (float)v_total;
+    params.nparticles = nparticles;
+    params.rhs_id = rhs_id;
+    return params;
+}
+
+// The Boozer kernels' flux: psi0 and 1/(psi0 q), in double as CUDA does.
+void set_flux(TraceParams& params, double psi0, double q) {
+    params.psi0 = (float)psi0;
+    params.inv_psi0_charge = (float)(1.0 / (psi0 * q));
+}
+
+// A trace's tolerance (atol = rtol), atol rescaled for v_par as in CUDA.
+void set_tolerance(TraceParams& params, double tol) {
+    params.atol = (float)tol;
+    params.rtol = (float)tol;
+    params.rescale_abstol = 1;
+}
+
+// A float32 copy of a double array, as the kernels read it.
+py::array_t<float> to_float(py::array_t<double>& x) {
+    py::array_t<float> out(x.size());
+    const double* in = x.data();
+    float* o = out.mutable_data();
+    for (py::ssize_t i = 0; i < x.size(); ++i) {
+        o[i] = (float)in[i];
+    }
+    return out;
+}
+
 template <typename T>
 T* array_ptr(py::array_t<T>& x) {
     return static_cast<T*>(x.request().ptr);
@@ -775,18 +815,11 @@ vector<float> boozer_gpu_tracing<float>(py::array_t<float> quad_pts,
                                         py::array_t<float> dt_in,
                                         py::array_t<float> mu_in, double psi0,
                                         int nparticles, bool vacuum) {
-    TraceParams params = {};
-    fill_grid(params, array_ptr(srange), array_ptr(trange), array_ptr(zrange));
-    params.mass = (float)m;
-    params.charge = (float)q;
-    params.atol = (float)tol;
-    params.rtol = (float)tol;
-    params.v_total = (float)vtotal;
-    params.psi0 = (float)psi0;
-    params.inv_psi0_charge = (float)(1.0 / (psi0 * q));
-    params.nparticles = nparticles;
-    params.rhs_id = vacuum ? RHS_BOOZER_VACUUM : RHS_BOOZER;
-    params.rescale_abstol = 1;
+    TraceParams params =
+        make_params(array_ptr(srange), array_ptr(trange), array_ptr(zrange), m, q,
+                    vtotal, nparticles, vacuum ? RHS_BOOZER_VACUUM : RHS_BOOZER);
+    set_flux(params, psi0, q);
+    set_tolerance(params, tol);
     return trace_on_gpu(quad_pts, params, stz_init, vtang, tmax, dt_in, mu_in,
                         nparticles);
 }
@@ -804,18 +837,11 @@ vector<double> boozer_collision_gpu_tracing(
     py::array_t<double> dt_in, double psi0, int nparticles,
     const vector<ThermalBackground>& backgrounds, bool vacuum,
     unsigned long long rng_seed) {
-    TraceParams params = {};
-    fill_grid(params, array_ptr(srange), array_ptr(trange), array_ptr(zrange));
-    params.mass = (float)m;
-    params.charge = (float)q;
-    params.atol = (float)tol;
-    params.rtol = (float)tol;
-    params.v_total = (float)vtotal;
-    params.psi0 = (float)psi0;
-    params.inv_psi0_charge = (float)(1.0 / (psi0 * q));
-    params.nparticles = nparticles;
-    params.rhs_id = vacuum ? RHS_BOOZER_VACUUM : RHS_BOOZER;
-    params.rescale_abstol = 1;
+    TraceParams params =
+        make_params(array_ptr(srange), array_ptr(trange), array_ptr(zrange), m, q,
+                    vtotal, nparticles, vacuum ? RHS_BOOZER_VACUUM : RHS_BOOZER);
+    set_flux(params, psi0, q);
+    set_tolerance(params, tol);
     vector<float> coll = pack_backgrounds(params, "boozer_collision_gpu_tracing",
                                           backgrounds, m, q, rng_seed);
 
@@ -826,18 +852,9 @@ vector<double> boozer_collision_gpu_tracing(
             "boozer_collision_gpu_tracing: stz_init needs 3 values per particle, "
             "vtang, tmax and dt_in one each");
     }
-    py::array_t<float> stz_f(3*n), vtang_f(n), dt_f(n), mu_f(n);
-    const double* stz_d = array_ptr(stz_init);
-    const double* vtang_d = array_ptr(vtang);
-    const double* dt_d = array_ptr(dt_in);
-    for (size_t i = 0; i < 3*n; ++i) {
-        array_ptr(stz_f)[i] = (float)stz_d[i];
-    }
-    for (size_t i = 0; i < n; ++i) {
-        array_ptr(vtang_f)[i] = (float)vtang_d[i];
-        array_ptr(dt_f)[i] = (float)dt_d[i];
-        array_ptr(mu_f)[i] = -1.0f; // sentinel: derive mu from vtotal
-    }
+    py::array_t<float> stz_f = to_float(stz_init), vtang_f = to_float(vtang),
+                       dt_f = to_float(dt_in), mu_f(n);
+    std::fill_n(mu_f.mutable_data(), n, -1.0f); // sentinel: derive mu from vtotal
     vector<float> out = trace_on_gpu(quad_pts, params, stz_f, vtang_f, tmax, dt_f, mu_f,
                                      nparticles, NO_WAVES, coll);
     return vector<double>(out.begin(), out.end());
@@ -933,19 +950,12 @@ static vector<float> saw_tracing(const char* name, int rhs_id,
                                  py::array_t<double>& tmax, double tol,
                                  py::array_t<float>& dt_in, py::array_t<float>& mu_in,
                                  double psi0, int nparticles) {
-    TraceParams params = {};
-    fill_grid(params, array_ptr(srange), array_ptr(trange), array_ptr(zrange));
-    params.mass = (float)m;
-    params.charge = (float)q;
-    params.atol = (float)tol;
-    params.rtol = (float)tol;
-    params.v_total = (float)vtotal;
-    params.psi0 = (float)psi0;
+    TraceParams params = make_params(array_ptr(srange), array_ptr(trange),
+                                     array_ptr(zrange), m, q, vtotal, nparticles,
+                                     rhs_id);
+    set_flux(params, psi0, q);
     params.inv_psi0 = (float)(1.0 / psi0);
-    params.inv_psi0_charge = (float)(1.0 / (psi0 * q));
-    params.nparticles = nparticles;
-    params.rhs_id = rhs_id;
-    params.rescale_abstol = 1;
+    set_tolerance(params, tol);
     vector<float> waves = pack_waves(params, name, saw_omega, saw_srange, saw_m, saw_n,
                                      saw_phihats, saw_nharmonics);
     return trace_on_gpu(quad_pts, params, stz_init, vtang, tmax, dt_in, mu_in,
@@ -1010,16 +1020,10 @@ vector<float> cartesian_gpu_tracing<float>(py::array_t<float> quad_pts,
                                            py::array_t<float> dt_in,
                                            py::array_t<float> mu_in,
                                            int nparticles) {
-    TraceParams params = {};
-    fill_grid(params, array_ptr(rrange), array_ptr(phirange), array_ptr(zrange));
-    params.mass = (float)m;
-    params.charge = (float)q;
-    params.atol = (float)tol;
-    params.rtol = (float)tol;
-    params.v_total = (float)vtotal;
-    params.nparticles = nparticles;
-    params.rhs_id = RHS_CARTESIAN_VACUUM;
-    params.rescale_abstol = 1;
+    TraceParams params =
+        make_params(array_ptr(rrange), array_ptr(phirange), array_ptr(zrange), m, q,
+                    vtotal, nparticles, RHS_CARTESIAN_VACUUM);
+    set_tolerance(params, tol);
     return trace_on_gpu(quad_pts, params, xyz_init, vtang, tmax, dt_in, mu_in,
                         nparticles);
 }
@@ -1084,11 +1088,9 @@ py::array_t<float> test_gpu_interpolation<float>(py::array_t<float> quad_pts,
             loc_arr[3*i + 1] = x2;
         }
 
-        TraceParams params = {};
-        fill_grid(params, array_ptr(x1_range), array_ptr(x2_range),
-                  array_ptr(x3_range));
-        params.nparticles = n_points;
-        params.rhs_id = rhs_id;
+        TraceParams params = make_params(array_ptr(x1_range), array_ptr(x2_range),
+                                         array_ptr(x3_range), 0.0, 0.0, 0.0, n_points,
+                                         rhs_id);
 
         id<MTLBuffer> quad_b = table_buffer(ctx.device, quad_pts, params);
         id<MTLBuffer> loc_b = make_buffer(ctx.device, 3*(size_t)n_points*sizeof(float),
@@ -1192,16 +1194,10 @@ py::array_t<float> test_derivatives_boozer<float>(py::array_t<float> quad_pts,
                                                   double v_total, double m, double q,
                                                   double psi0, int n_points,
                                                   bool vacuum) {
-    TraceParams params = {};
-    fill_grid(params, array_ptr(x1_range), array_ptr(x2_range),
-              array_ptr(x3_range));
-    params.mass = (float)m;
-    params.charge = (float)q;
-    params.v_total = (float)v_total;
-    params.psi0 = (float)psi0;
-    params.inv_psi0_charge = (float)(1.0 / (psi0 * q));
-    params.nparticles = n_points;
-    params.rhs_id = vacuum ? RHS_BOOZER_VACUUM : RHS_BOOZER;
+    TraceParams params =
+        make_params(array_ptr(x1_range), array_ptr(x2_range), array_ptr(x3_range), m,
+                    q, v_total, n_points, vacuum ? RHS_BOOZER_VACUUM : RHS_BOOZER);
+    set_flux(params, psi0, q);
     return derivatives_on_gpu(quad_pts, params, loc, vpar, n_points);
 }
 
@@ -1214,14 +1210,9 @@ py::array_t<float> test_derivatives_cartesian<float>(py::array_t<float> quad_pts
                                                     py::array_t<float> vpar,
                                                     double v_total, double m,
                                                     double q, int n_points) {
-    TraceParams params = {};
-    fill_grid(params, array_ptr(x1_range), array_ptr(x2_range),
-              array_ptr(x3_range));
-    params.mass = (float)m;
-    params.charge = (float)q;
-    params.v_total = (float)v_total;
-    params.nparticles = n_points;
-    params.rhs_id = RHS_CARTESIAN_VACUUM;
+    TraceParams params =
+        make_params(array_ptr(x1_range), array_ptr(x2_range), array_ptr(x3_range), m,
+                    q, v_total, n_points, RHS_CARTESIAN_VACUUM);
     return derivatives_on_gpu(quad_pts, params, loc, vpar, n_points);
 }
 
@@ -1261,16 +1252,11 @@ static py::array_t<float> saw_derivatives(
     if (time.size() < n_points) {
         throw std::runtime_error(std::string(name) + ": time needs one entry per point");
     }
-    TraceParams params = {};
-    fill_grid(params, array_ptr(x1_range), array_ptr(x2_range), array_ptr(x3_range));
-    params.mass = (float)m;
-    params.charge = (float)q;
-    params.v_total = (float)v_total;
-    params.psi0 = (float)psi0;
+    TraceParams params = make_params(array_ptr(x1_range), array_ptr(x2_range),
+                                     array_ptr(x3_range), m, q, v_total, n_points,
+                                     rhs_id);
+    set_flux(params, psi0, q);
     params.inv_psi0 = (float)(1.0 / psi0);
-    params.inv_psi0_charge = (float)(1.0 / (psi0 * q));
-    params.nparticles = n_points;
-    params.rhs_id = rhs_id;
     vector<float> waves = pack_waves(params, name, saw_omega, saw_srange, saw_m, saw_n,
                                      saw_phihats, saw_nharmonics);
     return derivatives_on_gpu(quad_pts, params, loc, vpar, n_points, array_ptr(time),

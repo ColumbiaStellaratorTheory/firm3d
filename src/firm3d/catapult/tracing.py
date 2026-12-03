@@ -16,6 +16,7 @@ from firm3d.catapult.field import (
     CatapultCartesianField,
     CatapultPerturbedBoozerField,
 )
+from firm3d.catapult.utils import on_metal
 from firm3d.field.tracing_helpers import _validate_parallel_speeds
 from firm3d.util.constants import (
     ALPHA_PARTICLE_CHARGE,
@@ -926,7 +927,7 @@ def trace_particles_boozer_with_collisions_gpu(
         )
     # CUDA traces collisions in double only; the Metal backend, which has no
     # FP64, in single only (docs/metal/collisions.md)
-    if getattr(firm3dpp, "gpu_backend", None) == "metal":
+    if on_metal():
         precision, dtype = "single", np.float32
     else:
         precision, dtype = "double", np.float64
@@ -1015,7 +1016,7 @@ def trace_particles_cartesian_with_collisions_gpu(
         NotImplementedError: On the Metal backend, which has no Cartesian
             collisional kernel yet.
     """
-    if getattr(firm3dpp, "gpu_backend", None) == "metal":
+    if on_metal():
         raise NotImplementedError(
             "the Metal backend does not trace Cartesian collisions yet; "
             "trace_particles_boozer_with_collisions_gpu traces them in Boozer "

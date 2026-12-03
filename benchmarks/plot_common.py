@@ -264,3 +264,8 @@ def style_axis(ax: Axes) -> None:
 def warn(message: str) -> None:
     """Print a warning to stderr."""
     print(f"warning: {message}", file=sys.stderr)
+
+
+def tol_text(tol: float) -> str:
+    """A tolerance as plots and tables print it: 1e-7, not 1e-07."""
+    return f"{tol:g}".replace("e-0", "e-")

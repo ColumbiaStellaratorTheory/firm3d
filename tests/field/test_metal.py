@@ -1,5 +1,6 @@
 import os
 import re
+from collections.abc import Callable
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,7 @@ from firm3d.util.constants import (
     FUSION_ALPHA_PARTICLE_ENERGY as ENERGY,
 )
 from tests.field import test_gpu
+from tests.field.test_gpu_collisions import rphiz_to_xyz
 from tests.field.test_gpu import (
     HAS_SIMSOPT,
     CATAPULTField,
@@ -68,6 +70,41 @@ if HAS_SIMSOPT or TYPE_CHECKING:
 
 HAS_METAL = getattr(firm3dpp, "gpu_backend", None) == "metal"
 n_test_pts = 2000
+
+
+def assert_within_cpu_spread(
+    test: unittest.TestCase,
+    out_gpu: np.ndarray,
+    run_cpu: Callable[[int, float], np.ndarray],
+    tmax: float,
+    columns: list[int],
+) -> None:
+    """
+    Metal's final states against the CPU's at the times the kernel reached:
+    the survivors' median and 90th percentile differences per column stay
+    within a factor of the CPU tracer's own spread between tolerances 1e-8
+    and 1e-9, which measures the orbits' sensitivity to any perturbation.
+    run_cpu(i, tol) traces particle i on the CPU to out_gpu[i, 0].
+    """
+    survived = out_gpu[:, 0] >= 0.999 * tmax
+    test.assertTrue(survived.any())
+    idx = [int(i) for i in np.flatnonzero(survived)]
+    out_cpu = np.array([run_cpu(i, 1e-8) for i in idx])
+    reference = np.array([run_cpu(i, 1e-9) for i in idx])
+    diff = out_gpu[idx][:, columns] - out_cpu[:, columns]
+    ref = reference[:, columns] - out_cpu[:, columns]
+    test.assertTrue(np.any(diff != 0), "Metal single matched CPU double exactly")
+    factor = 10.0
+    for c in range(diff.shape[1]):
+        for q in (50, 90):
+            got = np.percentile(np.abs(diff[:, c]), q)
+            expected = np.percentile(np.abs(ref[:, c]), q)
+            test.assertLessEqual(
+                got,
+                factor * expected + 1e-12,
+                f"column {columns[c]}, p{q}: {got:.3e} exceeds "
+                f"{factor} x {expected:.3e}",
+            )
 
 
 def assert_tracing_matches_cpu(
@@ -103,8 +140,6 @@ def assert_tracing_matches_cpu(
         forget_exact_path=True,
     )
     out_gpu = final_states(res_tys)
-    survived = out_gpu[:, 0] >= 0.999 * tmax
-    test.assertTrue(survived.any())
 
     def run_cpu(i, tol):
         res_tys, _ = trace_particles_boozer(
@@ -122,25 +157,7 @@ def assert_tracing_matches_cpu(
         )
         return final_states(res_tys)[0]
 
-    idx = np.where(survived)[0]
-    out_cpu = np.array([run_cpu(i, 1e-8) for i in idx])
-    reference = np.array([run_cpu(i, 1e-9) for i in idx])
-
-    columns = [1, 2, 4]
-    diff = out_gpu[idx][:, columns] - out_cpu[:, columns]
-    ref = reference[:, columns] - out_cpu[:, columns]
-    test.assertTrue(np.any(diff != 0), "Metal single matched CPU double exactly")
-    factor = 10.0
-    for c in range(diff.shape[1]):
-        for q in (50, 90):
-            got = np.percentile(np.abs(diff[:, c]), q)
-            expected = np.percentile(np.abs(ref[:, c]), q)
-            test.assertLessEqual(
-                got,
-                factor * expected + 1e-12,
-                f"column {columns[c]}, p{q}: {got:.3e} exceeds "
-                f"{factor} x {expected:.3e}",
-            )
+    assert_within_cpu_spread(test, out_gpu, run_cpu, tmax, columns=[1, 2, 4])
 
 
 @unittest.skipUnless(HAS_METAL, "Metal backend not available")
@@ -347,17 +364,21 @@ class TestMetalTracingBoozerSplineNoK(unittest.TestCase):
     HELICITY_M, HELICITY_N = 1, -4
     FACTOR = 2.0
 
-    def setUp(self):
-        self.res = 8
+    @classmethod
+    def setUpClass(cls):
         # a coarse spline grid keeps setup to seconds; it breaks the
-        # symmetry slightly, which both tracers see alike
-        self.spline = BoozerSplineField(
+        # symmetry slightly, which both tracers see alike. Built once: the
+        # tests only trace in it
+        cls.spline = BoozerSplineField(
             "examples/inputs/boozmn_beta2.5_QH.nc",
             ntheta=16,
             nzeta=16,
-            helicity_M=self.HELICITY_M,
-            helicity_N=self.HELICITY_N,
+            helicity_M=cls.HELICITY_M,
+            helicity_N=cls.HELICITY_N,
         )
+
+    def setUp(self):
+        self.res = 8
         stz = sample_test_points(128)
         # away from the edge, so that the markers survive to tmax
         self.stz = np.ascontiguousarray(stz[stz[:, 0] < 0.9][:32])
@@ -623,13 +644,7 @@ class TestMetalTracingCartesianVacuum(unittest.TestCase):
 
     def trace(self, cfield, rphiz, vpar, tmax):
         """(n, 5) final rows (t, x, y, z, vpar) of a single precision trace."""
-        xyz = np.column_stack(
-            (
-                rphiz[:, 0] * np.cos(rphiz[:, 1]),
-                rphiz[:, 0] * np.sin(rphiz[:, 1]),
-                rphiz[:, 2],
-            )
-        )
+        xyz = rphiz_to_xyz(rphiz)
         res_tys, _ = trace_particles_cartesian_gpu(
             cfield,
             xyz,
@@ -699,20 +714,23 @@ class TestMetalTracingCartesianCoils(unittest.TestCase):
     sc_particle: "SurfaceClassifier"
     field: CATAPULTField
 
-    def setUp(self):
-        # upstream's set-up samples with the global generator: seed it, and
-        # hand it back as found so that later tests' draws do not depend on
-        # whether this class ran first
-        self.addCleanup(np.random.set_state, np.random.get_state())
+    @classmethod
+    def setUpClass(cls):
+        # once for the class (about 10 s; the tests only read the field):
+        # upstream's set-up samples with the global generator, so seed it,
+        # and hand it back as found so that later tests' draws do not depend
+        # on whether this class ran first
+        state = np.random.get_state()
         np.random.seed(5)
         # upstream's coil-field set-up (stz as (r, phi, z), bsh, sc_particle,
         # field), called through its module: imported by name, its CUDA-only
         # test class would be collected as part of this file. (Borrowed, it
-        # runs on this class, not its own: hence the ignore.)
-        test_gpu.TestGPUTracingCartesian.setUp(self)  # pyright: ignore[reportArgumentType]
-        self.velocity = float(np.sqrt(2 * ENERGY / MASS))
-        self.vpar = np.random.default_rng(6).uniform(
-            -self.velocity, self.velocity, len(self.stz)
+        # runs on this class, not an instance of its own: hence the ignore.)
+        test_gpu.TestGPUTracingCartesian.setUp(cls)  # pyright: ignore[reportArgumentType]
+        np.random.set_state(state)
+        cls.velocity = float(np.sqrt(2 * ENERGY / MASS))
+        cls.vpar = np.random.default_rng(6).uniform(
+            -cls.velocity, cls.velocity, len(cls.stz)
         )
 
     def test_interpolant(self):
@@ -744,13 +762,7 @@ class TestMetalTracingCartesianCoils(unittest.TestCase):
         """
         tmax = 1e-6  # [s]
         rphiz = self.stz[:200]
-        xyz = np.column_stack(
-            (
-                rphiz[:, 0] * np.cos(rphiz[:, 1]),
-                rphiz[:, 0] * np.sin(rphiz[:, 1]),
-                rphiz[:, 2],
-            )
-        )
+        xyz = rphiz_to_xyz(rphiz)
         vpar = self.vpar[:200]
         cfield = CatapultCartesianField(self.bsh, self.sc_particle, precision="single")
         res_tys, _ = trace_particles_cartesian_gpu(
@@ -765,8 +777,6 @@ class TestMetalTracingCartesianCoils(unittest.TestCase):
             forget_exact_path=True,
         )
         out_gpu = final_states(res_tys, boozer=False)
-        survived = out_gpu[:, 0] >= 0.999 * tmax
-        self.assertTrue(survived.any())
 
         def run_cpu(i, tol):
             # simsopt's own default mass is the old 2 m_p + 2 m_n: pass it
@@ -785,25 +795,8 @@ class TestMetalTracingCartesianCoils(unittest.TestCase):
             )
             return final_states(res_tys, boozer=False)[0]
 
-        idx = np.where(survived)[0]
-        out_cpu = np.array([run_cpu(i, 1e-8) for i in idx])
-        reference = np.array([run_cpu(i, 1e-9) for i in idx])
-
-        columns = [1, 2, 3, 4]  # x, y, z, vpar
-        diff = out_gpu[idx][:, columns] - out_cpu[:, columns]
-        ref = reference[:, columns] - out_cpu[:, columns]
-        self.assertTrue(np.any(diff != 0), "Metal single matched CPU double exactly")
-        factor = 10.0
-        for c in range(diff.shape[1]):
-            for q in (50, 90):
-                got = np.percentile(np.abs(diff[:, c]), q)
-                expected = np.percentile(np.abs(ref[:, c]), q)
-                self.assertLessEqual(
-                    got,
-                    factor * expected + 1e-12,
-                    f"column {columns[c]}, p{q}: {got:.3e} exceeds "
-                    f"{factor} x {expected:.3e}",
-                )
+        # x, y, z, vpar
+        assert_within_cpu_spread(self, out_gpu, run_cpu, tmax, columns=[1, 2, 3, 4])
 
 
 # Setup for the scripts that trace in a fresh interpreter: the wrapper reads
@@ -912,8 +905,6 @@ def assert_perturbed_tracing_matches_cpu(
         tol=1e-8,
     )
     out_gpu = final_states(res_tys)
-    survived = out_gpu[:, 0] >= 0.999 * tmax
-    test.assertTrue(survived.any())
 
     def run_cpu(i, tol):
         res_tys, _ = trace_particles_boozer_perturbed(
@@ -933,25 +924,7 @@ def assert_perturbed_tracing_matches_cpu(
         )
         return final_states(res_tys)[0]
 
-    idx = np.where(survived)[0]
-    out_cpu = np.array([run_cpu(i, 1e-8) for i in idx])
-    reference = np.array([run_cpu(i, 1e-9) for i in idx])
-
-    columns = [1, 2, 4]
-    diff = out_gpu[idx][:, columns] - out_cpu[:, columns]
-    ref = reference[:, columns] - out_cpu[:, columns]
-    test.assertTrue(np.any(diff != 0), "Metal single matched CPU double exactly")
-    factor = 10.0
-    for c in range(diff.shape[1]):
-        for q in (50, 90):
-            got = np.percentile(np.abs(diff[:, c]), q)
-            expected = np.percentile(np.abs(ref[:, c]), q)
-            test.assertLessEqual(
-                got,
-                factor * expected + 1e-12,
-                f"column {columns[c]}, p{q}: {got:.3e} exceeds "
-                f"{factor} x {expected:.3e}",
-            )
+    assert_within_cpu_spread(test, out_gpu, run_cpu, tmax, columns=[1, 2, 4])
 
 
 @unittest.skipUnless(HAS_METAL, "Metal backend not available")
