@@ -38,6 +38,7 @@ def main(config_path: Path, out_path: Path) -> None:
     species = bc.particle(cfg)
     tol = bc.tracing_tol(cfg, "metal")
     seed = int(cfg["seed"])
+    save = bc.save_options(cfg)
 
     results: dict = {
         "backend": "metal",
@@ -64,7 +65,7 @@ def main(config_path: Path, out_path: Path) -> None:
             charge=species.charge,
             Ekin=species.energy,
             tol=tol,
-            forget_exact_path=True,
+            **save,
         )
         return res_tys  # rows (t, x, y, z, vpar)
 

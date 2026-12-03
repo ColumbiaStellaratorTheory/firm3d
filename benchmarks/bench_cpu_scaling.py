@@ -41,8 +41,12 @@ def trace(
     tmax: float,
     tol: float,
     species: bc.Particle,
+    save: dict,
 ) -> list[np.ndarray]:
-    """One CPU trace across the MPI ranks; returns per-particle rows."""
+    """One CPU trace across the MPI ranks; returns per-particle rows.
+
+    save: the trajectory-saving arguments (bench_common.save_options).
+    """
     res_tys, _ = trace_particles_boozer(
         field,
         points,
@@ -55,7 +59,7 @@ def trace(
         abstol=tol,
         reltol=tol,
         stopping_criteria=[MaxToroidalFluxStoppingCriterion(1.0)],
-        forget_exact_path=True,
+        **save,
     )
     return res_tys
 
@@ -77,8 +81,11 @@ def make_tracer(
     moment at its start; otherwise the equilibrium tracer.
     """
     waves = bc.build_waves(cfg, field)
+    save = bc.save_options(cfg)
     if waves is None:
-        return lambda points, vpar, tmax: trace(field, points, vpar, tmax, tol, species)
+        return lambda points, vpar, tmax: trace(
+            field, points, vpar, tmax, tol, species, save
+        )
     mode = bc.perturbed_mode(bri.field_type)
 
     def trace_waves(points: np.ndarray, vpar: np.ndarray, tmax: float) -> list:

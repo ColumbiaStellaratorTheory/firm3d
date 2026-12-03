@@ -388,6 +388,37 @@ class TestRunLossWorkloads(unittest.TestCase):
         np.testing.assert_array_equal(final[1:, 0], 1e-3)
 
 
+class TestTrajectorySaving(unittest.TestCase):
+    def test_only_a_save_interval_saves_trajectories(self) -> None:
+        self.assertEqual(bc.save_options(WORKLOAD), {"forget_exact_path": True})
+        saving = {
+            **WORKLOAD,
+            "tracing": {"tmax_s": 1e-3, "tol": 1e-8, "dt_save_s": 1e-6},
+        }
+        self.assertEqual(
+            bc.save_options(saving), {"forget_exact_path": False, "dt_save": 1e-6}
+        )
+
+    def test_saved_rows_are_counted_only_when_saving(self) -> None:
+        def run(cfg: dict) -> dict:
+            results: dict = {}
+            with contextlib.redirect_stdout(io.StringIO()):
+                bc.run_loss_workloads(
+                    cfg,
+                    TestRunLossWorkloads.trace,
+                    TestRunLossWorkloads.sample,
+                    results,
+                    True,
+                )
+            return results["validation"]
+
+        cfg = TestRunLossWorkloads.CFG
+        self.assertNotIn("saved_rows", run(cfg))
+        tracing = {**cfg["tracing"], "dt_save_s": 1e-6}
+        # the stand-in tracer returns two rows per particle
+        self.assertEqual(run({**cfg, "tracing": tracing})["saved_rows"], 20)
+
+
 class TestSnapSurvivorTimes(unittest.TestCase):
     def test_snaps_float32_survivors_and_leaves_losses(self) -> None:
         survivor = np.array([[0.0, 1.0], [np.float32(TMAX), 2.0]])

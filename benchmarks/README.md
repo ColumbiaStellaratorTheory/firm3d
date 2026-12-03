@@ -47,10 +47,13 @@ backend's one-off field build to a single trace, the worst case.
 | [Upstream's Boozer collisional example, tight tolerance](upstream-boozer-collisional-tight.md) | the same, with energy-conserving tolerances |
 | [Upstream's Cartesian example](upstream-cartesian.md) | speed and loss statistics, coil field |
 | [Upstream's Cartesian collisional example](upstream-cartesian-collisional.md) | final-state distributions, coil field (no like-for-like CPU leg) |
+| [Upstream's Boozer trajectory example](upstream-boozer-trajectories.md) | speed and loss statistics, trajectories saved |
+| [Upstream's Cartesian trajectory example](upstream-cartesian-trajectories.md) | speed and loss statistics, trajectories saved, coil field |
 
-The upstream ones copy the workloads of examples that upstream firm3d's GPU
-CI runs as regression tests, so that Metal is measured on the cases upstream
-checks its CUDA backend on.
+The upstream ones copy the workloads of upstream firm3d's GPU examples, all
+nine of them: the seven its GPU CI runs as regression tests, so that Metal is
+measured on the cases upstream checks its CUDA backend on, and the two that
+save trajectories.
 
 All of them pin the traced particle in their config. The first two supersede
 [alpha-loss-wistell-a](alpha-loss-wistell-a.md) and

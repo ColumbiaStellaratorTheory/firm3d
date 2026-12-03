@@ -1,5 +1,6 @@
 import unittest
 
+import bench_common as bc
 import kinds
 from tests.benchmarks import BENCH_DIR
 
@@ -31,6 +32,17 @@ def conservation_leg(drifts: dict[float, float]) -> dict:
 class TestKindOf(unittest.TestCase):
     def test_configs_without_a_kind_are_loss_benchmarks(self) -> None:
         self.assertEqual(kinds.kind_of({}), "loss")
+
+    def test_every_kind_s_leg_scripts_exist(self) -> None:
+        for name, kind in kinds.KINDS.items():
+            for script in (kind.cpu_script, kind.metal_script):
+                with self.subTest(kind=name, script=script):
+                    self.assertTrue((BENCH_DIR / script).is_file())
+
+    def test_every_config_names_a_kind(self) -> None:
+        for path in BENCH_DIR.glob("*.yaml"):
+            with self.subTest(config=path.name):
+                kinds.kind(bc.load_config(path))
 
     def test_explicit_kind(self) -> None:
         self.assertEqual(kinds.kind_of({"kind": "conservation"}), "conservation")

@@ -40,6 +40,7 @@ def main(config_path: Path, out_path: Path) -> None:
     species = bc.particle(cfg)
     tol = bc.tracing_tol(cfg, "cpu")
     seed = int(cfg["seed"])
+    save = bc.save_options(cfg)
 
     results: dict = {
         "backend": "cpu",
@@ -66,7 +67,8 @@ def main(config_path: Path, out_path: Path) -> None:
             comm=comm_world,
             stopping_criteria=[LevelsetStoppingCriterion(classifier.dist)],
             mode="gc_vac",
-            forget_exact_path=True,
+            # simsopt saves every accepted step: it takes no dt_save
+            forget_exact_path=save["forget_exact_path"],
         )
         return res_tys  # rows (t, x, y, z, vpar)
 

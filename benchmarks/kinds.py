@@ -20,6 +20,9 @@ physics comparison), and its own printed summary.
   in a coil field in Cartesian coordinates on Metal; the CPU leg traces them
   in Boozer coordinates, as no CPU tracer does Cartesian collisions
   (bench_cpu_collisions.py, bench_metal_cartesian_collisions.py)
+- trajectories, cartesian_trajectories: the loss and cartesian kinds with
+  every particle's state saved every tracing.dt_save_s, as upstream's
+  trajectory examples do, the saving timed with the tracing
 """
 
 import math
@@ -241,6 +244,9 @@ COIL_KEYS = frozenset(
     }
 )
 
+# the tracing section of a kind that saves trajectories (bench_common.save_options)
+SAVING_TRACING = ALPHA_SECTIONS["tracing"] | {"dt_save_s"}
+
 KINDS = {
     "loss": Kind(
         "bench_cpu_scaling.py",
@@ -292,5 +298,19 @@ KINDS = {
         },
         needs_backgrounds=True,
         comparable_timing=False,  # the CPU leg traces Boozer coordinates
+    ),
+    "trajectories": Kind(
+        "bench_cpu_scaling.py",
+        "bench_metal_gpu.py",
+        loss_sanity,
+        loss_summary,
+        sections={**ALPHA_SECTIONS, "tracing": SAVING_TRACING},
+    ),
+    "cartesian_trajectories": Kind(
+        "bench_cpu_cartesian.py",
+        "bench_metal_cartesian.py",
+        loss_sanity,
+        loss_summary,
+        sections={**ALPHA_SECTIONS, "tracing": SAVING_TRACING, "coils": COIL_KEYS},
     ),
 }
