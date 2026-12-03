@@ -3,8 +3,15 @@
 Status: design approved 2026-12-01; the float32 measurement (below), the
 Boozer kernel and wrapper, the tests, and the benchmark kind
 (`benchmarks/upstream-boozer-collisional.yaml`) done the same day.
-Cartesian collisions remain CUDA and CPU only. Boozer coordinates first;
-the Cartesian variant follows and reuses everything here.
+Cartesian collisions followed on 2026-12-03, reusing everything here: as
+in CUDA, a collisional Cartesian table carries an eighth column, the flux
+label the background profiles are read at, and the kick takes |B| as the
+norm of the field's interpolated components and s from that column, both
+at the accepted step's point. Upstream's three Cartesian collision tests
+are ported (`tests/field/test_metal_collisions.py`), the cross-coordinate
+relaxation check included. Neither firm3d nor simsopt has a CPU tracer for
+Cartesian collisions, so that check, Boozer against Cartesian on the same
+alphas, is the CPU-side reference.
 
 ## What upstream does
 

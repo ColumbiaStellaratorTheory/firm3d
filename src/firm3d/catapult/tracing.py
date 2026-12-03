@@ -844,6 +844,20 @@ def _launch_cartesian_collision(
     return np.asarray(out, dtype=np.float64).reshape(nparticles, 8)
 
 
+def _check_collision_precision(field):
+    """
+    Raise ValueError unless the field is in the precision collisional tracing
+    runs in on this backend: CUDA's double only, and the Metal backend's,
+    which has no FP64, single only (docs/metal/collisions.md).
+    """
+    precision, dtype = ("single", np.float32) if on_metal() else ("double", np.float64)
+    if field.dtype != dtype:
+        raise ValueError(
+            f"collisional tracing on this GPU backend runs in {precision} "
+            f"precision; build the field with precision='{precision}'"
+        )
+
+
 def trace_particles_boozer_with_collisions_gpu(
     field,
     stz_inits,
@@ -925,17 +939,7 @@ def trace_particles_boozer_with_collisions_gpu(
         raise TypeError(
             f"field must be a CatapultBoozerField, got {type(field).__name__}"
         )
-    # CUDA traces collisions in double only; the Metal backend, which has no
-    # FP64, in single only (docs/metal/collisions.md)
-    if on_metal():
-        precision, dtype = "single", np.float32
-    else:
-        precision, dtype = "double", np.float64
-    if field.dtype != dtype:
-        raise ValueError(
-            f"collisional tracing on this GPU backend runs in {precision} "
-            f"precision; build the field with precision='{precision}'"
-        )
+    _check_collision_precision(field)
     nparticles = stz_inits.shape[0]
     vtotal = _vtotal(Ekin, mass)
     cpp_backgrounds = _prepare_backgrounds(
@@ -987,7 +991,8 @@ def trace_particles_cartesian_with_collisions_gpu(
 
     Args:
         field: A :class:`~firm3d.catapult.field.CatapultCartesianField` built
-            in double precision with a ``flux_label``.
+            with a ``flux_label``, in double precision on CUDA, single
+            precision on Metal (Apple GPUs have no FP64).
         xyz_inits: ``(nparticles, 3)`` array of initial ``(x, y, z)``.
         parallel_speeds: ``(nparticles,)`` array of initial ``v_par`` in m/s.
         backgrounds: A :class:`~firm3d.field.collisions.ThermalBackground` or
@@ -1007,21 +1012,13 @@ def trace_particles_cartesian_with_collisions_gpu(
         ``[t, x, y, z, v_par, v, dt]``.
 
     Raises:
-        ValueError: If the field carries no flux label or is not in double
-            precision; if ``backgrounds`` is empty or holds more than
+        ValueError: If the field carries no flux label or is not in the
+            backend's precision; if ``backgrounds`` is empty or holds more than
             ``firm3dpp.COLL_MAX_SPECIES`` species; if ``parallel_speeds``
             does not match ``xyz_inits`` in length or exceeds ``vtotal`` in
             magnitude; or if the profiles give an unphysical Coulomb
             logarithm.
-        NotImplementedError: On the Metal backend, which has no Cartesian
-            collisional kernel yet.
     """
-    if on_metal():
-        raise NotImplementedError(
-            "the Metal backend does not trace Cartesian collisions yet; "
-            "trace_particles_boozer_with_collisions_gpu traces them in Boozer "
-            "coordinates"
-        )
     if not isinstance(field, CatapultCartesianField):
         raise TypeError(
             f"field must be a CatapultCartesianField, got {type(field).__name__}"
@@ -1032,11 +1029,7 @@ def trace_particles_cartesian_with_collisions_gpu(
             "column, so the field must be built with a flux_label; use "
             "trace_particles_cartesian_gpu for a collisionless trace"
         )
-    if field.dtype != np.float64:
-        raise ValueError(
-            "collisional tracing runs in double precision; build the field "
-            "with precision='double'"
-        )
+    _check_collision_precision(field)
     nparticles = xyz_inits.shape[0]
     vtotal = _vtotal(Ekin, mass)
     cpp_backgrounds = _prepare_backgrounds(

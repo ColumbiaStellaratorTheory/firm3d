@@ -254,10 +254,13 @@ class CatapultCartesianField:
 
     def __init__(self, field, surface_classifier, precision="double", flux_label=None):
         self.dtype = _dtype_from_precision(precision)
-        if flux_label is not None and self.dtype != np.float64:
+        # collisional tracing runs in double on CUDA, in single on Metal (no FP64)
+        collision_dtype = np.float32 if on_metal() else np.float64
+        if flux_label is not None and self.dtype != collision_dtype:
+            wanted = "single" if on_metal() else "double"
             raise ValueError(
                 "a flux label is tabulated for collisional tracing, which runs "
-                "in double precision; pass precision='double'"
+                f"in {wanted} precision on this backend; pass precision='{wanted}'"
             )
         self.field = field
         self.surface_classifier = surface_classifier
