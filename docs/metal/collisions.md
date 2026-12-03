@@ -180,6 +180,44 @@ the former (2026-12-02): CPU at 1e-8 and Metal at 1e-7 agree in speed to
 −6.4e-5 v0 (interval straddling zero) on 10,000 alphas, both slowing them
 by 3.51%, against 3.97% in upstream's CUDA run at 1e-6.
 
+## Known limit: dispatch length in very collisional plasmas
+
+The host sizes each trace dispatch from the last one's GPU time, aiming at
+50 ms, so that macOS never kills a long command buffer while the display
+is on. A collisional step's cost is not steady, though: the kick sub-steps
+in proportion to the step size (up to 10,000 times), and the step size
+grows up to fivefold per step from its start at 1/1000 of its maximum. In
+fusion-relevant plasmas this is harmless; in very dense, cold ones it is
+not. Longest dispatch, 4,000 alphas for 0.1 ms on an M4 (2026-12-02):
+
+| Plasma | Longest dispatch |
+| --- | --- |
+| upstream's example, n_e 1e20 m^-3, 11.5 keV | 16 ms |
+| n_e 1e22 m^-3, 1 keV | 74 ms |
+| n_e 1e23 m^-3, 100 eV | 844 ms |
+
+At 1e23 m^-3, 100 eV, one step over all particles takes 0.64 s, and that
+grows with the particle count (the GPU runs only some 85 blocks of 8 at
+once), so 100,000 alphas there would take seconds per dispatch, long
+enough for macOS to kill it. Two host-side fixes were tried and measured,
+and neither is in the code:
+
+- Running the blocks in groups when a single step overruns, halving the
+  groups until that stops helping: the longest dispatch fell only to
+  802 ms (the first, 8-step dispatch is the long one) and total GPU time
+  doubled, as every group waits on its own slowest particle.
+- Starting collisional traces with 1-step dispatches over groups of 128
+  blocks, regrowing them, and splitting in proportion to a 0.2 s cap: the
+  ramp-up of the step size makes the early, cheap steps a poor guide, the
+  controller grew to 4 steps over all blocks, and the longest dispatch
+  rose to 1.3 s.
+
+A fix needs the host to predict a step's cost (from the particles' step
+sizes and the collision frequencies) rather than react to the last
+dispatch's, or the kick's sub-steps to be bounded per dispatch. Until
+then, very collisional plasmas with large ensembles should be traced
+with the display off, or in smaller batches.
+
 ## Tests
 
 Port upstream's statistical GPU collision tests
