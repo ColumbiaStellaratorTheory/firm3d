@@ -31,7 +31,6 @@ from firm3d.field.tracing import (
     trace_particles_boozer,
     trace_particles_boozer_perturbed,
 )
-from firm3d.trajectory_helpers import compute_loss_fraction
 from firm3d.util.mpi import comm_world, verbose
 
 
@@ -120,7 +119,6 @@ def main(config_path: Path, out_path: Path) -> None:
     cfg = bc.load_config(config_path)
     species = bc.particle(cfg)
     tol = bc.tracing_tol(cfg, "cpu")
-    tmax = float(cfg["tracing"]["tmax_s"])
 
     results: dict = {
         "backend": "cpu",
@@ -136,51 +134,14 @@ def main(config_path: Path, out_path: Path) -> None:
         print(f"equilibrium build: {results['field_build_s']:.1f} s", flush=True)
     tracer = make_tracer(cfg, bri, field, species, tol)
 
-    scaling = []
-    for n in cfg["scaling_nparticles"]:
-        points, vpar = bc.sample_ensemble(
-            field, int(n), cfg, species.velocity, comm=comm_world
-        )
-        t0 = time.time()
-        res_tys = tracer(points, vpar, tmax)
-        wall = time.time() - t0
-        bc.snap_survivor_times_inplace(res_tys, tmax)
-        n_lost = bc.n_lost(res_tys, tmax)
-        scaling.append(
-            {"nparticles": int(n), "tmax_s": tmax, "wall_s": wall, "n_lost": n_lost}
-        )
-        if verbose:
-            print(f"n={n}: {wall:.2f} s wall, {n_lost} lost", flush=True)
-    results["scaling"] = scaling
-
-    val = cfg["validation"]
-    n_val = int(val["nparticles"])
-    tmax_val = float(val["tmax_s"])
-    points, vpar = bc.sample_ensemble(
-        field, n_val, cfg, species.velocity, comm=comm_world
+    final = bc.run_loss_workloads(
+        cfg,
+        tracer,
+        lambda n: bc.sample_ensemble(field, n, cfg, species.velocity, comm=comm_world),
+        results,
+        verbose,
     )
-    t0 = time.time()
-    res_tys = tracer(points, vpar, tmax_val)
-    wall = time.time() - t0
-    bc.snap_survivor_times_inplace(res_tys, tmax_val)
-    times, loss_frac = compute_loss_fraction(
-        res_tys, tmin=float(val["tmin_s"]), tmax=tmax_val
-    )
-    final = np.array([ty[-1, :] for ty in res_tys])
-    results["validation"] = {
-        "nparticles": n_val,
-        "tmax_s": tmax_val,
-        "wall_s": wall,
-        "n_lost": bc.n_lost(res_tys, tmax_val),
-        "loss_times_s": times.tolist(),
-        "loss_fraction": loss_frac.tolist(),
-    }
     if verbose:
-        print(
-            f"validation n={n_val}, tmax={tmax_val:g}: {wall:.2f} s wall, "
-            f"final loss fraction {loss_frac[-1]:.4f}",
-            flush=True,
-        )
         bc.write_results(out_path, results, final)
 
 

@@ -1,9 +1,16 @@
 __all__ = []
 
 
+import firm3dpp
 import numpy as np
 
 __all__ = ["boozer_interpolant", "cartesian_interpolant"]
+
+
+def on_metal():
+    """Whether firm3dpp was built for the Metal backend (Apple GPUs), whose
+    kernels lack some of CUDA's features (docs/metal/)."""
+    return getattr(firm3dpp, "gpu_backend", None) == "metal"
 
 
 def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.float64):

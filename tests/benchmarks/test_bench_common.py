@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -345,6 +347,45 @@ class TestLossClassification(unittest.TestCase):
             for t in (0.1 * TMAX, np.float32(TMAX), TMAX, 0.9 * TMAX)
         ]
         self.assertEqual(bc.n_lost(res_tys, TMAX), 2)
+
+
+class TestRunLossWorkloads(unittest.TestCase):
+    """The loss legs' shared driver, with a stand-in tracer."""
+
+    CFG = {
+        **WORKLOAD,
+        "scaling_nparticles": [4, 8],
+        "validation": {"nparticles": 10, "tmax_s": 1e-3, "tmin_s": 1e-6},
+    }
+
+    @staticmethod
+    def trace(points: np.ndarray, vpar: np.ndarray, tmax: float) -> list[np.ndarray]:
+        # the first particle is lost halfway; the rest survive on float32(tmax)
+        ends = np.full(len(points), float(np.float32(tmax)))
+        ends[0] = tmax / 2
+        return [
+            np.array([[0.0, *p, v], [t, *p, v]])
+            for p, v, t in zip(points, vpar, ends, strict=True)
+        ]
+
+    @staticmethod
+    def sample(n: int) -> tuple[np.ndarray, np.ndarray]:
+        return np.full((n, 3), 0.5), np.zeros(n)
+
+    def test_records_every_ensemble_and_the_validation(self) -> None:
+        results: dict = {}
+        with contextlib.redirect_stdout(io.StringIO()):
+            final = bc.run_loss_workloads(
+                self.CFG, self.trace, self.sample, results, True
+            )
+        self.assertEqual([r["nparticles"] for r in results["scaling"]], [4, 8])
+        self.assertEqual([r["n_lost"] for r in results["scaling"]], [1, 1])
+        val = results["validation"]
+        self.assertEqual((val["nparticles"], val["n_lost"]), (10, 1))
+        self.assertAlmostEqual(val["loss_fraction"][-1], 0.1)
+        # survivors' float32 end times snapped onto tmax
+        self.assertEqual(final.shape, (10, 5))
+        np.testing.assert_array_equal(final[1:, 0], 1e-3)
 
 
 class TestSnapSurvivorTimes(unittest.TestCase):

@@ -133,13 +133,7 @@ def compare(a: np.ndarray, b: np.ndarray, tmax: float) -> Comparison:
     only_a = int(np.sum(lost_a & ~lost_b))
     only_b = int(np.sum(~lost_a & lost_b))
     both = lost_a & lost_b
-    log_ratio = np.log(b[both, 0] / a[both, 0])
-    shifted = log_ratio[log_ratio != 0.0]  # identical loss times carry no sign
-    time_p = 1.0
-    if shifted.size:
-        result = wilcoxon(shifted)
-        # scipy's stubs do not declare the result's pvalue attribute
-        time_p = float(result.pvalue)  # pyright: ignore[reportAttributeAccessIssue]
+    time_ratio, time_p = median_ratio(a[both, 0], b[both, 0])
     change, change_ci = loss_change(only_a, only_b, only_a + int(both.sum()))
     return Comparison(
         identical=bool(np.array_equal(a, b)),
@@ -148,10 +142,36 @@ def compare(a: np.ndarray, b: np.ndarray, tmax: float) -> Comparison:
         n_both=int(both.sum()),
         loss_change=change,
         loss_change_ci=change_ci,
-        time_ratio=float(np.exp(np.median(log_ratio))) if log_ratio.size else 1.0,
+        time_ratio=time_ratio if both.any() else 1.0,
         fate_p=binomtest(only_a, only_a + only_b).pvalue if only_a + only_b else 1.0,
         time_p=time_p,
     )
+
+
+def median_ratio(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
+    """Median of the paired ratios b / a, and the Wilcoxon signed-rank p of
+    their logs against zero.
+
+    Parameters
+    ----------
+    a, b : np.ndarray
+        (n,) positive paired values.
+
+    Returns
+    -------
+    tuple[float, float]
+        The median ratio (NaN for no pairs), and p (1 when no pair differs:
+        equal values carry no sign).
+    """
+    log_ratio = np.log(b / a)
+    shifted = log_ratio[log_ratio != 0.0]
+    p = 1.0
+    if shifted.size:
+        result = wilcoxon(shifted)
+        # scipy's stubs do not declare the result's pvalue attribute
+        p = float(result.pvalue)  # pyright: ignore[reportAttributeAccessIssue]
+    ratio = float(np.exp(np.median(log_ratio))) if log_ratio.size else float("nan")
+    return ratio, p
 
 
 def loss_change(

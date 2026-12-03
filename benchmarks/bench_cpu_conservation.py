@@ -115,22 +115,11 @@ def main(config_path: Path, out_path: Path) -> None:
             wall = time.time() - t0
             if not verbose:
                 continue
-            drift[i, j] = cc.peta_drift(spline, res_tys, cfg)
-            cells.append(
-                {
-                    "resolution": res,
-                    "tol": tol,
-                    "field_build_s": build_s,
-                    "wall_s": wall,
-                    "n_lost": bc.n_lost(res_tys, tmax),
-                    "drift": cc.summarise(drift[i, j]),
-                }
+            cell = {"resolution": res, "tol": tol, "field_build_s": build_s}
+            drift[i, j], record = cc.record_cell(
+                spline, res_tys, cfg, {**cell, "wall_s": wall}
             )
-            print(
-                f"res {res}, tol {tol:g}: {wall:.2f} s wall, "
-                f"median drift {cells[-1]['drift']['p50']:.2e}",
-                flush=True,
-            )
+            cells.append(record)
         del field  # never hold two resolutions' interpolants at once
     results["cells"] = cells
     if verbose:

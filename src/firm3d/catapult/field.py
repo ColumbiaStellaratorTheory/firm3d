@@ -6,13 +6,13 @@ __all__ = [
 
 import mmap
 
-import firm3dpp
 import numpy as np
 
 from firm3d.catapult.utils import (
     boozer_interpolant,
     boozer_saw_interpolant,
     cartesian_interpolant,
+    on_metal,
 )
 from firm3d.field.boozermagneticfield import (
     ShearAlfvenWave,
@@ -187,7 +187,7 @@ class CatapultPerturbedBoozerField(_CatapultBoozerTable):
         # The kernels take no per-harmonic phase (upstream PR #84 adds one).
         # CUDA ignores a nonzero phase; the Metal backend refuses it rather
         # than trace a different wave than the CPU would.
-        if getattr(firm3dpp, "gpu_backend", None) == "metal":
+        if on_metal():
             phased = [i for i, wave in enumerate(waves) if wave.phase != 0]
             if phased:
                 raise NotImplementedError(

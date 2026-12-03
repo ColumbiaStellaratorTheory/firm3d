@@ -27,8 +27,8 @@ python make_plots.py [benchmark ...]    (default: every benchmark in results/
 
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from textwrap import wrap
 from typing import Any
 
 import matplotlib.pyplot as plt
@@ -55,6 +55,7 @@ from plot_common import (
     Run,
     Series,
     Tables,
+    tol_text,
     add_legend,
     check_comparable,
     headline,
@@ -97,12 +98,7 @@ def main(names: list[str]) -> None:
         cfg = series[0].run.record["config"]
         outdir = PLOTS_DIR / bench_dir.name
         outdir.mkdir(parents=True, exist_ok=True)
-        if kinds.kind_of(cfg) == "conservation":
-            tables = plots_conservation.plot(series, cfg, outdir)
-        elif kinds.kind_of(cfg) == "collisions":
-            tables = plot_collisions(series, cfg, outdir, bench_dir.name)
-        else:
-            tables = plot_loss(series, cfg, outdir, bench_dir.name)
+        tables = PLOTTERS[kinds.kind_of(cfg)](series, cfg, outdir, bench_dir.name)
         title = f"[{tables.glance_title}]({bench_dir.name}.md)"
         headlines.append((title, tables.headline))
         plotted.add(bench_dir.name)
@@ -151,21 +147,29 @@ def fill_page(path: Path, tables: dict[str, str]) -> None:
         return
     text = path.read_text()
     for name, table in tables.items():
-        start, end = f"<!-- make_plots:{name} -->", f"<!-- /make_plots:{name} -->"
-        i, j = text.find(start), text.find(end)
-        if i < 0 or j < i:
-            warn(f"{path.name} has no {start} markers; table printed only")
+        bounds = marker_bounds(text, name)
+        if bounds is None:
+            markers = f"<!-- make_plots:{name} -->"
+            warn(f"{path.name} has no {markers} markers; table printed only")
             continue
-        text = f"{text[: i + len(start)]}\n{table}\n{text[j:]}"
+        i, j = bounds
+        text = f"{text[:i]}\n{table}\n{text[j:]}"
     path.write_text(text)
 
 
 def page_section(path: Path, name: str) -> str | None:
     """What lies between a page's make_plots markers of ``name``, if any."""
     text = path.read_text()
+    bounds = marker_bounds(text, name)
+    return None if bounds is None else text[bounds[0] : bounds[1]].strip()
+
+
+def marker_bounds(text: str, name: str) -> tuple[int, int] | None:
+    """Where the text between a page's make_plots markers of ``name`` starts
+    and ends, or None without both markers in order."""
     start, end = f"<!-- make_plots:{name} -->", f"<!-- /make_plots:{name} -->"
     i, j = text.find(start), text.find(end)
-    return None if i < 0 or j < i else text[i + len(start) : j].strip()
+    return None if i < 0 or j < i else (i + len(start), j)
 
 
 GLANCE_BENCHMARK = re.compile(r"^\| \[[^\]]*\]\(([^)]+)\.md\) \|")
@@ -226,7 +230,10 @@ def plot_loss(
     A benchmark with a reference run (references/) whose data are on this
     machine also gets its "reference" table.
     """
-    checks = physics_checks(series, cfg)
+    traces = [
+        (final_states(s.run, "cpu", 5), final_states(s.run, "metal", 5)) for s in series
+    ]
+    checks = phys.check_machines(traces, cfg["validation"]["tmax_s"])
     scaling_plot(series, cfg, outdir)
     validation_plot(series, cfg, outdir)
     gpu_machines_plot(series, cfg, outdir)
@@ -234,9 +241,14 @@ def plot_loss(
         "summary": summary_table(series),
         "physics": phys.table([s.label for s in series], checks),
     }
-    reference = reference_table(series, cfg, benchmark)
+    reference = reference_data(cfg, benchmark)
     if reference is not None:
-        page["reference"] = reference
+        page["reference"] = refs.table(
+            *reference,
+            [s.label for s in series],
+            traces,
+            float(cfg["validation"]["tmax_s"]),
+        )
     return Tables(
         page=page,
         headline=dict(
@@ -257,62 +269,57 @@ def loss_glance_cells(
     95% interval. The row's title is the config's ``glance_title`` ("Alpha
     losses" for configs written before the key existed).
     """
-    val = cfg["validation"]
-    v_cpu, v_gpu = s.run.cpu["validation"], s.run.metal["validation"]
     b = check.backends
     lo, hi = b.loss_change_ci
-    workload = f"{val['nparticles']:,} × {val['tmax_s'] * 1e3:g} ms"
     return (
-        f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}× ({workload})",
+        validation_speedup(s),
         f"markers lost {b.loss_change:+.0%} (95% CI {lo:+.0%} to {hi:+.0%})",
     )
 
 
-def reference_table(
-    series: list[Series], cfg: dict[str, Any], benchmark: str
-) -> str | None:
-    """Each machine's traces against the benchmark's reference run, if any.
+def validation_speedup(s: Series) -> str:
+    """A machine's validation-ensemble speedup, naming the ensemble."""
+    v_cpu, v_gpu = s.run.cpu["validation"], s.run.metal["validation"]
+    return f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}× ({ensemble_text(v_cpu)})"
 
-    Returns None when no run in references/ covers the benchmark, or
-    when the run's data are not on this machine; the latter warns, since the
-    page's comparison then stays as last written.
+
+def ensemble_text(workload: dict[str, Any]) -> str:
+    """An ensemble as tables name it: particles × tracing time."""
+    return f"{workload['nparticles']:,} × {workload['tmax_s'] * 1e3:g} ms"
+
+
+def final_states(run: Run, leg: str, ncols: int | None = None) -> np.ndarray:
+    """Validation final states of leg "cpu" or "metal", first ncols columns.
+
+    A loss benchmark reads (t, s, theta, zeta, vpar), ncols 5: CPU legs traced
+    under shear Alfven waves before 2026-12-01 also filed the perturbed
+    integrator's time state as a sixth column, column 0 to rounding. A
+    collisional one reads all six, (t, s, theta, zeta, vpar, v).
+    """
+    states = np.load(bc.final_states_path(run.folder / f"{leg}.json"))["final_states"]
+    return states if ncols is None else states[:, :ncols]
+
+
+def reference_data(
+    cfg: dict[str, Any], benchmark: str
+) -> tuple[refs.Reference, refs.ReferenceTraces] | None:
+    """The benchmark's reference run and its validation particles, if here.
+
+    None when no reference run covers the benchmark, or when its data are
+    not on this machine; the latter warns, since the page's reference
+    comparison then stays as last written.
     """
     ref = refs.reference_for(benchmark, refs.load_references(BENCH_DIR / "references"))
     if ref is None:
         return None
-    val = cfg["validation"]
-    data = refs.load_traces(ref, benchmark, int(val["nparticles"]))
+    data = refs.load_traces(ref, benchmark, int(cfg["validation"]["nparticles"]))
     if data is None:
         warn(
             f"{benchmark}: {ref.name}'s data are not in {ref.data_dir}; "
             "the page's reference comparison is left as last written"
         )
         return None
-    traces = [
-        (final_states(s.run, "cpu"), final_states(s.run, "metal")) for s in series
-    ]
-    labels = [s.label for s in series]
-    return refs.table(ref, data, labels, traces, float(val["tmax_s"]))
-
-
-def final_states(run: Run, leg: str) -> np.ndarray:
-    """(nparticles, 5) validation final states of leg "cpu" or "metal".
-
-    CPU legs traced under shear Alfven waves before 2026-12-01 also filed the
-    perturbed integrator's time state as a sixth column, column 0 to rounding.
-    """
-    states = np.load(bc.final_states_path(run.folder / f"{leg}.json"))["final_states"]
-    return states[:, :5]
-
-
-def physics_checks(
-    series: list[Series], cfg: dict[str, Any]
-) -> list[phys.MachineCheck]:
-    """Marker-by-marker physics check of each machine; the first is reference."""
-    traces = [
-        (final_states(s.run, "cpu"), final_states(s.run, "metal")) for s in series
-    ]
-    return phys.check_machines(traces, cfg["validation"]["tmax_s"])
+    return ref, data
 
 
 # histogram bins per panel of distributions.png
@@ -337,13 +344,9 @@ def plot_collisions(
     tmax = float(cfg["validation"]["tmax_s"])
     v0 = bc.particle(cfg).velocity
     traces = [
-        (
-            collisional_final_states(s.run, "cpu"),
-            collisional_final_states(s.run, "metal"),
-        )
-        for s in series
+        (final_states(s.run, "cpu"), final_states(s.run, "metal")) for s in series
     ]
-    reference = collisional_reference(cfg, benchmark)
+    reference = reference_data(cfg, benchmark)
     scaling_plot(series, cfg, outdir)
     gpu_machines_plot(series, cfg, outdir)
     distributions_plot(series, traces, reference, cfg, outdir)
@@ -369,12 +372,8 @@ def plot_collisions(
             )
             rows.append((s.label, f"{lab} vs GPU", gpu_vs_ref))
             against_reference[i] = (ref.label, gpu_vs_ref)
-        note = (
-            f"Reference: the first {len(ref_states):,} particles of "
-            f"`{data.path.name}` (sha256 `{data.sha256[:12]}`), {ref.description}."
-        )
-        wrapped = "\n".join(wrap(note, refs.PROSE_WIDTH, break_on_hyphens=False))
-        page["reference"] = f"{comparison_table(rows)}\n\n{wrapped}"
+        note = refs.reference_note(ref, data, len(ref_states))
+        page["reference"] = f"{comparison_table(rows)}\n\n{note}"
     return Tables(
         page=page,
         headline=dict(
@@ -383,33 +382,6 @@ def plot_collisions(
         ),
         glance_title=cfg.get("glance_title", "Collisional alphas"),
     )
-
-
-def collisional_final_states(run: Run, leg: str) -> np.ndarray:
-    """(nparticles, 6) validation final states (t, s, theta, zeta, vpar, v)."""
-    return np.load(bc.final_states_path(run.folder / f"{leg}.json"))["final_states"]
-
-
-def collisional_reference(
-    cfg: dict[str, Any], benchmark: str
-) -> tuple[refs.Reference, refs.ReferenceTraces] | None:
-    """The benchmark's reference run and its validation particles, if here.
-
-    None when no reference run covers the benchmark, or when its data are
-    not on this machine; the latter warns, since the page's reference
-    comparison then stays as last written.
-    """
-    ref = refs.reference_for(benchmark, refs.load_references(BENCH_DIR / "references"))
-    if ref is None:
-        return None
-    data = refs.load_traces(ref, benchmark, int(cfg["validation"]["nparticles"]))
-    if data is None:
-        warn(
-            f"{benchmark}: {ref.name}'s data are not in {ref.data_dir}; "
-            "the page's reference comparison is left as last written"
-        )
-        return None
-    return ref, data
 
 
 def comparison_table(rows: list[tuple[str, str, cs.FinalStateComparison]]) -> str:
@@ -445,19 +417,13 @@ def collision_glance_cells(
     tells a GPU fault (off from both) from a CPU that differs from both
     GPUs.
     """
-    val = cfg["validation"]
-    v_cpu, v_gpu = s.run.cpu["validation"], s.run.metal["validation"]
-    workload = f"{val['nparticles']:,} × {val['tmax_s'] * 1e3:g} ms"
     shifts = [("CPU", c)]
     if against_reference is not None:
         shifts.append(against_reference)
     physics = "; ".join(
         f"vs {label} {speed_shift(comparison)}" for label, comparison in shifts
     )
-    return (
-        f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}× ({workload})",
-        f"mean speed at tmax {physics}",
-    )
+    return validation_speedup(s), f"mean speed at tmax {physics}"
 
 
 def speed_shift(c: cs.FinalStateComparison) -> str:
@@ -626,10 +592,8 @@ def gpu_machines_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -
 def summary_table(series: list[Series]) -> str:
     """Markdown table of each machine's headline numbers."""
     first = series[0].run
-    big_cpu = first.cpu["scaling"][-1]
-    val = first.cpu["validation"]
-    big = f"{big_cpu['nparticles']:,} × {big_cpu['tmax_s'] * 1e3:g} ms"
-    valid = f"{val['nparticles']:,} × {val['tmax_s'] * 1e3:g} ms"
+    big = ensemble_text(first.cpu["scaling"][-1])
+    valid = ensemble_text(first.cpu["validation"])
     rows = [
         f"| Machine | CPU ranks | {big}: CPU / GPU | Speedup "
         f"| {valid}: CPU / GPU | Speedup | Lost, CPU / GPU |",
@@ -690,9 +654,14 @@ def workload(cfg: dict[str, Any], tmax_s: float) -> str:
     )
 
 
-def tol_text(tol: float) -> str:
-    """A tolerance as plot titles print it: 1e-7, not 1e-07."""
-    return f"{tol:g}".replace("e-0", "e-")
+# each kind's plotter: (series, cfg, outdir, benchmark) -> Tables
+PLOTTERS: dict[str, Callable[[list[Series], dict[str, Any], Path, str], Tables]] = {
+    "loss": plot_loss,
+    "collisions": plot_collisions,
+    "conservation": lambda series, cfg, outdir, _: plots_conservation.plot(
+        series, cfg, outdir
+    ),
+}
 
 
 if __name__ == "__main__":

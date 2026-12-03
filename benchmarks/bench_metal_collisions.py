@@ -21,10 +21,6 @@ import bench_common as bc
 from firm3d.catapult.field import CatapultBoozerField
 from firm3d.catapult.tracing import trace_particles_boozer_with_collisions_gpu
 
-# markers and tracing time of the warm-up trace, which compiles the pipelines
-WARMUP_PARTICLES = 8
-WARMUP_TMAX_S = 1e-7
-
 
 def main(config_path: Path, out_path: Path) -> None:
     """Run the GPU benchmark and write results.
@@ -50,7 +46,7 @@ def main(config_path: Path, out_path: Path) -> None:
     print(f"equilibrium build: {results['field_build_s']:.1f} s", flush=True)
 
     t0 = time.time()
-    source = field if bc.gpu_table_from(cfg) == "interpolated_field" else bri
+    source = bc.gpu_table_source(cfg, bri, field)
     cfield = CatapultBoozerField(source, res, res, res, precision="single")
     results["table_build_s"] = time.time() - t0
     print(f"CATAPULT table build: {results['table_build_s']:.1f} s", flush=True)
@@ -74,8 +70,8 @@ def main(config_path: Path, out_path: Path) -> None:
     def sample(n: int) -> tuple[np.ndarray, np.ndarray]:
         return bc.sample_ensemble(field, n, cfg, species.velocity)
 
-    pts, vp = sample(WARMUP_PARTICLES)
-    trace(pts, vp, WARMUP_TMAX_S)
+    pts, vp = sample(bc.WARMUP_PARTICLES)
+    trace(pts, vp, bc.WARMUP_TMAX_S)
 
     final = bcc.run_workloads(cfg, trace, sample, results, verbose=True)
     bc.write_results(out_path, results, final)

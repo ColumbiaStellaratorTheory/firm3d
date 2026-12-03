@@ -48,6 +48,7 @@ from firm3d.util.constants import (
 from firm3d.util.constants import (
     FUSION_ALPHA_PARTICLE_ENERGY as ENERGY,
 )
+from tests.field.test_gpu_collisions import zero_background
 from tests.field.test_metal import run_fresh_interpreter
 
 HAS_METAL = getattr(firm3dpp, "gpu_backend", None) == "metal"
@@ -324,9 +325,7 @@ class TestMetalCollisionsBoozer(unittest.TestCase):
         without = np.array([ty[-1] for ty in res_tys])
         # land where the collisionless run stopped, so that the kick is the
         # only difference
-        zero = ThermalBackground(
-            lambda s: 0.0, lambda s: 1e3, 2 * PROTON_MASS, ELEMENTARY_CHARGE
-        )
+        zero = zero_background()
         no_kick = trace_particles_boozer_with_collisions_gpu(
             self.cfield,
             stz.copy(),

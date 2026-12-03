@@ -1,16 +1,19 @@
-import contextlib
-import io
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 import numpy as np
 
-import make_plots as mp
 import reference_runs as refs
-from tests.benchmarks.support import N, TMAX, final_states, rng, write_loss_run
+from tests.benchmarks.support import (
+    N,
+    TMAX,
+    final_states,
+    rng,
+    run_make_plots,
+    write_loss_run,
+)
 
 ENTRY: dict[str, Any] = {
     "label": "CUDA",
@@ -176,16 +179,7 @@ class TestMakePlotsReference(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_make_plots(self) -> str:
-        err = io.StringIO()
-        with (
-            mock.patch.object(mp, "RESULTS_DIR", self.root / "results"),
-            mock.patch.object(mp, "PLOTS_DIR", self.root / "plots"),
-            mock.patch.object(mp, "BENCH_DIR", self.root),
-            contextlib.redirect_stderr(err),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            mp.main([])
-        return err.getvalue()
+        return run_make_plots(self.root)
 
     def block(self, name: str) -> str:
         """What lies between a marker pair of the page."""

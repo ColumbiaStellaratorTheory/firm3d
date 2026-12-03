@@ -27,7 +27,6 @@ from firm3d.field.boozermagneticfield import (
     BoozerRadialInterpolant,
     InterpolatedBoozerField,
 )
-from firm3d.trajectory_helpers import compute_loss_fraction
 
 
 def trace(
@@ -73,7 +72,7 @@ def make_tracer(
     res = int(cfg["interpolation"]["resolution"])
     waves = bc.build_waves(cfg, field)
     if waves is None:
-        source = field if bc.gpu_table_from(cfg) == "interpolated_field" else bri
+        source = bc.gpu_table_source(cfg, bri, field)
         cfield = CatapultBoozerField(source, res, res, res, precision="single")
         return lambda points, vpar, tmax: trace(
             cfield, points, vpar, tmax, tol, species
@@ -112,7 +111,6 @@ def main(config_path: Path, out_path: Path) -> None:
     species = bc.particle(cfg)
     res = int(cfg["interpolation"]["resolution"])
     tol = bc.tracing_tol(cfg, "metal")
-    tmax = float(cfg["tracing"]["tmax_s"])
     seed = int(cfg["seed"])
 
     results: dict = {"backend": "metal", "resolution": res, "tol": tol}
@@ -127,50 +125,17 @@ def main(config_path: Path, out_path: Path) -> None:
     results["table_build_s"] = time.time() - t0
     print(f"CATAPULT table build: {results['table_build_s']:.1f} s", flush=True)
 
-    # warm up: first use compiles the Metal pipelines (any 8 markers will do)
-    pts, vp = bc.sample_particles(field, 8, seed, species.velocity)
-    tracer(pts, vp, 1e-7)
+    # warm up: first use compiles the Metal pipelines (any markers will do)
+    pts, vp = bc.sample_particles(field, bc.WARMUP_PARTICLES, seed, species.velocity)
+    tracer(pts, vp, bc.WARMUP_TMAX_S)
 
-    scaling = []
-    for n in cfg["scaling_nparticles"]:
-        points, vpar = bc.sample_ensemble(field, int(n), cfg, species.velocity)
-        t0 = time.time()
-        res_tys = tracer(points, vpar, tmax)
-        wall = time.time() - t0
-        bc.snap_survivor_times_inplace(res_tys, tmax)
-        n_lost = bc.n_lost(res_tys, tmax)
-        scaling.append(
-            {"nparticles": int(n), "tmax_s": tmax, "wall_s": wall, "n_lost": n_lost}
-        )
-        print(f"n={n}: {wall:.2f} s wall, {n_lost} lost", flush=True)
-    results["scaling"] = scaling
-
-    val = cfg["validation"]
-    n_val = int(val["nparticles"])
-    tmax_val = float(val["tmax_s"])
-    points, vpar = bc.sample_ensemble(field, n_val, cfg, species.velocity)
-    t0 = time.time()
-    res_tys = tracer(points, vpar, tmax_val)
-    wall = time.time() - t0
-    bc.snap_survivor_times_inplace(res_tys, tmax_val)
-    times, loss_frac = compute_loss_fraction(
-        res_tys, tmin=float(val["tmin_s"]), tmax=tmax_val
+    final = bc.run_loss_workloads(
+        cfg,
+        tracer,
+        lambda n: bc.sample_ensemble(field, n, cfg, species.velocity),
+        results,
+        verbose=True,
     )
-    final = np.array([ty[-1, :] for ty in res_tys])
-    results["validation"] = {
-        "nparticles": n_val,
-        "tmax_s": tmax_val,
-        "wall_s": wall,
-        "n_lost": bc.n_lost(res_tys, tmax_val),
-        "loss_times_s": times.tolist(),
-        "loss_fraction": loss_frac.tolist(),
-    }
-    print(
-        f"validation n={n_val}, tmax={tmax_val:g}: {wall:.2f} s wall, "
-        f"final loss fraction {loss_frac[-1]:.4f}",
-        flush=True,
-    )
-
     bc.write_results(out_path, results, final)
 
 
