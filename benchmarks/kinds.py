@@ -16,6 +16,10 @@ physics comparison), and its own printed summary.
 - cartesian: alphas in a coil field traced in Cartesian coordinates, wall
   time vs ensemble size and the loss-fraction history, as the loss kind
   (bench_cpu_cartesian.py, bench_metal_cartesian.py)
+- cartesian_collisions: the collisions kind's alphas traced with collisions
+  in a coil field in Cartesian coordinates on Metal; the CPU leg traces them
+  in Boozer coordinates, as no CPU tracer does Cartesian collisions
+  (bench_cpu_collisions.py, bench_metal_cartesian_collisions.py)
 """
 
 import math
@@ -55,6 +59,9 @@ class Kind:
     sections: Mapping[str, frozenset[str]] = field(default_factory=dict)
     # whether its config needs a backgrounds section (bench_common.Backgrounds)
     needs_backgrounds: bool = False
+    # whether its legs time the same workload, so that their ratio is a
+    # speedup the pages may quote
+    comparable_timing: bool = True
     # environment for the MPI ranks, passed as mpiexec -x NAME=VALUE
     mpi_env: tuple[str, ...] = ()
 
@@ -221,6 +228,19 @@ ALPHA_SECTIONS = {
     "interpolation": frozenset({"degree", "resolution"}),
 }
 
+# a coil field's section (bench_cartesian_common.Coils)
+COIL_KEYS = frozenset(
+    {
+        "coils_file",
+        "wout_file",
+        "order",
+        "points_per_period",
+        "launch_s",
+        "classifier_h",
+        "classifier_p",
+    }
+)
+
 KINDS = {
     "loss": Kind(
         "bench_cpu_scaling.py",
@@ -258,19 +278,19 @@ KINDS = {
         "bench_metal_cartesian.py",
         loss_sanity,
         loss_summary,
+        sections={**ALPHA_SECTIONS, "coils": COIL_KEYS},
+    ),
+    "cartesian_collisions": Kind(
+        "bench_cpu_collisions.py",
+        "bench_metal_cartesian_collisions.py",
+        collisions_sanity,
+        collisions_summary,
         sections={
             **ALPHA_SECTIONS,
-            "coils": frozenset(
-                {
-                    "coils_file",
-                    "wout_file",
-                    "order",
-                    "points_per_period",
-                    "launch_s",
-                    "classifier_h",
-                    "classifier_p",
-                }
-            ),
+            "tracing": ALPHA_SECTIONS["tracing"] | {"rng_seed"},
+            "coils": COIL_KEYS,
         },
+        needs_backgrounds=True,
+        comparable_timing=False,  # the CPU leg traces Boozer coordinates
     ),
 }

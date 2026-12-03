@@ -278,8 +278,11 @@ def loss_glance_cells(
 
 
 def validation_speedup(s: Series) -> str:
-    """A machine's validation-ensemble speedup, naming the ensemble."""
+    """A machine's validation-ensemble speedup, naming the ensemble; none
+    for a kind whose legs time different workloads."""
     v_cpu, v_gpu = s.run.cpu["validation"], s.run.metal["validation"]
+    if not kinds.kind(s.run.record["config"]).comparable_timing:
+        return f"— (legs trace different workloads; {ensemble_text(v_cpu)})"
     return f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}× ({ensemble_text(v_cpu)})"
 
 
@@ -347,9 +350,13 @@ def plot_collisions(
         (final_states(s.run, "cpu"), final_states(s.run, "metal")) for s in series
     ]
     reference = reference_data(cfg, benchmark)
+    # the reference's final states once: a Cartesian file's s is mapped
+    ref_states = (
+        None if reference is None else reference_final_states(reference[1], cfg)
+    )
     scaling_plot(series, cfg, outdir)
     gpu_machines_plot(series, cfg, outdir)
-    distributions_plot(series, traces, reference, cfg, outdir)
+    distributions_plot(series, traces, reference, ref_states, cfg, outdir)
     backends = [cs.compare(cpu, gpu, tmax, v0) for cpu, gpu in traces]
     page = {
         "summary": summary_table(series),
@@ -360,9 +367,8 @@ def plot_collisions(
     # per machine, its GPU against the reference run (for the glance row)
     against_reference: list[tuple[str, cs.FinalStateComparison] | None]
     against_reference = [None] * len(series)
-    if reference is not None:
+    if reference is not None and ref_states is not None:
         ref, data = reference
-        ref_states = data.collisional_final_states()
         lab = f"{ref.label} double"
         rows = []
         for i, (s, (cpu, gpu)) in enumerate(zip(series, traces, strict=True)):
@@ -382,6 +388,25 @@ def plot_collisions(
         ),
         glance_title=cfg.get("glance_title", "Collisional alphas"),
     )
+
+
+def reference_final_states(
+    data: refs.ReferenceTraces, cfg: dict[str, Any]
+) -> np.ndarray:
+    """A collisional reference's (n, 6) final states, as the legs file them.
+
+    A Cartesian file's end points get their s from the benchmark's flux
+    label, mapped from its equilibrium as the Cartesian leg maps it (some
+    seconds to build).
+    """
+    if data.coordinates != "cartesian":
+        return data.collisional_final_states()
+    import bench_cartesian_common as cart  # simsopt and scipy, Cartesian only
+
+    bri, bfield = bc.build_field(
+        {**cfg, "boozmn_file": str(BENCH_DIR / cfg["boozmn_file"])}
+    )
+    return data.collisional_final_states(cart.flux_label(bfield, bri.nfp))
 
 
 def comparison_table(rows: list[tuple[str, str, cs.FinalStateComparison]]) -> str:
@@ -437,13 +462,14 @@ def distributions_plot(
     series: list[Series],
     traces: list[tuple[np.ndarray, np.ndarray]],
     reference: tuple[refs.Reference, refs.ReferenceTraces] | None,
+    ref_states: np.ndarray | None,
     cfg: dict[str, Any],
     outdir: Path,
 ) -> None:
     """Histograms of speed, pitch, and flux label at tmax, confined particles.
 
     One panel per variable; CPU and GPU per machine, and the reference
-    run's trace where its data are here.
+    run's trace (its final states, ref_states) where its data are here.
     """
     tmax = float(cfg["validation"]["tmax_s"])
     v0 = bc.particle(cfg).velocity
@@ -451,9 +477,9 @@ def distributions_plot(
     for s, (cpu, gpu) in zip(series, traces, strict=True):
         curves += [(cpu, C_CPU, s.linestyle), (gpu, C_GPU, s.linestyle)]
     extra: tuple[tuple[Line2D, str], ...] = ()
-    if reference is not None:
-        ref, data = reference
-        curves.append((data.collisional_final_states(), C_REFERENCE, "-"))
+    if reference is not None and ref_states is not None:
+        ref, _ = reference
+        curves.append((ref_states, C_REFERENCE, "-"))
         extra = (
             (
                 Line2D([], [], color=C_REFERENCE, linewidth=LINEWIDTH),
@@ -599,15 +625,21 @@ def summary_table(series: list[Series]) -> str:
         f"| {valid}: CPU / GPU | Speedup | Lost, CPU / GPU |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
+    comparable = kinds.kind(first.record["config"]).comparable_timing
     for s in series:
         c_big, g_big = s.run.cpu["scaling"][-1], s.run.metal["scaling"][-1]
         c_val, g_val = s.run.cpu["validation"], s.run.metal["validation"]
+
+        def ratio(c: dict, g: dict) -> str:
+            # no speedup between legs that trace different workloads
+            return f"{c['wall_s'] / g['wall_s']:.1f}×" if comparable else "—"
+
         rows.append(
             f"| {s.label} | {s.run.record['mpi_ranks']} "
             f"| {c_big['wall_s']:.1f} s / {g_big['wall_s']:.1f} s "
-            f"| {c_big['wall_s'] / g_big['wall_s']:.1f}× "
+            f"| {ratio(c_big, g_big)} "
             f"| {c_val['wall_s']:.1f} s / {g_val['wall_s']:.1f} s "
-            f"| {c_val['wall_s'] / g_val['wall_s']:.1f}× "
+            f"| {ratio(c_val, g_val)} "
             f"| {c_val['n_lost']} / {g_val['n_lost']} |"
         )
     return "\n".join(rows)
@@ -659,6 +691,7 @@ PLOTTERS: dict[str, Callable[[list[Series], dict[str, Any], Path, str], Tables]]
     "loss": plot_loss,
     "cartesian": plot_loss,
     "collisions": plot_collisions,
+    "cartesian_collisions": plot_collisions,
     "conservation": lambda series, cfg, outdir, _: plots_conservation.plot(
         series, cfg, outdir
     ),

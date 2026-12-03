@@ -224,6 +224,7 @@ def write_collision_run(
     tag: str = "neil",
     machine: dict[str, Any] | None = None,
     speed_shift: float = 0.0,
+    config: dict[str, Any] | None = None,
 ) -> Path:
     """A collisional run whose GPU kicks differ from the CPU's, shifted by
     speed_shift (in birth speeds)."""
@@ -235,7 +236,7 @@ def write_collision_run(
         created=created,
         tag=tag,
         machine=machine or machine_record(),
-        config=COLLISION_CONFIG,
+        config=COLLISION_CONFIG if config is None else config,
         cpu=collision_results(cpu_states, wall_scale=7.0),
         metal=collision_results(gpu_states, wall_scale=1.0),
         arrays={

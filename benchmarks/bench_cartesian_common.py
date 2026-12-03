@@ -8,6 +8,7 @@ boundary. The CPU traces with simsopt's guiding-centre tracer, the GPU with
 the Metal Cartesian kernel, both in the same interpolated field.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,7 +17,7 @@ import numpy as np
 import kinds
 
 # the coils section's keys, as the kind registry checks them
-COIL_KEYS = kinds.KINDS["cartesian"].sections["coils"]
+COIL_KEYS = kinds.COIL_KEYS
 
 
 @dataclass(frozen=True)
@@ -129,3 +130,72 @@ def sample(
     xyz, _ = draw_uniform_on_surface(launch, nparticles, safetyfactor=10)
     vpar = np.random.uniform(-velocity, velocity, (nparticles,))
     return np.ascontiguousarray(xyz), vpar
+
+
+# The flux label's construction, as upstream's gpu_cartesian_collisional_tracing
+# builds it: s on a grid of Boozer points mapped through the equilibrium
+# (n_s surfaces from LABEL_S_MIN to 1, LABEL_ANGLES poloidal angles, and
+# LABEL_ANGLES toroidal ones per field period), answered at a point by its
+# nearest mapped neighbour.
+LABEL_S_POINTS = 48
+LABEL_S_MIN = 0.02
+LABEL_ANGLES = 48
+
+
+def flux_label(bfield: Any, nfp: int | None) -> Callable[[np.ndarray], np.ndarray]:
+    """The normalised toroidal flux at cylindrical points, from the equilibrium.
+
+    Parameters
+    ----------
+    bfield : InterpolatedBoozerField
+        The equilibrium the coil field approximates.
+    nfp : int
+        Its field periods.
+
+    Returns
+    -------
+    Callable[[np.ndarray], np.ndarray]
+        (n, 3) points (r [m], phi, z [m]) -> (n,) s, dimensionless.
+
+    Raises
+    ------
+    ValueError
+        If the equilibrium's field periods are unknown.
+    """
+    # cKDTree, as the example: scipy's stubs do not declare it
+    from scipy.spatial import cKDTree  # pyright: ignore[reportAttributeAccessIssue]
+
+    from firm3d.field.coordinates import boozer_to_cylindrical
+
+    if nfp is None:
+        raise ValueError("the equilibrium has no field-period count (nfp)")
+    s = np.linspace(LABEL_S_MIN, 1.0, LABEL_S_POINTS)
+    theta = np.linspace(0, 2 * np.pi, LABEL_ANGLES, endpoint=False)
+    zeta = np.linspace(0, 2 * np.pi, nfp * LABEL_ANGLES, endpoint=False)
+    stz = np.array(np.meshgrid(s, theta, zeta, indexing="ij")).reshape(3, -1).T
+    tree = cKDTree(cylindrical_to_cartesian(boozer_to_cylindrical(bfield, stz)))
+    s_samples = stz[:, 0]
+
+    def label(points_rphiz: np.ndarray) -> np.ndarray:
+        _, idx = tree.query(cylindrical_to_cartesian(np.asarray(points_rphiz)))
+        return s_samples[idx]
+
+    return label
+
+
+def cylindrical_to_cartesian(rphiz: np.ndarray) -> np.ndarray:
+    """(n, 3) (r, phi, z) -> (n, 3) (x, y, z), lengths in metres."""
+    return np.column_stack(
+        (
+            rphiz[:, 0] * np.cos(rphiz[:, 1]),
+            rphiz[:, 0] * np.sin(rphiz[:, 1]),
+            rphiz[:, 2],
+        )
+    )
+
+
+def cartesian_to_cylindrical(xyz: np.ndarray) -> np.ndarray:
+    """(n, 3) (x, y, z) -> (n, 3) (r, phi, z), lengths in metres."""
+    return np.column_stack(
+        (np.hypot(xyz[:, 0], xyz[:, 1]), np.arctan2(xyz[:, 1], xyz[:, 0]), xyz[:, 2])
+    )

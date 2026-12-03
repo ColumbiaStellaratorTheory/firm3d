@@ -10,6 +10,7 @@ import kinds
 import make_plots as mp
 from plot_common import Headline
 from tests.benchmarks.support import (
+    COLLISION_CONFIG,
     LOSS_CONFIG,
     N,
     TMAX,
@@ -281,6 +282,27 @@ class TestPlottingUnplottableBenchmarks(unittest.TestCase):
         glance = self.plot(["loss-bench/"], sanity=True)
         self.assertNotIn("stale", glance)
         self.assertEqual(glance.count("(loss-bench.md)"), 1)
+
+
+class TestIncomparableTimings(unittest.TestCase):
+    """A kind whose legs trace different workloads quotes no speedup."""
+
+    def test_no_speedup_on_the_page_or_the_glance_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = {**COLLISION_CONFIG, "kind": "cartesian_collisions"}
+            write_collision_run(
+                root / "results" / "cc", "m4", created="2026-11-01T10:00Z", config=cfg
+            )
+            (root / "cc.md").write_text(marker_page("summary", "distributions"))
+            (root / "README.md").write_text(marker_page("at-a-glance"))
+            run_make_plots(root)
+            summary = (root / "cc.md").read_text()
+            glance = (root / "README.md").read_text()
+        # the synthetic CPU leg is 7x slower: that ratio must not appear
+        self.assertNotIn("7.0×", summary)
+        self.assertIn("| — |", summary)
+        self.assertIn("legs trace different workloads", glance)
 
 
 class TestCollisionBenchmark(unittest.TestCase):

@@ -14,8 +14,10 @@ from typing import Any
 
 import numpy as np
 
+import bench_cartesian_common as cart
 import bench_common as bc
 import reference_runs as refs
+from firm3d.field.coordinates import boozer_to_cylindrical
 from tests.benchmarks import BENCH_DIR
 
 
@@ -39,7 +41,20 @@ class TestBenchmarksSampleTheReferenceParticles(unittest.TestCase):
                     _, field = bc.build_field(cfg)
                     velocity = bc.particle(cfg).velocity
                     points, vpar = bc.sample_ensemble(field, n, cfg, velocity)
-                    np.testing.assert_array_equal(points, data.starts[:, :3])
+                    if data.coordinates == "cartesian":
+                        # births in Boozer coordinates, mapped as the example
+                        # (and the Cartesian leg) maps them: to rounding, as
+                        # the two machines' maths libraries round trig apart
+                        # (1e-15 m at most, near z = 0)
+                        rphiz = boozer_to_cylindrical(field, points.copy())
+                        np.testing.assert_allclose(
+                            cart.cylindrical_to_cartesian(rphiz),
+                            data.starts[:, :3],
+                            rtol=1e-12,
+                            atol=1e-12,  # [m]
+                        )
+                    else:
+                        np.testing.assert_array_equal(points, data.starts[:, :3])
                     # parallel speeds [m/s] agree to the last bit of the speed
                     # scale, not bitwise: the scaling to [-velocity, velocity]
                     # may round differently, an absolute difference of up to
