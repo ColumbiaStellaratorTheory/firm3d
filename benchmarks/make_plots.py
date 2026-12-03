@@ -657,6 +657,7 @@ def workload(cfg: dict[str, Any], tmax_s: float) -> str:
 # each kind's plotter: (series, cfg, outdir, benchmark) -> Tables
 PLOTTERS: dict[str, Callable[[list[Series], dict[str, Any], Path, str], Tables]] = {
     "loss": plot_loss,
+    "cartesian": plot_loss,
     "collisions": plot_collisions,
     "conservation": lambda series, cfg, outdir, _: plots_conservation.plot(
         series, cfg, outdir

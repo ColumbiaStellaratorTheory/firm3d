@@ -99,6 +99,18 @@ class TestFingerprints(unittest.TestCase):
             rb.fingerprints(cfg)["config"], rb.fingerprints(changed)["config"]
         )
 
+    def test_coil_field_fingerprints_both_input_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            coils, wout = Path(tmp) / "coils", Path(tmp) / "wout.nc"
+            coils.write_text("coils")
+            wout.write_text("wout")
+            cfg = {"coils": {"coils_file": str(coils), "wout_file": str(wout)}}
+            before = rb.equilibrium_sha256(cfg)
+            wout.write_text("another equilibrium")
+            self.assertNotEqual(rb.equilibrium_sha256(cfg), before)
+            coils.write_text("other coils")
+            self.assertNotEqual(rb.equilibrium_sha256(cfg), before)
+
     def test_filed_runs_match_their_benchmark_config(self) -> None:
         """Editing a benchmark's workload in place would orphan its runs.
 

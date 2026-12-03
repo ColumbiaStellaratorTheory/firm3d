@@ -13,6 +13,9 @@ physics comparison), and its own printed summary.
 - collisions: fusion-birth alphas with Coulomb collisions, wall time vs
   ensemble size and the final-state distributions (bench_cpu_collisions.py,
   bench_metal_collisions.py)
+- cartesian: alphas in a coil field traced in Cartesian coordinates, wall
+  time vs ensemble size and the loss-fraction history, as the loss kind
+  (bench_cpu_cartesian.py, bench_metal_cartesian.py)
 """
 
 import math
@@ -249,5 +252,25 @@ KINDS = {
             "tracing": ALPHA_SECTIONS["tracing"] | {"rng_seed"},
         },
         needs_backgrounds=True,
+    ),
+    "cartesian": Kind(
+        "bench_cpu_cartesian.py",
+        "bench_metal_cartesian.py",
+        loss_sanity,
+        loss_summary,
+        sections={
+            **ALPHA_SECTIONS,
+            "coils": frozenset(
+                {
+                    "coils_file",
+                    "wout_file",
+                    "order",
+                    "points_per_period",
+                    "launch_s",
+                    "classifier_h",
+                    "classifier_p",
+                }
+            ),
+        },
     ),
 }
