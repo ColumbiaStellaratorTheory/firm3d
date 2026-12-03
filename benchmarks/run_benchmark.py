@@ -297,6 +297,16 @@ def run_leg(cmd: list[str]) -> dict[str, Any]:
     }
 
 
+def equilibrium_sha256(cfg: dict[str, Any]) -> str:
+    """SHA-256 of the field's input files: the boozmn file's own, or, for a
+    coil field, that of the coils' and the VMEC file's digests together."""
+    if "boozmn_file" in cfg:
+        return sha256_file(BENCH_DIR / cfg["boozmn_file"])
+    coils = cfg["coils"]
+    digests = [sha256_file(BENCH_DIR / coils[k]) for k in ("coils_file", "wout_file")]
+    return hashlib.sha256("".join(digests).encode()).hexdigest()
+
+
 def fingerprints(cfg: dict[str, Any]) -> dict[str, str]:
     """What must match for two runs to be comparable, and what may differ.
 
@@ -310,7 +320,7 @@ def fingerprints(cfg: dict[str, Any]) -> dict[str, str]:
     canonical = json.dumps(workload, sort_keys=True).encode()
     return {
         "config": hashlib.sha256(canonical).hexdigest(),
-        "equilibrium": sha256_file(BENCH_DIR / cfg["boozmn_file"]),
+        "equilibrium": equilibrium_sha256(cfg),
         "metal_sources": metal_sources_sha256(),
     }
 
