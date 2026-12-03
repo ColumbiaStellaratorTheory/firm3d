@@ -65,6 +65,9 @@ class Kind:
     # whether its legs time the same workload, so that their ratio is a
     # speedup the pages may quote
     comparable_timing: bool = True
+    # packages its legs import beyond firm3d's own (pyproject's benchmarks
+    # extra), which run_benchmark.py checks before anything runs
+    requires: tuple[str, ...] = ()
     # environment for the MPI ranks, passed as mpiexec -x NAME=VALUE
     mpi_env: tuple[str, ...] = ()
 
@@ -285,6 +288,7 @@ KINDS = {
         loss_sanity,
         loss_summary,
         sections={**ALPHA_SECTIONS, "coils": COIL_KEYS},
+        requires=("simsopt",),  # the coil field, the sampler, the CPU tracer
     ),
     "cartesian_collisions": Kind(
         "bench_cpu_collisions.py",
@@ -298,6 +302,7 @@ KINDS = {
         },
         needs_backgrounds=True,
         comparable_timing=False,  # the CPU leg traces Boozer coordinates
+        requires=("simsopt",),  # the coil field
     ),
     "trajectories": Kind(
         "bench_cpu_scaling.py",
@@ -312,5 +317,6 @@ KINDS = {
         loss_sanity,
         loss_summary,
         sections={**ALPHA_SECTIONS, "tracing": SAVING_TRACING, "coils": COIL_KEYS},
+        requires=("simsopt",),  # the coil field, the sampler, the CPU tracer
     ),
 }

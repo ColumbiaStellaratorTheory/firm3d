@@ -1,3 +1,4 @@
+import dataclasses
 import tempfile
 import unittest
 from pathlib import Path
@@ -109,6 +110,18 @@ class TestFingerprints(unittest.TestCase):
             self.assertNotEqual(rb.equilibrium_sha256(cfg), before)
             coils.write_text("other coils")
             self.assertNotEqual(rb.equilibrium_sha256(cfg), before)
+
+
+class TestRequirements(unittest.TestCase):
+    def test_coil_field_kinds_need_simsopt(self) -> None:
+        for name in ("cartesian", "cartesian_collisions", "cartesian_trajectories"):
+            self.assertIn("simsopt", kinds.KINDS[name].requires, name)
+        self.assertEqual(kinds.KINDS["loss"].requires, ())
+
+    def test_a_missing_package_is_named(self) -> None:
+        kind = kinds.Kind("a.py", "b.py", kinds.loss_sanity, kinds.loss_summary)
+        needy = dataclasses.replace(kind, requires=("numpy", "no_such_package_xyz"))
+        self.assertEqual(rb.missing_packages(needy), ["no_such_package_xyz"])
 
 
 class TestParseArgs(unittest.TestCase):

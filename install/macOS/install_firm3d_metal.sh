@@ -108,7 +108,7 @@ say "Building and installing FIRM3D (compiles the C++/Metal extension: a few min
 # multithreaded loop. OpenMP only threads the field setup's Fourier
 # transforms; CPU tracing is parallel over MPI ranks.
 CMAKE_ARGS="${CMAKE_ARGS:+$CMAKE_ARGS }-DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=ON" \
-    uv pip install --python .venv/bin/python --reinstall-package firm3d -e ".[dev]"
+    uv pip install --python .venv/bin/python --reinstall-package firm3d -e ".[dev,benchmarks]"
 
 say "Verifying the Metal backend"
 .venv/bin/python -c '
