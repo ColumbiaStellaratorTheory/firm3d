@@ -43,6 +43,7 @@ Two workloads, defined once in `alpha-loss-wistell-a.yaml`:
 ## Results
 
 <!-- make_plots:summary -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/alpha-loss-wistell-a/scaling.png)
@@ -71,6 +72,7 @@ comparison, free of each machine's CPU baseline.*
 ## Physics agreement, marker by marker
 
 <!-- make_plots:physics -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:physics -->
 
 Every trace follows the same seeded markers, so `make_plots.py` compares

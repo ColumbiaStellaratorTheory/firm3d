@@ -40,6 +40,7 @@ CPU leg's is exact.
 ## Results
 
 <!-- make_plots:summary -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-cartesian-collisional/scaling.png)
@@ -66,6 +67,7 @@ the coil field leaves the alphas at a mean v / v0 of 0.9665 after 10 ms
 against the equilibrium's 0.9603, so expect a shift of that order.
 
 <!-- make_plots:distributions -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:distributions -->
 
 ## Upstream's CUDA run, for reference
@@ -83,6 +85,7 @@ with the same flux label, so each machine's GPU trace compares with it like
 for like.
 
 <!-- make_plots:reference -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:reference -->
 
 Upstream's data are not in this repository, so only the maintainer can

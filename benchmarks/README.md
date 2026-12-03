@@ -9,6 +9,14 @@ from every contributor's Mac are filed here and plotted together.
 ## At a glance
 
 <!-- make_plots:at-a-glance -->
+<!-- markdownlint-disable MD033 -->
+<table>
+<thead><tr><th>Benchmark</th><th>Machine</th><th>Speedup, GPU over CPU</th><th>Physics, GPU against CPU</th></tr></thead>
+<tbody>
+<tr><td colspan="4">No runs of the current suite yet: see <a href="#benchmark-your-mac">Benchmark your Mac</a>.</td></tr>
+</tbody>
+</table>
+<!-- markdownlint-enable MD033 -->
 <!-- /make_plots:at-a-glance -->
 
 An overview of what has been run, and on which machines: each benchmark

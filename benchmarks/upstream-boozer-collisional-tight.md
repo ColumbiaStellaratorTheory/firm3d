@@ -35,6 +35,7 @@ benchmark.
 ## Results
 
 <!-- make_plots:summary -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/upstream-boozer-collisional-tight/scaling.png)
@@ -57,6 +58,7 @@ paired mean shift with its 95% interval, spread ratio, KS and
 Anderson–Darling, over the alphas confined in both traces.
 
 <!-- make_plots:distributions -->
+*No runs of the current suite yet: see [Benchmark your Mac](README.md#benchmark-your-mac).*
 <!-- /make_plots:distributions -->
 
 In the runs archived on 2026-12-03 (M4, 2026-12-02), the CPU and Metal collision operators agree in
