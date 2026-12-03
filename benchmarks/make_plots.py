@@ -26,6 +26,7 @@ python make_plots.py [benchmark ...]    (default: every benchmark in results/)
 
 import re
 import sys
+from html import escape
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -99,8 +100,7 @@ def main(names: list[str]) -> None:
         outdir = PLOTS_DIR / bench_dir.name
         outdir.mkdir(parents=True, exist_ok=True)
         tables = PLOTTERS[kinds.kind_of(cfg)](series, cfg, outdir, bench_dir.name)
-        title = f"[{tables.glance_title}]({bench_dir.name}.md)"
-        headlines.append((title, tables.headline))
+        headlines.append((bench_dir.name, tables.glance_title, tables.headline))
         plotted.add(bench_dir.name)
         print(f"{bench_dir.name}: {len(series)} machine(s) -> {outdir}\n")
         for table in tables.page.values():
@@ -185,54 +185,86 @@ def marker_bounds(text: str, name: str) -> tuple[int, int] | None:
     return None if i < 0 or j < i else (i + len(start), j)
 
 
-GLANCE_BENCHMARK = re.compile(r"^\| \[[^\]]*\]\(([^)]+)\.md\) \|")
-
-
-def merge_glance(existing: str, table: str, named: set[str]) -> str:
-    """The at-a-glance table with the named benchmarks' rows replaced.
-
-    Plotting only some benchmarks must not drop the others' rows: those are
-    kept from ``existing`` (the table as last written), the named ones' come
-    from ``table``. Rows are ordered by benchmark name, as plotting every
-    benchmark orders them, keeping each benchmark's machines in order.
-    """
-    kept = [(glance_benchmark(line), line) for line in existing.splitlines()]
-    plotted = [(glance_benchmark(line), line) for line in table.splitlines()]
-    rows = [(b, line) for b, line in kept if b is not None and b not in named]
-    rows += [(b, line) for b, line in plotted if b is not None]
-    rows.sort(key=lambda row: row[0])
-    return "\n".join(
-        [GLANCE_HEADER, "| --- | --- | --- | --- |"] + [r for _, r in rows]
-    )
-
-
-def glance_benchmark(line: str) -> str | None:
-    """The benchmark a glance-table line is a row of, or None if no row."""
-    m = GLANCE_BENCHMARK.match(line)
-    return None if m is None else m.group(1)
-
-
-GLANCE_HEADER = (
-    "| Benchmark | Machine | Speedup, GPU over CPU | Physics, GPU against CPU |"
+# The at-a-glance table is HTML, so that a benchmark's cell can span its
+# machines' rows (Markdown tables cannot span): one <tbody> per benchmark,
+# which merge_glance replaces whole. markdownlint's inline-HTML rule is off
+# for the table alone.
+GLANCE_COLUMNS = (
+    "Benchmark",
+    "Machine",
+    "Speedup, GPU over CPU",
+    "Physics, GPU against CPU",
 )
+GLANCE_OPEN = (
+    "<!-- markdownlint-disable MD033 -->\n<table>\n<thead><tr>"
+    + "".join(f"<th>{c}</th>" for c in GLANCE_COLUMNS)
+    + "</tr></thead>"
+)
+GLANCE_CLOSE = "</table>\n<!-- markdownlint-enable MD033 -->"
+GLANCE_BLOCK = re.compile(r"<tbody>.*?</tbody>", re.S)
+GLANCE_BENCHMARK = re.compile(r'<a href="([^"]+)\.md">')
 
 
 def glance_table(
-    benchmarks: list[tuple[str, dict[tuple[str | int, ...], Headline]]],
+    benchmarks: list[tuple[str, str, dict[tuple[str | int, ...], Headline]]],
 ) -> str:
-    """Markdown table: one row per benchmark and machine.
+    """The at-a-glance table: per benchmark, a row per machine that ran it.
 
-    Each benchmark contributes its title and, per machine, a speedup and a
-    physics cell that say what they measure, so a new benchmark adds rows
-    rather than columns. Benchmarks keep the order given; within one, the
-    machines follow their first run of it, each named as the run its numbers
-    come from names it.
+    Each benchmark (its name, its title, and its machines' headlines) is a
+    block whose linked title spans its machines' rows; each machine's row
+    gives its speedup and a physics cell that says what it measures, so a
+    new benchmark adds rows rather than columns. Benchmarks keep the order
+    given; within one, the machines follow their first run of it.
     """
-    lines = [GLANCE_HEADER, "| --- | --- | --- | --- |"]
-    for title, rows in benchmarks:
-        for h in sorted(rows.values(), key=lambda h: h.first_run):
-            lines.append(f"| {title} | {h.label} | {h.speedup} | {h.physics} |")
+    blocks = [glance_block(name, title, rows) for name, title, rows in benchmarks]
+    return "\n".join([GLANCE_OPEN, *blocks, GLANCE_CLOSE])
+
+
+def glance_block(
+    benchmark: str, title: str, rows: dict[tuple[str | int, ...], Headline]
+) -> str:
+    """One benchmark's <tbody>: its title, linked to its page, spanning one
+    row per machine."""
+    machines = sorted(rows.values(), key=lambda h: h.first_run)
+    lines = ["<tbody>"]
+    for i, h in enumerate(machines):
+        head = (
+            f'<td rowspan="{len(machines)}"><a href="{benchmark}.md">'
+            f"{escape(title)}</a></td>"
+            if i == 0
+            else ""
+        )
+        cells = "".join(
+            f"<td>{escape(c)}</td>" for c in (h.label, h.speedup, h.physics)
+        )
+        lines.append(f"<tr>{head}{cells}</tr>")
+    lines.append("</tbody>")
     return "\n".join(lines)
+
+
+def merge_glance(existing: str, table: str, named: set[str]) -> str:
+    """The at-a-glance table with the named benchmarks' blocks replaced.
+
+    Plotting only some benchmarks must not drop the others' blocks: those
+    are kept from ``existing`` (the table as last written), the named ones'
+    come from ``table``. Blocks are ordered by benchmark name, as plotting
+    every benchmark orders them.
+    """
+    blocks = {
+        name: block
+        for block in GLANCE_BLOCK.findall(existing)
+        if (name := glance_benchmark(block)) is not None and name not in named
+    }
+    for block in GLANCE_BLOCK.findall(table):
+        if (name := glance_benchmark(block)) is not None:
+            blocks[name] = block
+    return "\n".join([GLANCE_OPEN, *(blocks[k] for k in sorted(blocks)), GLANCE_CLOSE])
+
+
+def glance_benchmark(block: str) -> str | None:
+    """The benchmark a glance-table block belongs to, or None."""
+    m = GLANCE_BENCHMARK.search(block)
+    return None if m is None else m.group(1)
 
 
 def plot_loss(

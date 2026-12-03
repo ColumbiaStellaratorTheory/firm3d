@@ -11,7 +11,10 @@ from every contributor's Mac are filed here and plotted together.
 <!-- make_plots:at-a-glance -->
 <!-- /make_plots:at-a-glance -->
 
-One row per benchmark and machine. Speedups are wall-time ratios, CPU (MPI,
+An overview of what has been run, and on which machines: each benchmark
+spans one row per machine that has run it (its latest run that passed the
+sanity check). The full data are on each benchmark's page and in the
+technical report. Speedups are wall-time ratios, CPU (MPI,
 one rank per physical core) over GPU, for the workload in brackets; a CPU
 leg capped below that by memory is marked, since fewer ranks flatter the
 GPU. For the loss benchmarks, the physics is the GPU's change in markers
@@ -19,7 +22,10 @@ lost relative to the CPU, with its 95% interval; their pages compare the
 markers one by one. For conservation, it is each backend's best median
 drift of a conserved momentum, normalised as on the
 [conservation page](conservation-qh.md); "with builds" charges each
-backend's one-off field build to a single trace, the worst case.
+backend's one-off field build to a single trace, the worst case. For the
+collisional benchmarks, it is the paired shift in mean speed at tmax; the
+Cartesian collisional one quotes no speedup, as its CPU leg traces a
+different workload.
 
 ## Benchmarks
 
