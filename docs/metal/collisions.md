@@ -2,7 +2,7 @@
 
 Status: design approved 2026-12-01; the float32 measurement (below), the
 Boozer kernel and wrapper, the tests, and the benchmark kind
-(`benchmarks/upstream-boozer-collisional.yaml`) done the same day.
+(`benchmarks/suite/upstream-boozer-collisional/config.yaml`) done the same day.
 Cartesian collisions followed on 2026-12-03, reusing everything here: as
 in CUDA, a collisional Cartesian table carries an eighth column, the flux
 label the background profiles are read at, and the kick takes |B| as the
@@ -171,8 +171,9 @@ the alphas slow by about 4% in 10 ms (mean v / v0 0.960 in upstream's CUDA
 run, born mostly near the hot core). A 100 ms leg (upstream's
 non-benchmark default) can follow for more signal.
 
-Measured 2026-12-01 (`benchmarks/upstream-boozer-collisional.md`): the
-paired shift resolves a CPU-vs-GPU speed gap of 5.8e-4 v0, with Metal on
+Measured 2026-12-01
+(`benchmarks/suite/upstream-boozer-collisional/README.md`): the paired shift
+resolves a CPU-vs-GPU speed gap of 5.8e-4 v0, with Metal on
 CUDA's side, and its cause is the orbit integrator at tol 1e-6, not the
 collision kick. Without collisions, 1,000 alphas over 10 ms lose energy:
 mean v / v0 − 1 of −4.2e-3 (CPU) and −4.9e-3 (Metal), the paired CPU-Metal
@@ -182,8 +183,9 @@ the CPU slows the alphas by 3.92% at 1e-6 and 3.55% at 1e-8: about a tenth
 of the 4% above, CUDA's included, is integration error. Comparing the
 collision operators themselves needs tolerances at which the orbits
 conserve energy; at upstream's 1e-6 the benchmark measures the workload
-as upstream runs it. `benchmarks/upstream-boozer-collisional-tight.md` does
-the former (2026-12-02): CPU at 1e-8 and Metal at 1e-7 agree in speed to
+as upstream runs it.
+`benchmarks/suite/upstream-boozer-collisional-tight/README.md` does the former
+(2026-12-02): CPU at 1e-8 and Metal at 1e-7 agree in speed to
 −6.4e-5 v0 (interval straddling zero) on 10,000 alphas, both slowing them
 by 3.51%, against 3.97% in upstream's CUDA run at 1e-6.
 
@@ -242,5 +244,6 @@ above).
 2. Kernel and wrapper (one to two days). Boozer done 2026-12-01.
 3. Tests (about a day). Done 2026-12-01: `tests/field/test_metal_collisions.py`.
 4. The benchmark kind (about a day). Done 2026-12-01: the `collisions` kind
-   in `benchmarks/kinds.py`, `collision_stats.py`, and the page
-   `benchmarks/upstream-boozer-collisional.md`.
+   in `benchmarks/tooling/kinds.py`,
+   `benchmarks/tooling/analysis/collision_stats.py`, and the page
+   `benchmarks/suite/upstream-boozer-collisional/README.md`.

@@ -8,11 +8,11 @@ from pathlib import Path
 from unittest import mock
 
 
-import bench_common as bc
-import kinds
+from tooling import common as bc
+from tooling import fingerprints as fp
+from tooling import kinds
 import make_plots as mp
-import run_benchmark as rb
-from plot_common import Headline
+from tooling.plotting.common import Headline
 from tests.benchmarks.support import (
     COLLISION_CONFIG,
     LOSS_CONFIG,
@@ -24,6 +24,7 @@ from tests.benchmarks.support import (
     marker_page,
     rng,
     run_make_plots,
+    suite_file,
     write_collision_run,
     write_conservation_run,
     write_loss_run,
@@ -100,7 +101,9 @@ class TestDefaultBenchmarks(unittest.TestCase):
             results = root / "results"
             for name in ("filed", mp.ARCHIVE):
                 (results / name).mkdir(parents=True)
-            (root / "unrun.yaml").write_text("seed: 1\n")  # in the suite, never run
+            suite_file(root, "unrun", "config.yaml").write_text(
+                "seed: 1\n"
+            )  # in the suite, never run
             self.assertEqual(
                 [d.name for d in mp.default_benchmarks(results, root)],
                 ["filed", "unrun"],
@@ -114,11 +117,13 @@ class TestPlaceholders(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "results").mkdir()
-            (root / "unrun.yaml").write_text("seed: 1\n")
-            (root / "unrun.md").write_text(marker_page("summary", "physics"))
+            suite_file(root, "unrun", "config.yaml").write_text("seed: 1\n")
+            suite_file(root, "unrun", "README.md").write_text(
+                marker_page("summary", "physics")
+            )
             (root / "README.md").write_text(marker_page("at-a-glance"))
             run_make_plots(root)
-            page = (root / "unrun.md").read_text()
+            page = suite_file(root, "unrun", "README.md").read_text()
             readme = (root / "README.md").read_text()
         self.assertEqual(page.count(mp.PLACEHOLDER), 2)  # every table
         self.assertIn(mp.GLANCE_EMPTY, readme)
@@ -136,7 +141,7 @@ class TestPlaceholders(unittest.TestCase):
             run_make_plots(root, ["loss-bench"])
             readme = (root / "README.md").read_text()
         self.assertNotIn("No runs of the current suite yet", readme)
-        self.assertIn('<a href="loss-bench.md">', readme)
+        self.assertIn('<a href="suite/loss-bench/README.md">', readme)
 
 
 class TestCurrentRuns(unittest.TestCase):
@@ -145,11 +150,15 @@ class TestCurrentRuns(unittest.TestCase):
 
     def test_runs_of_an_earlier_workload_are_left_out(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "field.nc").write_text("an equilibrium")
+            # a repository: input files relative to it, the benchmarks inside
+            repo = Path(tmp)
+            root = repo / "benchmarks"
+            (repo / "field.nc").write_text("an equilibrium")
             cfg = {**LOSS_CONFIG, "boozmn_file": "field.nc"}
-            (root / "bench.yaml").write_text(json.dumps(cfg))  # YAML reads JSON
-            current = rb.workload_fingerprints(cfg, root)
+            suite_file(root, "bench", "config.yaml").write_text(
+                json.dumps(cfg)
+            )  # YAML reads JSON
+            current = fp.workload_fingerprints(cfg, repo)
             old = {**current, "config": "an earlier config"}
             for name, prints, created in (
                 ("now", current, "2026-11-02T10:00Z"),
@@ -266,11 +275,13 @@ class TestGlanceTable(unittest.TestCase):
         # which follow their first run
         self.assertEqual(
             rows[0],
-            '<tr><td rowspan="1"><a href="loss.md">Loss</a></td>'
+            '<tr><td rowspan="1"><a href="suite/loss/README.md">Loss</a></td>'
             "<td>Mac A</td><td>6.7×</td><td>lost +1%</td></tr>",
         )
         self.assertIn(
-            '<td rowspan="2"><a href="cons.md">Cons</a></td><td>Mac B</td>', rows[1]
+            '<td rowspan="2"><a href="suite/cons/README.md">Cons</a></td>'
+            "<td>Mac B</td>",
+            rows[1],
         )
         self.assertEqual(
             rows[2], "<tr><td>Mac A</td><td>5.0×</td><td>drift 2e-6</td></tr>"
@@ -295,7 +306,7 @@ class TestEndToEnd(unittest.TestCase):
         # the tests only read what it wrote: one make_plots run serves them all
         cls.tmp = tempfile.TemporaryDirectory()
         root = Path(cls.tmp.name)
-        cls.results, cls.plots = root / "results", root / "plots"
+        cls.results, cls.plots = root / "results", root / "suite"
         m1 = machine_record(
             chip="Apple M1", gpu_cores=7, model_identifier="MacBookAir10,1"
         )
@@ -321,12 +332,13 @@ class TestEndToEnd(unittest.TestCase):
             machine=m1,
             mpi_ranks=5,
         )
-        for page, markers in (
-            ("loss-bench.md", ("summary", "physics")),
-            ("cons-bench.md", ("summary", "agreement")),
-            ("README.md", ("at-a-glance",)),
-        ):
-            (root / page).write_text(marker_page(*markers))
+        suite_file(root, "loss-bench", "README.md").write_text(
+            marker_page("summary", "physics")
+        )
+        suite_file(root, "cons-bench", "README.md").write_text(
+            marker_page("summary", "agreement")
+        )
+        (root / "README.md").write_text(marker_page("at-a-glance"))
         cls.root = root
         cls.warned = run_make_plots(root)
 
@@ -336,27 +348,31 @@ class TestEndToEnd(unittest.TestCase):
 
     def test_writes_every_figure(self) -> None:
         for figure in (
-            "loss-bench/scaling.png",
-            "loss-bench/validation.png",
-            "loss-bench/gpu_machines.png",
-            "cons-bench/drift_vs_tolerance.png",
-            "cons-bench/work_precision.png",
+            "loss-bench/plots/scaling.png",
+            "loss-bench/plots/validation.png",
+            "loss-bench/plots/gpu_machines.png",
+            "cons-bench/plots/drift_vs_tolerance.png",
+            "cons-bench/plots/work_precision.png",
         ):
             self.assertGreater((self.plots / figure).stat().st_size, 10_000, figure)
 
     def test_fills_every_page(self) -> None:
-        loss_page = (self.root / "loss-bench.md").read_text()
+        loss_page = suite_file(self.root, "loss-bench", "README.md").read_text()
         self.assertIn("Apple M1", loss_page)
         self.assertIn("fates differ", loss_page)  # the biased GPU, as numbers
         self.assertNotIn("FAIL", loss_page)
-        cons_page = (self.root / "cons-bench.md").read_text()
+        cons_page = suite_file(self.root, "cons-bench", "README.md").read_text()
         self.assertIn("identical", cons_page)  # same synthetic drifts on both machines
         glance = (self.root / "README.md").read_text()
         self.assertIn(
-            '<td rowspan="2"><a href="loss-bench.md">Alpha losses</a></td>', glance
+            '<td rowspan="2"><a href="suite/loss-bench/README.md">'
+            "Alpha losses</a></td>",
+            glance,
         )
         self.assertIn(
-            '<td rowspan="2"><a href="cons-bench.md">Conservation</a></td>', glance
+            '<td rowspan="2"><a href="suite/cons-bench/README.md">'
+            "Conservation</a></td>",
+            glance,
         )
         self.assertIn("best median drift", glance)
         self.assertEqual(glance.count("<td>MacBook"), 4)  # 2 benchmarks x 2 machines
@@ -381,8 +397,8 @@ class TestTwoLossBenchmarks(unittest.TestCase):
             (root / "README.md").write_text(marker_page("at-a-glance"))
             run_make_plots(root)
             glance = (root / "README.md").read_text()
-        self.assertIn('<a href="untitled.md">Alpha losses</a>', glance)
-        self.assertIn('<a href="titled.md">Upstream losses</a>', glance)
+        self.assertIn('<a href="suite/untitled/README.md">Alpha losses</a>', glance)
+        self.assertIn('<a href="suite/titled/README.md">Upstream losses</a>', glance)
         self.assertEqual(glance.count("markers lost"), 2)
 
 
@@ -408,7 +424,7 @@ class TestPlottingNamedBenchmarks(unittest.TestCase):
         self.assertNotIn("stale", glance)
         blocks = mp.GLANCE_BLOCK.findall(glance)
         self.assertEqual(len(blocks), 3)
-        self.assertIn("loss-bench.md", blocks[0])  # ordered by benchmark name
+        self.assertIn("suite/loss-bench/", blocks[0])  # ordered by benchmark name
         self.assertEqual(blocks[1:], [other, later])
 
 
@@ -436,7 +452,7 @@ class TestPlottingUnplottableBenchmarks(unittest.TestCase):
     def test_trailing_slash_replaces_the_row(self) -> None:
         glance = self.plot(["loss-bench/"], sanity=True)
         self.assertNotIn("stale", glance)
-        self.assertEqual(glance.count('href="loss-bench.md"'), 1)
+        self.assertEqual(glance.count('href="suite/loss-bench/README.md"'), 1)
 
 
 class TestIncomparableTimings(unittest.TestCase):
@@ -449,10 +465,12 @@ class TestIncomparableTimings(unittest.TestCase):
             write_collision_run(
                 root / "results" / "cc", "m4", created="2026-11-01T10:00Z", config=cfg
             )
-            (root / "cc.md").write_text(marker_page("summary", "distributions"))
+            suite_file(root, "cc", "README.md").write_text(
+                marker_page("summary", "distributions")
+            )
             (root / "README.md").write_text(marker_page("at-a-glance"))
             run_make_plots(root)
-            summary = (root / "cc.md").read_text()
+            summary = suite_file(root, "cc", "README.md").read_text()
             glance = (root / "README.md").read_text()
         # the synthetic CPU leg is 7x slower: that ratio must not appear
         self.assertNotIn("7.0×", summary)
@@ -468,7 +486,7 @@ class TestCollisionBenchmark(unittest.TestCase):
         # the tests only read what it wrote: one make_plots run serves them all
         cls.tmp = tempfile.TemporaryDirectory()
         root = Path(cls.tmp.name)
-        cls.plots = root / "plots"
+        cls.plots = root / "suite"
         results = root / "results" / "coll-bench"
         write_collision_run(results, "m4", created="2026-12-01T10:00:00Z")
         write_collision_run(  # a GPU that slows the alphas too little
@@ -492,7 +510,7 @@ class TestCollisionBenchmark(unittest.TestCase):
             f"data_dir: {data}\nparticle_data:\n  coll-bench: coll.csv\n"
         )
         markers = ("summary", "distributions", "reference")
-        (root / "coll-bench.md").write_text(marker_page(*markers))
+        suite_file(root, "coll-bench", "README.md").write_text(marker_page(*markers))
         (root / "README.md").write_text(marker_page("at-a-glance"))
         cls.root = root
         run_make_plots(root)
@@ -503,11 +521,11 @@ class TestCollisionBenchmark(unittest.TestCase):
 
     def test_writes_every_figure(self) -> None:
         for figure in ("scaling.png", "gpu_machines.png", "distributions.png"):
-            path = self.plots / "coll-bench" / figure
+            path = self.plots / "coll-bench" / "plots" / figure
             self.assertGreater(path.stat().st_size, 10_000, figure)
 
     def test_fills_the_page(self) -> None:
-        page = (self.root / "coll-bench.md").read_text()
+        page = suite_file(self.root, "coll-bench", "README.md").read_text()
         self.assertEqual(page.count("| CPU vs GPU |"), 2)  # one per machine
         self.assertEqual(page.count("| CUDA double vs GPU |"), 2)
         self.assertIn("sha256", page)
@@ -515,7 +533,9 @@ class TestCollisionBenchmark(unittest.TestCase):
 
     def test_glance_row_reports_the_speed_shift(self) -> None:
         glance = (self.root / "README.md").read_text()
-        self.assertIn('<a href="coll-bench.md">Collisional alphas</a>', glance)
+        self.assertIn(
+            '<a href="suite/coll-bench/README.md">Collisional alphas</a>', glance
+        )
         (block,) = mp.GLANCE_BLOCK.findall(glance)
         m4, m1 = (line for line in block.splitlines() if line.startswith("<tr>"))
         self.assertIn("mean speed at tmax vs CPU", m4)

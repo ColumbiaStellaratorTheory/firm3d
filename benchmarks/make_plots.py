@@ -1,23 +1,24 @@
 """Benchmark plots across machines: CPU (MPI) vs Metal GPU tracing.
 
 Reads every run filed by run_benchmark.py under results/<benchmark>/ and
-writes figures per benchmark to plots/<benchmark>/, by kind (kinds.py):
+writes figures per benchmark to plots/<benchmark>/, by kind (tooling/kinds.py):
 
 - loss (this module): scaling.png (wall time vs ensemble size, with a
   speedup panel), validation.png (loss-fraction curves), and
   gpu_machines.png (GPU wall time, machine by machine)
-- conservation (plots_conservation.py): p_eta drift against tolerance
+- conservation (tooling/plotting/conservation.py): p_eta drift against tolerance
   and resolution, and accuracy against tracing time
 - collisions (this module): scaling.png and gpu_machines.png as for loss,
   and distributions.png (speed, pitch, and flux label at tmax, against a
   reference run's where its data are here), with the final-state
-  comparison of collision_stats.py in the tables
+  comparison of tooling/analysis/collision_stats.py in the tables
 
 The shared encoding, run selection, and comparability rules are in
-plot_common.py. For loss benchmarks each plotted machine also gets a
-marker-by-marker physics check (physics_check.py): its CPU against its GPU,
-and its traces against the first machine's, reported as numbers rather than
-a verdict. Prints Markdown tables per benchmark for the README.
+tooling/plotting/common.py. For loss benchmarks each plotted machine also
+gets a marker-by-marker physics check (tooling/analysis/physics_check.py):
+its CPU against its GPU, and its traces against the first machine's,
+reported as numbers rather than a verdict. Prints Markdown tables per
+benchmark for the README.
 
 Usage
 -----
@@ -36,14 +37,14 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.lines import Line2D
 
-import bench_common as bc
-import collision_stats as cs
-import kinds
-import run_benchmark as rb
-import physics_check as phys
-import plots_conservation
-import reference_runs as refs
-from plot_common import (
+from tooling import common as bc
+from tooling.analysis import collision_stats as cs
+from tooling import kinds
+from tooling import fingerprints as fp
+from tooling.analysis import physics_check as phys
+from tooling.analysis import reference_runs as refs
+from tooling.plotting import conservation as plots_conservation
+from tooling.plotting.common import (
     ALPHA,
     C_CPU,
     C_GPU,
@@ -68,7 +69,13 @@ from plot_common import (
 
 BENCH_DIR = Path(__file__).resolve().parent
 RESULTS_DIR = BENCH_DIR / "results"
-PLOTS_DIR = BENCH_DIR / "plots"
+
+
+def benchmark_dir(benchmark: str) -> Path:
+    """A benchmark's folder of the suite: its config, page (README.md) and plots."""
+    return BENCH_DIR / "suite" / benchmark
+
+
 ARCHIVE = "archive"  # results/archive/ holds runs that are never plotted
 LABEL_GAP = 0.08  # minimum vertical spacing of speedup labels, fraction of the axis
 
@@ -91,7 +98,7 @@ def main(names: list[str]) -> None:
         runs = current_runs(filed, bench_dir.name)
         if not runs:
             warn(f"{bench_dir.name}: no completed runs of its current workload")
-            fill_placeholders(BENCH_DIR / f"{bench_dir.name}.md")
+            fill_placeholders(benchmark_dir(bench_dir.name) / "README.md")
             continue
         check_comparable(runs)
         series = select_series(runs)
@@ -99,7 +106,7 @@ def main(names: list[str]) -> None:
             warn(f"{bench_dir.name}: no run passed its sanity check")
             continue
         cfg = series[0].run.record["config"]
-        outdir = PLOTS_DIR / bench_dir.name
+        outdir = benchmark_dir(bench_dir.name) / "plots"
         outdir.mkdir(parents=True, exist_ok=True)
         tables = PLOTTERS[kinds.kind_of(cfg)](series, cfg, outdir, bench_dir.name)
         headlines.append((bench_dir.name, tables.glance_title, tables.headline))
@@ -107,7 +114,7 @@ def main(names: list[str]) -> None:
         print(f"{bench_dir.name}: {len(series)} machine(s) -> {outdir}\n")
         for table in tables.page.values():
             print(f"{table}\n")
-        fill_page(BENCH_DIR / f"{bench_dir.name}.md", tables.page)
+        fill_page(benchmark_dir(bench_dir.name) / "README.md", tables.page)
     if headlines:
         glance = glance_table(headlines)
         if names:  # the other benchmarks keep their rows as last written
@@ -125,7 +132,7 @@ def default_benchmarks(results_dir: Path, bench_dir: Path) -> list[Path]:
     """The benchmarks plotted when none are named: every benchmark of the
     suite (a config in bench_dir), run or not, and every results folder but
     the archive (runs of a benchmark no longer in the suite)."""
-    names = {p.stem for p in bench_dir.glob("*.yaml")}
+    names = set(bc.suite_benchmarks(bench_dir / "suite"))
     if results_dir.is_dir():
         names |= {
             d.name for d in results_dir.iterdir() if d.is_dir() and d.name != ARCHIVE
@@ -137,7 +144,7 @@ def default_benchmarks(results_dir: Path, bench_dir: Path) -> list[Path]:
 # is filed
 PLACEHOLDER = (
     "*No runs of the current suite yet: see "
-    "[Benchmark your Mac](README.md#benchmark-your-mac).*"
+    "[Benchmark your Mac](../../README.md#benchmark-your-mac).*"
 )
 PAGE_MARKER = re.compile(r"<!-- make_plots:([a-z-]+) -->")
 
@@ -156,14 +163,14 @@ def current_runs(runs: list[Run], benchmark: str) -> list[Run]:
     workload as its config is now.
 
     A benchmark keeps its name when its workload changes, and the suite its
-    benchmarks when its code does (bench_common.SUITE_VERSION), so a folder
+    benchmarks when its code does (tooling.common.SUITE_VERSION), so a folder
     can hold runs of earlier workloads or versions: those are left out, with
     a warning that names them for re-running. A benchmark without a config
     (no longer in the suite, plotted by name) is filtered by version only.
     """
-    path = BENCH_DIR / f"{benchmark}.yaml"
+    path = bc.config_path(benchmark, BENCH_DIR / "suite")
     want = (
-        rb.workload_fingerprints(bc.load_config(path), BENCH_DIR)
+        fp.workload_fingerprints(bc.load_config(path), BENCH_DIR.parent)
         if path.exists()
         else {}
     )
@@ -247,7 +254,7 @@ GLANCE_EMPTY = "\n".join(
         GLANCE_CLOSE,
     ]
 )
-GLANCE_BENCHMARK = re.compile(r'<a href="([^"]+)\.md">')
+GLANCE_BENCHMARK = re.compile(r'<a href="suite/([^/"]+)/README\.md">')
 
 
 def glance_table(
@@ -274,7 +281,7 @@ def glance_block(
     lines = ["<tbody>"]
     for i, h in enumerate(machines):
         head = (
-            f'<td rowspan="{len(machines)}"><a href="{benchmark}.md">'
+            f'<td rowspan="{len(machines)}"><a href="suite/{benchmark}/README.md">'
             f"{escape(title)}</a></td>"
             if i == 0
             else ""
@@ -430,7 +437,7 @@ def plot_collisions(
 ) -> Tables:
     """Collisional benchmark: three figures, tables, and headline.
 
-    The traces are compared in distribution (collision_stats.py): each
+    The traces are compared in distribution (tooling/analysis/collision_stats.py): each
     machine's CPU against its GPU, and, where the benchmark's reference run
     has data on this machine, the reference against each.
     """
@@ -491,11 +498,9 @@ def reference_final_states(
     """
     if data.coordinates != "cartesian":
         return data.collisional_final_states()
-    import bench_cartesian_common as cart  # simsopt and scipy, Cartesian only
+    from tooling import cartesian as cart  # simsopt and scipy, Cartesian only
 
-    bri, bfield = bc.build_field(
-        {**cfg, "boozmn_file": str(BENCH_DIR / cfg["boozmn_file"])}
-    )
+    bri, bfield = bc.build_field(cfg)
     return data.collisional_final_states(cart.flux_label(bfield, bri.nfp))
 
 
@@ -504,7 +509,7 @@ def comparison_table(rows: list[tuple[str, str, cs.FinalStateComparison]]) -> st
 
     Each row names the machine, which traces it compares (a against b), and
     the particles confined in both; each variable's cell is
-    collision_stats.describe's.
+    tooling.analysis.collision_stats.describe's.
     """
     header = " | ".join(cs.VARIABLES.values())
     lines = [

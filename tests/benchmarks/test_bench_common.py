@@ -8,7 +8,7 @@ from typing import cast
 
 import numpy as np
 
-import bench_common as bc
+from tooling import common as bc
 from tests.benchmarks import BENCH_DIR
 
 TMAX = 1e-2
@@ -28,7 +28,7 @@ class TestParticle(unittest.TestCase):
             bc.particle({"seed": 1})
 
     def test_every_config_pins_a_particle(self) -> None:
-        for path in BENCH_DIR.glob("*.yaml"):
+        for path in bc.SUITE_DIR.glob("*/config.yaml"):
             with self.subTest(config=path.name):
                 self.assertGreater(bc.particle(bc.load_config(path)).mass, 0.0)
 
@@ -67,7 +67,7 @@ class TestBackgrounds(unittest.TestCase):
                 bc.Backgrounds.from_config({"backgrounds": section})
 
     def test_the_upstream_example_s_plasma(self) -> None:
-        cfg = bc.load_config(BENCH_DIR / "upstream-boozer-collisional.yaml")
+        cfg = bc.load_config(bc.config_path("upstream-boozer-collisional"))
         backgrounds = bc.Backgrounds.from_config(cfg)
         fractions = [s.density_fraction for s in backgrounds.species]
         self.assertEqual(fractions, [0.5, 0.5, 1.0])  # quasi-neutral D-T
@@ -92,7 +92,7 @@ class TestFieldOptions(unittest.TestCase):
             bc.gpu_table_from({"gpu_table_from": "radial-interpolant"})
 
     def test_every_config_names_a_known_gpu_table_source(self) -> None:
-        for path in BENCH_DIR.glob("*.yaml"):
+        for path in bc.SUITE_DIR.glob("*/config.yaml"):
             bc.gpu_table_from(bc.load_config(path))
 
 
@@ -165,7 +165,7 @@ class TestWorkloadOptions(unittest.TestCase):
         bc.validate_workload({**WORKLOAD, **waves})
 
     def test_every_config_passes_workload_validation(self) -> None:
-        for path in BENCH_DIR.glob("*.yaml"):
+        for path in bc.SUITE_DIR.glob("*/config.yaml"):
             with self.subTest(config=path.name):
                 bc.validate_workload(bc.load_config(path))
 

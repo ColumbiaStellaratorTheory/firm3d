@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-import physics_check as phys
+from tooling.analysis import physics_check as phys
 from tests.benchmarks.support import SEED, TMAX, final_states, rng
 
 N = 2000

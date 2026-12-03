@@ -1,0 +1,52 @@
+# Benchmark "upstream-cartesian-trajectories": CPU-vs-Metal tracing of alphas
+# in a coil field in Cartesian coordinates with every particle's state saved
+# every microsecond, on the workload of upstream firm3d's
+# examples/gpu_cartesian_trajectories: the ATEN coil field interpolated on a
+# cylindrical grid of 30 radial points, alphas from the s = 0.3 surface,
+# tolerance 1e-8, 0.1 ms, a save every 1e-6 s, 1,000 alphas. The example is not
+# in upstream's GPU CI and has no CUDA reference data; it draws its alphas
+# unseeded, so this benchmark seeds them (seed below). Its CPU leg is simsopt's
+# tracer, which takes no save interval: it records every accepted step, more
+# often than the Metal leg's every microsecond, so the CPU leg times somewhat
+# more output. Tolerance 1e-8 is upstream's and is kept, though it is finer
+# than float32 resolves (see upstream-boozer-trajectories.yaml). Results from
+# every machine live in results/upstream-cartesian-trajectories/; each run
+# records this file's fingerprint and the suite version, and make_plots.py
+# plots only the runs that match the file as it is now.
+
+kind: cartesian_trajectories # selects the leg scripts, sanity check, and plots
+
+description: alphas with saved trajectories, ATEN coil field, Cartesian coordinates (upstream's example) # plot subtitle
+glance_title: Upstream Cartesian trajectories # names this benchmark's rows in the README at-a-glance table
+
+coils: # relative to the repository root
+  coils_file: examples/inputs/coils.curves_22_7_21 # makegrid: the stellarator-symmetric half of 40 coils
+  wout_file: examples/inputs/wout_aten_rescaled.nc # VMEC: plasma boundary (losses) and launch surface
+  order: 12 # Fourier order of the coil curves, dimensionless
+  points_per_period: 20 # quadrature points per period of the curves, dimensionless
+  launch_s: 0.3 # normalised toroidal flux of the launch surface, dimensionless
+  classifier_h: 0.1 # grid spacing of the boundary's distance function [m]
+  classifier_p: 2 # interpolation degree of the distance function, dimensionless
+
+particle: # the traced species, pinned; the example takes simsopt's constants
+  mass_kg: 6.69509884346e-27 # simsopt's alpha mass (2 m_p + 2 m_n), as the example uses [kg]
+  charge_C: 3.204353268e-19 # 2 e [C]
+  energy_J: 5.639661751679999e-13 # 3.52 MeV fusion birth energy [J]
+
+interpolation:
+  resolution: 30 # radial points of the cylindrical grid (2x toroidally per period, /2 in z), dimensionless
+  degree: 3 # degree of the interpolant, dimensionless
+
+tracing:
+  tmax_s: 1.0e-4 # physical tracing time per marker [s]
+  tol: 1.0e-8 # ODE solver tolerance, upstream's, dimensionless
+  dt_save_s: 1.0e-6 # interval at which the Metal leg saves every trajectory [s]
+
+scaling_nparticles: [100, 250, 500] # ensemble sizes for the scaling curve
+
+validation:
+  nparticles: 1000 # the example's ensemble, dimensionless
+  tmax_s: 1.0e-4 # physical tracing time [s]
+  tmin_s: 1.0e-6 # start of the loss-fraction curve [s]
+
+seed: 8 # numpy global seed before each ensemble's draw (upstream's example does not seed)

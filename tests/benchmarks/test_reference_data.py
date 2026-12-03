@@ -1,8 +1,8 @@
 """A benchmark's particles are its reference run's (needs the reference data).
 
 make_plots compares a benchmark's validation ensemble with the first n rows of
-its reference run's file (reference_runs.py), which is only right if the
-benchmark samples the same particles in the same order. This checks it for
+its reference run's file (tooling/analysis/reference_runs.py), which is only
+right if the benchmark samples the same particles in the same order. This checks it for
 every benchmark with a reference whose data are on this machine; elsewhere
 the test skips, saying so. It builds each equilibrium and samples the full
 validation ensemble (or, for upstream's global-seed sampling, its whole
@@ -14,17 +14,15 @@ from typing import Any
 
 import numpy as np
 
-import bench_cartesian_common as cart
-import bench_common as bc
-import reference_runs as refs
+from tooling import cartesian as cart
+from tooling import common as bc
+from tooling.analysis import reference_runs as refs
 from firm3d.field.coordinates import boozer_to_cylindrical
-from tests.benchmarks import BENCH_DIR
 
 
 def benchmark_config(benchmark: str) -> dict[str, Any]:
-    """A benchmark's config, its equilibrium path made independent of the cwd."""
-    cfg = bc.load_config(BENCH_DIR / f"{benchmark}.yaml")
-    return {**cfg, "boozmn_file": str(BENCH_DIR / cfg["boozmn_file"])}
+    """A benchmark's config (its input paths resolve from the repository root)."""
+    return bc.load_config(bc.config_path(benchmark))
 
 
 class TestBenchmarksSampleTheReferenceParticles(unittest.TestCase):

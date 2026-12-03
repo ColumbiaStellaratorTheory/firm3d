@@ -5,13 +5,14 @@ from typing import Any
 
 import numpy as np
 
-import reference_runs as refs
+from tooling.analysis import reference_runs as refs
 from tests.benchmarks.support import (
     N,
     TMAX,
     final_states,
     rng,
     run_make_plots,
+    suite_file,
     write_loss_run,
 )
 
@@ -159,7 +160,7 @@ class TestMakePlotsReference(unittest.TestCase):
             self.root / "results" / "loss-bench", "m4", created="2026-11-01T10:00:00Z"
         )
         markers = ("summary", "physics", "reference")
-        self.page = self.root / "loss-bench.md"
+        self.page = suite_file(self.root, "loss-bench", "README.md")
         self.page.write_text(
             "".join(
                 f"<!-- make_plots:{m} -->\nstale\n<!-- /make_plots:{m} -->\n"
