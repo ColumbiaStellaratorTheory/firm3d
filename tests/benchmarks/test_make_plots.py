@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 
+import bench_common as bc
 import kinds
 import make_plots as mp
 import run_benchmark as rb
@@ -26,6 +27,7 @@ from tests.benchmarks.support import (
     write_collision_run,
     write_conservation_run,
     write_loss_run,
+    write_run,
 )
 from tests.benchmarks.test_reference_runs import write_collisional_csv
 
@@ -168,10 +170,54 @@ class TestCurrentRuns(unittest.TestCase):
                     mp.load_runs(root / "results" / "bench"), "bench"
                 )
         self.assertEqual([r.folder.name for r in kept], ["now"])
-        self.assertIn("1 run(s) of an earlier workload left out", err.getvalue())
+        self.assertIn(
+            "1 run(s) of an earlier suite version or workload", err.getvalue()
+        )
         self.assertIn("before", err.getvalue())
 
-    def test_a_benchmark_without_a_config_keeps_every_run(self) -> None:
+    def test_runs_of_an_earlier_suite_version_are_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results = root / "results" / "gone"  # no config: filtered by version only
+            write_run(
+                results,
+                "old",
+                created="2026-11-01T10:00Z",
+                tag="t",
+                machine=machine_record(),
+                config=LOSS_CONFIG,
+                cpu={},
+                metal={},
+                arrays={},
+                suite_version=bc.SUITE_VERSION - 1,
+            )
+            write_loss_run(results, "new", created="2026-11-02T10:00Z")
+            with (
+                mock.patch.object(mp, "BENCH_DIR", root),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                kept = mp.current_runs(mp.load_runs(results), "gone")
+        self.assertEqual([r.folder.name for r in kept], ["new"])
+
+    def test_runs_without_a_suite_version_are_left_out(self) -> None:
+        # runs filed before suite versions existed (2026-12-03) record none
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = write_loss_run(
+                root / "results" / "b", "a", created="2026-11-01T10:00Z"
+            )
+            record = json.loads((run / "run.json").read_text())
+            del record["suite_version"]
+            (run / "run.json").write_text(json.dumps(record))
+            with (
+                mock.patch.object(mp, "BENCH_DIR", root),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(
+                    mp.current_runs(mp.load_runs(root / "results" / "b"), "b"), []
+                )
+
+    def test_a_benchmark_without_a_config_keeps_every_current_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_loss_run(root / "results" / "gone", "a", created="2026-11-01T10:00Z")

@@ -152,26 +152,31 @@ def fill_placeholders(path: Path) -> None:
 
 
 def current_runs(runs: list[Run], benchmark: str) -> list[Run]:
-    """The runs of the benchmark's workload as its config is now.
+    """The runs of the current suite version and of the benchmark's
+    workload as its config is now.
 
-    A benchmark keeps its name when its workload changes, so its folder can
-    hold runs of earlier workloads: those are left out, with a warning that
-    names them for re-running. Without a config (a benchmark no longer in
-    the suite, plotted by name) every run is kept.
+    A benchmark keeps its name when its workload changes, and the suite its
+    benchmarks when its code does (bench_common.SUITE_VERSION), so a folder
+    can hold runs of earlier workloads or versions: those are left out, with
+    a warning that names them for re-running. A benchmark without a config
+    (no longer in the suite, plotted by name) is filtered by version only.
     """
     path = BENCH_DIR / f"{benchmark}.yaml"
-    if not path.exists():
-        return runs
-    want = rb.workload_fingerprints(bc.load_config(path), BENCH_DIR)
+    want = (
+        rb.workload_fingerprints(bc.load_config(path), BENCH_DIR)
+        if path.exists()
+        else {}
+    )
     current = [
         r
         for r in runs
-        if all(r.record["fingerprints"][k] == v for k, v in want.items())
+        if r.record.get("suite_version") == bc.SUITE_VERSION
+        and all(r.record["fingerprints"][k] == v for k, v in want.items())
     ]
     if stale := [r.folder.name for r in runs if r not in current]:
         warn(
-            f"{benchmark}: {len(stale)} run(s) of an earlier workload left out; "
-            f"re-run to replace them: {', '.join(stale)}"
+            f"{benchmark}: {len(stale)} run(s) of an earlier suite version or "
+            f"workload left out; re-run to replace them: {', '.join(stale)}"
         )
     return current
 

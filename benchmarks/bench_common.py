@@ -78,6 +78,15 @@ def particle(cfg: dict[str, Any]) -> Particle:
 # can finish exactly on float32(tmax), which sits ~2.2e-9 below the float64
 # tmax at tmax = 1e-2 (one float32 ulp there is ~9.3e-10). 1e-6 is comfortably
 # above that and far below any physical loss-time spacing.
+# The benchmark suite's version, which every run records. make_plots.py
+# plots only the runs of the current version, so that one table never mixes
+# runs whose results or timings could differ for reasons other than the
+# machine. Raise it, in the same commit, with any change that could move a
+# run's results or timings: the Metal kernel or wrapper (beyond comments),
+# the CPU or GPU tracers, the leg scripts' timed regions. Changes to a
+# benchmark's config need no bump: the config's fingerprint retires its runs.
+SUITE_VERSION = 1
+
 TMAX_REL_TOL = 1e-6
 
 
