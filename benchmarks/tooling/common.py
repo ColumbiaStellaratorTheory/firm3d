@@ -85,7 +85,7 @@ def particle(cfg: dict[str, Any]) -> Particle:
 # run's results or timings: the Metal kernel or wrapper (beyond comments),
 # the CPU or GPU tracers, the leg scripts' timed regions. Changes to a
 # benchmark's config need no bump: the config's fingerprint retires its runs.
-SUITE_VERSION = 1
+SUITE_VERSION = 2
 
 # the repository, the benchmarks folder, and its suite: one folder per
 # benchmark, holding its config.yaml, its page (README.md) and its plots/

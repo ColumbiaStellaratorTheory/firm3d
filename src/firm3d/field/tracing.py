@@ -5,7 +5,7 @@ import numpy as np
 import firm3dpp as sopp
 
 from .._core.types import RealArray
-from .._core.util import parallel_loop_bounds
+from .._core.util import parallel_particle_map
 from ..field.boozermagneticfield import BoozerMagneticField, ShearAlfvenWave
 from ..field.tracing_helpers import _validate_parallel_speeds
 from ..util.constants import (
@@ -241,10 +241,7 @@ def trace_particles_boozer_perturbed(
     else:
         mode = "gc_" + perturbed_field.B0.field_type
 
-    res_tys = []
-    res_hits = []
-    first, last = parallel_loop_bounds(comm, nparticles)
-    for i in range(first, last):
+    def trace_one(i):
         res_ty, res_hit = sopp.particle_guiding_center_boozer_perturbed_tracing(
             perturbed_field,
             stz_inits[i, :].tolist(),
@@ -272,16 +269,12 @@ def trace_particles_boozer_perturbed(
             ODE_solver=ODE_solver,
             DP_hmin=DP_hmin,
         )
-        if not forget_exact_path:
-            res_tys.append(np.asarray(res_ty))
-        else:
-            res_tys.append(np.asarray([res_ty[0], res_ty[-1]]))
-        res_hits.append(np.asarray(res_hit))
-    if comm is not None:
-        res_tys = [i for o in comm.allgather(res_tys) for i in o]
-        res_hits = [i for o in comm.allgather(res_hits) for i in o]
+        if forget_exact_path:
+            res_ty = [res_ty[0], res_ty[-1]]
+        return np.asarray(res_ty), np.asarray(res_hit)
 
-    return res_tys, res_hits
+    traces = parallel_particle_map(comm, nparticles, trace_one, "perturbed tracing")
+    return [ty for ty, _ in traces], [hit for _, hit in traces]
 
 
 def trace_particles_boozer(
@@ -527,10 +520,7 @@ def trace_particles_boozer(
     else:
         mode = "gc_" + field.field_type
 
-    res_tys = []
-    res_hits = []
-    first, last = parallel_loop_bounds(comm, nparticles)
-    for i in range(first, last):
+    def trace_one(i):
         # Convert to Python scalars to ensure compatibility with C++ bindings
         vtotal = np.asarray(speed_total[i]).item()
         vpar = np.asarray(speed_par[i]).item()
@@ -563,15 +553,12 @@ def trace_particles_boozer(
             dt=dt,
             DP_hmin=DP_hmin,
         )
-        if not forget_exact_path:
-            res_tys.append(np.asarray(res_ty))
-        else:
-            res_tys.append(np.asarray([res_ty[0], res_ty[-1]]))
-        res_hits.append(np.asarray(res_hit))
-    if comm is not None:
-        res_tys = [i for o in comm.allgather(res_tys) for i in o]
-        res_hits = [i for o in comm.allgather(res_hits) for i in o]
-    return res_tys, res_hits
+        if forget_exact_path:
+            res_ty = [res_ty[0], res_ty[-1]]
+        return np.asarray(res_ty), np.asarray(res_hit)
+
+    traces = parallel_particle_map(comm, nparticles, trace_one, "tracing")
+    return [ty for ty, _ in traces], [hit for _, hit in traces]
 
 
 class MinToroidalFluxStoppingCriterion(sopp.MinToroidalFluxStoppingCriterion):
