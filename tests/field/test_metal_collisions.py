@@ -13,6 +13,7 @@ double-precision field is refused.
 
 import os
 import re
+import subprocess
 import unittest
 
 import numpy as np
@@ -76,12 +77,17 @@ N_E_AXIS = 1e20  # electron density on axis [m^-3]
 T_AXIS_EV = 11.5e3  # temperature on axis [eV]
 
 
-def reactor_backgrounds() -> list[ThermalBackground]:
+def reactor_backgrounds(
+    n_e_axis: float = N_E_AXIS, t_axis_ev: float = T_AXIS_EV
+) -> list[ThermalBackground]:
+    """D-T-electron backgrounds with reactor profiles, by default the
+    reactor's axis values (n_e [m^-3], T [eV])."""
+
     def density(fraction: float):
-        return lambda s: fraction * N_E_AXIS * (1 - s**5)
+        return lambda s: fraction * n_e_axis * (1 - s**5)
 
     def temperature(s):
-        return T_AXIS_EV * (1 - s)
+        return t_axis_ev * (1 - s)
 
     return [
         ThermalBackground(
@@ -713,3 +719,81 @@ class TestMetalCollisionDispatchChunking(unittest.TestCase):
                 traces["100000"],
                 err_msg=f"FIRM3D_METAL_MAX_STEPS={max_steps}",
             )
+
+
+# Blocks of the trace kernel the host takes the GPU to hold at once per core,
+# and particles per block (metal_wrapper.mm: RESIDENT_BLOCKS_PER_CORE,
+# PARTICLES_PER_BLOCK); the host reads the cores as gpu_core_count() does.
+RESIDENT_BLOCKS_PER_CORE = 8
+PARTICLES_PER_BLOCK = 8
+FALLBACK_GPU_CORES = 8
+
+
+def gpu_cores() -> int:
+    """The GPU's cores, from the IORegistry, as the Metal host reads them."""
+    out = subprocess.run(
+        ["ioreg", "-rc", "AGXAccelerator", "-d1"], capture_output=True, text=True
+    ).stdout
+    found = re.search(r'"gpu-core-count" = (\d+)', out)
+    return int(found.group(1)) if found else FALLBACK_GPU_CORES
+
+
+# A collisional trace in a dense, cold plasma (n_e 1e23 m^-3, 100 eV), where
+# the alphas slow down within a few steps and a kick sub-steps thousands of
+# times: one step of one GPU wave of blocks then outlasts the dispatch
+# target, so the host plans the dispatches in groups of blocks. A template
+# for str.format: n, the particle count.
+GROUPED_SCRIPT = """
+import sys
+import numpy as np
+from firm3d.catapult.field import CatapultBoozerField
+from firm3d.catapult.tracing import trace_particles_boozer_with_collisions_gpu
+from firm3d.field.boozermagneticfield import (
+    BoozerRadialInterpolant, InterpolatedBoozerField)
+from tests.field.test_metal_collisions import RES, V_ALPHA, reactor_backgrounds
+bri = BoozerRadialInterpolant(
+    "examples/inputs/boozmn_aten_rescaled_low_res.nc", 3, enforce_vacuum=True)
+field = InterpolatedBoozerField(bri, 3, ns_interp=RES, ntheta_interp=RES,
+                                nzeta_interp=RES)
+cfield = CatapultBoozerField(field, RES, RES, RES, precision="single")
+rng = np.random.default_rng(4)
+n = {n}
+stz = np.column_stack([rng.uniform(0.1, 0.6, n), rng.uniform(0, 2*np.pi, n),
+                       rng.uniform(0, 2*np.pi, n)])
+vpar = rng.uniform(-1, 1, n) * V_ALPHA
+out = trace_particles_boozer_with_collisions_gpu(
+    cfield, stz, vpar, backgrounds=reactor_backgrounds(1e23, 100.0), tmax=1e-5,
+    tol=1e-6, rng_seed=4)
+np.save(sys.argv[1], out)
+"""
+
+
+@unittest.skipUnless(HAS_METAL, "Metal backend not available")
+class TestMetalCollisionGroupedDispatches(unittest.TestCase):
+    def test_grouped_dispatches_trace_bitwise_as_whole_ones(self):
+        """
+        Where one step over every block would overrun the dispatch target, the
+        host dispatches the blocks in groups, each its own command buffer, at
+        an offset into the particles. Every block must still trace its own
+        particles, with their own Philox streams: exactly as when every
+        dispatch covers all blocks (one step each).
+        """
+        # one and a half GPU waves of blocks, so that the plan must group them
+        n = 3 * RESIDENT_BLOCKS_PER_CORE * gpu_cores() * PARTICLES_PER_BLOCK // 2
+        script = GROUPED_SCRIPT.format(n=n)
+        base = {k: v for k, v in os.environ.items() if k != "FIRM3D_METAL_MAX_STEPS"}
+        traces, groups = {}, {}
+        for label, extra in (
+            ("planned", {}),
+            ("whole", {"FIRM3D_METAL_MAX_STEPS": "1"}),
+        ):
+            env = dict(base, FIRM3D_METAL_PROFILE="1", **extra)
+            traces[label], stderr = run_fresh_interpreter(script, env)
+            found = re.findall(
+                r"trace: \d+ particles, .* in up to (\d+) groups", stderr
+            )
+            self.assertEqual(len(found), 1, stderr)
+            groups[label] = int(found[0])
+        self.assertGreater(groups["planned"], 1, "the plan did not group the blocks")
+        self.assertEqual(groups["whole"], 1)
+        np.testing.assert_array_equal(traces["planned"], traces["whole"])
