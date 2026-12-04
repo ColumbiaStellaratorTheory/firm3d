@@ -36,7 +36,7 @@ import numpy as np
 import firm3dpp as sopp
 
 from .._core.types import RealArray
-from .._core.util import parallel_loop_bounds
+from .._core.util import parallel_particle_map
 from ..util.constants import (
     ALPHA_PARTICLE_CHARGE,
     ALPHA_PARTICLE_MASS,
@@ -298,7 +298,8 @@ def trace_particles_cartesian_with_collisions(
     Raises:
         ValueError: If ``backgrounds`` are given and ``field`` was built
             without a flux label, or an argument is invalid.
-        RuntimeError: If tracing failed for a particle (on any rank).
+        RuntimeError: If tracing failed for a particle on another rank
+            (on the rank where it failed, the tracer's own exception).
     """
     if stopping_criteria is None:
         stopping_criteria = []
@@ -334,48 +335,25 @@ def trace_particles_cartesian_with_collisions(
     vtotal = np.sqrt(2.0 * np.asarray(Ekin, dtype=float) / mass)
     _validate_parallel_speeds(parallel_speeds, vtotal)
 
-    res_tys, res_hits = [], []
-    first, last = parallel_loop_bounds(comm, nparticles)
-    failure, failure_exc = None, None
-    for i in range(first, last):
-        try:
-            res_ty, res_hit = sopp.particle_guiding_center_cartesian_collision_tracing(
-                field,
-                xyz_inits[i, :].tolist(),
-                float(mass),
-                float(charge),
-                float(vtotal[i]),
-                float(parallel_speeds[i]),
-                float(tmax),
-                cpp_backgrounds,
-                stopping_criteria=stopping_criteria,
-                abstol=float(abstol),
-                reltol=float(reltol),
-                ode_solver=str(ode_solver),
-                DP_hmin=float(DP_hmin),
-                rng_seed=int(rng_seed) + i,
-                dt_save=0.0 if dt_save is None else float(dt_save),
-            )
-        except Exception as exc:
-            # recorded rather than raised, so that every rank reaches the
-            # allgather below, as in trace_particles_boozer_with_collisions
-            failure = f"particle {i}: {type(exc).__name__}: {exc}"
-            failure_exc = exc
-            break
-        res_tys.append(np.asarray(res_ty))
-        res_hits.append(np.asarray(res_hit))
+    def trace_one(i):
+        res_ty, res_hit = sopp.particle_guiding_center_cartesian_collision_tracing(
+            field,
+            xyz_inits[i, :].tolist(),
+            float(mass),
+            float(charge),
+            float(vtotal[i]),
+            float(parallel_speeds[i]),
+            float(tmax),
+            cpp_backgrounds,
+            stopping_criteria=stopping_criteria,
+            abstol=float(abstol),
+            reltol=float(reltol),
+            ode_solver=str(ode_solver),
+            DP_hmin=float(DP_hmin),
+            rng_seed=int(rng_seed) + i,
+            dt_save=0.0 if dt_save is None else float(dt_save),
+        )
+        return np.asarray(res_ty), np.asarray(res_hit)
 
-    if comm is not None:
-        failures = comm.allgather(failure)
-        failed = [(r, m) for r, m in enumerate(failures) if m is not None]
-        if failed:
-            rank, msg = failed[0]
-            raise RuntimeError(
-                f"collision tracing failed on {len(failed)} of {comm.size} "
-                f"rank(s); first failure on rank {rank} -- {msg}"
-            ) from failure_exc  # this rank's own failure, if it had one
-        res_tys = [i for o in comm.allgather(res_tys) for i in o]
-        res_hits = [i for o in comm.allgather(res_hits) for i in o]
-    elif failure is not None:
-        raise RuntimeError(f"collision tracing failed on {failure}") from failure_exc
-    return res_tys, res_hits
+    traces = parallel_particle_map(comm, nparticles, trace_one, "collision tracing")
+    return [ty for ty, _ in traces], [hit for _, hit in traces]

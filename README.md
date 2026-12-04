@@ -329,3 +329,17 @@ The coordinate singularity at the magnetic axis can be handled in several ways u
 By default the Runge-Kutta Dormand-Prince 5(4) method implemented in [Boost](https://www.boost.org/doc/libs/1_54_0/boost/numeric/odeint/stepper/runge_kutta_dopri5.hpp) is used to integrate the ODEs. Adaptive time stepping is performed to satisfy the user-prescribed relative and absolute error tolerance parameters, `reltol` and `abstol`.
 
 If `ODE_solver="symplectic"` is passed to `trace_particles_boozer`, a symplectic solver is used with step size `dt`. The semi-implicit Euler scheme described in [Albert, C. G., et al. (2020). Symplectic integration with non-canonical quadrature for guiding-center orbits in magnetic confinement devices. Journal of computational physics, 403, 109065](https://doi.org/10.1016/j.jcp.2019.109065) is implemented. A root solve is performed to map from non-canonical to canonical variables, with tolerance given by `roottol`. If `predictor_step=True`, the initial guess for the next step is improved using first derivative information. A third option, `ODE_solver="dormand_prince"`, uses an alternative adaptive Dormand-Prince implementation with a configurable minimum timestep, `DP_hmin`.
+
+## Parallel tracing with MPI
+
+The CPU tracers (`trace_particles_boozer`, `trace_particles_boozer_perturbed`, the Boozer collisional tracers and
+`trace_particles_cartesian_with_collisions`) trace particles in parallel across the ranks of the communicator `comm`.
+In this fork they hand particles out one at a time to whichever rank is free (upstream gives each rank a fixed
+block). Traces differ in cost: a lost particle stops early, and a slow one takes about twice the median. With fixed
+blocks, the ranks that finish early sit idle. On 10 ranks of an M4 that cost 13–28% of the wall time at 100 particles
+and 3–8% at 1,000; handed out one at a time, 4–7% and under 1%. Each node takes a contiguous block of particles, in
+proportion to its ranks, and hands it out from a counter in the node's shared memory, so clusters spanning several
+nodes work under any MPI. Every rank receives all results, in particle order, and each particle's trace (including a
+collisional trace's random seed, `rng_seed` plus its index) depends only on its index, so results are identical
+whatever the number of ranks. Once all ranks have finished, a failed particle's own exception is raised on the rank
+that traced it (as in a serial run), and a `RuntimeError` naming the particle on the others.

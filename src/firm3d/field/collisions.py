@@ -6,7 +6,7 @@ import numpy as np
 import firm3dpp as sopp
 
 from .._core.types import RealArray
-from .._core.util import parallel_loop_bounds
+from .._core.util import parallel_particle_map
 from ..field.boozermagneticfield import BoozerMagneticField
 from ..field.tracing_helpers import _validate_parallel_speeds
 from ..util.constants import (
@@ -356,57 +356,30 @@ def trace_particles_boozer_with_collisions(
     vtotal = np.sqrt(2.0 * np.asarray(Ekin) / mass)
     _validate_parallel_speeds(parallel_speeds, vtotal)
 
-    res_tys = []
-    res_hits = []
-    first, last = parallel_loop_bounds(comm, nparticles)
-    failure = None
-    failure_exc = None
-    for i in range(first, last):
-        seed_i = int(rng_seed) + i
-        try:
-            res_ty, res_hit = sopp.particle_guiding_center_boozer_collision_tracing(
-                field,
-                stz_inits[i, :].tolist(),
-                float(mass),
-                float(charge),
-                float(vtotal[i]),
-                float(parallel_speeds[i]),
-                float(tmax),
-                cpp_backgrounds,
-                vacuum=(mode == "gc_vac"),
-                noK=(mode == "gc_nok"),
-                stopping_criteria=stopping_criteria,
-                axis=int(axis),
-                abstol=float(abstol),
-                reltol=float(reltol),
-                ode_solver=str(ode_solver),
-                DP_hmin=float(DP_hmin),
-                rng_seed=seed_i,
-            )
-        except Exception as exc:
-            # Recorded rather than raised, so that every rank reaches the
-            # allgather below; re-raised with `from` on all ranks afterwards.
-            failure = f"particle {i}: {type(exc).__name__}: {exc}"
-            failure_exc = exc
-            break
-        res_tys.append(np.asarray(res_ty))
-        res_hits.append(np.asarray(res_hit))
+    def trace_one(i):
+        res_ty, res_hit = sopp.particle_guiding_center_boozer_collision_tracing(
+            field,
+            stz_inits[i, :].tolist(),
+            float(mass),
+            float(charge),
+            float(vtotal[i]),
+            float(parallel_speeds[i]),
+            float(tmax),
+            cpp_backgrounds,
+            vacuum=(mode == "gc_vac"),
+            noK=(mode == "gc_nok"),
+            stopping_criteria=stopping_criteria,
+            axis=int(axis),
+            abstol=float(abstol),
+            reltol=float(reltol),
+            ode_solver=str(ode_solver),
+            DP_hmin=float(DP_hmin),
+            rng_seed=int(rng_seed) + i,
+        )
+        return np.asarray(res_ty), np.asarray(res_hit)
 
-    if comm is not None:
-        failures = comm.allgather(failure)
-        failed = [(r, m) for r, m in enumerate(failures) if m is not None]
-        if failed:
-            rank, msg = failed[0]
-            raise RuntimeError(
-                f"collision tracing failed on {len(failed)} of {comm.size} "
-                f"rank(s); first failure on rank {rank} -- {msg}"
-            )
-        res_tys = [i for o in comm.allgather(res_tys) for i in o]
-        res_hits = [i for o in comm.allgather(res_hits) for i in o]
-    elif failure is not None:
-        raise RuntimeError(f"collision tracing failed on {failure}") from failure_exc
-
-    return res_tys, res_hits
+    traces = parallel_particle_map(comm, nparticles, trace_one, "collision tracing")
+    return [ty for ty, _ in traces], [hit for _, hit in traces]
 
 
 def trace_particles_boozer_perturbed_with_collisions(
@@ -507,55 +480,31 @@ def trace_particles_boozer_perturbed_with_collisions(
     assert len(parallel_speeds) == nparticles
     assert len(mus) == nparticles
 
-    res_tys = []
-    res_hits = []
-    first, last = parallel_loop_bounds(comm, nparticles)
-    failure = None
-    failure_exc = None
-    for i in range(first, last):
-        try:
-            res_ty, res_hit = (
-                sopp.particle_guiding_center_boozer_perturbed_collision_tracing(
-                    perturbed_field,
-                    stz_inits[i, :].tolist(),
-                    float(mass),
-                    float(charge),
-                    float(parallel_speeds[i]),
-                    float(mus[i]),
-                    float(tmax),
-                    cpp_backgrounds,
-                    vacuum=(mode == "gc_vac"),
-                    noK=(mode == "gc_nok"),
-                    stopping_criteria=stopping_criteria,
-                    axis=int(axis),
-                    abstol=float(abstol),
-                    reltol=float(reltol),
-                    ode_solver=str(ode_solver),
-                    DP_hmin=float(DP_hmin),
-                    rng_seed=int(rng_seed) + i,
-                )
+    def trace_one(i):
+        res_ty, res_hit = (
+            sopp.particle_guiding_center_boozer_perturbed_collision_tracing(
+                perturbed_field,
+                stz_inits[i, :].tolist(),
+                float(mass),
+                float(charge),
+                float(parallel_speeds[i]),
+                float(mus[i]),
+                float(tmax),
+                cpp_backgrounds,
+                vacuum=(mode == "gc_vac"),
+                noK=(mode == "gc_nok"),
+                stopping_criteria=stopping_criteria,
+                axis=int(axis),
+                abstol=float(abstol),
+                reltol=float(reltol),
+                ode_solver=str(ode_solver),
+                DP_hmin=float(DP_hmin),
+                rng_seed=int(rng_seed) + i,
             )
-        except Exception as exc:
-            failure = f"particle {i}: {type(exc).__name__}: {exc}"
-            failure_exc = exc
-            break
-        res_tys.append(np.asarray(res_ty))
-        res_hits.append(np.asarray(res_hit))
+        )
+        return np.asarray(res_ty), np.asarray(res_hit)
 
-    if comm is not None:
-        failures = comm.allgather(failure)
-        failed = [(r, m) for r, m in enumerate(failures) if m is not None]
-        if failed:
-            rank, msg = failed[0]
-            raise RuntimeError(
-                f"perturbed collision tracing failed on {len(failed)} of "
-                f"{comm.size} rank(s); first failure on rank {rank} -- {msg}"
-            )
-        res_tys = [i for o in comm.allgather(res_tys) for i in o]
-        res_hits = [i for o in comm.allgather(res_hits) for i in o]
-    elif failure is not None:
-        raise RuntimeError(
-            f"perturbed collision tracing failed on {failure}"
-        ) from failure_exc
-
-    return res_tys, res_hits
+    traces = parallel_particle_map(
+        comm, nparticles, trace_one, "perturbed collision tracing"
+    )
+    return [ty for ty, _ in traces], [hit for _, hit in traces]
