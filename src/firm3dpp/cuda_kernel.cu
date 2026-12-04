@@ -237,6 +237,22 @@ template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out
     }
 }
 
+template<typename T>
+__forceinline__ __host__ __device__ void gc_cartesian_vacuum_xdot(T B_x, T B_y, T B_z, T GradAbsB_x, T GradAbsB_y, T GradAbsB_z, T AbsB, T mu, T x, T y, T z, T v_par, 
+    T* __restrict__ x_dot, T* __restrict__ y_dot, T* __restrict__ z_dot, T* __restrict__ v_par_dot, T charge=T(charge_d), T mass=T(mass_d)){
+
+    T half_v_perp2 = mu*AbsB;
+    T fak1 = (v_par/AbsB); 
+    T fak2 = (T(mass)/(T(charge)*pow(AbsB, 3)))*(half_v_perp2 + v_par*v_par);
+
+    T BcrossGradAbsB_elt = B_y*GradAbsB_z - B_z*GradAbsB_y;
+    x_dot[0] = fak1*B_x + fak2*BcrossGradAbsB_elt;
+    BcrossGradAbsB_elt = B_z*GradAbsB_x - B_x*GradAbsB_z;
+    y_dot[0] = fak1*B_y + fak2*BcrossGradAbsB_elt;
+    BcrossGradAbsB_elt = B_x*GradAbsB_y - B_y*GradAbsB_x;
+    z_dot[0] = fak1*B_z + fak2*BcrossGradAbsB_elt;
+    v_par_dot[0] = -mu*(B_x*GradAbsB_x + B_y*GradAbsB_y + B_z*GradAbsB_z)/AbsB;
+}
 
 // calc_derivs implementation for guiding center cartesian vacuum tracing
 // id selects the collisionless or the collisional instantiation, which differ
@@ -271,17 +287,8 @@ __device__ void rhs_GC_CartesianVacuum(T* __restrict__ derivs, const T* __restri
     T GradAbsB_y = sin_phi * GradAbsB_r + cos_phi * GradAbsB_phi;
 
     T AbsB = sqrt(B_x*B_x + B_y*B_y + B_z*B_z);
-    T half_v_perp2 = mu[0]*AbsB;
-    T fak1 = (v_par/AbsB);
-    T fak2 = (T(mass_d)/(T(charge_d)*pow(AbsB, 3)))*(half_v_perp2 + v_par*v_par);
-
-    T BcrossGradAbsB_elt = B_y*GradAbsB_z - B_z*GradAbsB_y;
-    derivs[0*PARTICLES_PER_BLOCK] = fak1*B_x + fak2*BcrossGradAbsB_elt;
-    BcrossGradAbsB_elt = B_z*GradAbsB_x - B_x*GradAbsB_z;
-    derivs[1*PARTICLES_PER_BLOCK] = fak1*B_y + fak2*BcrossGradAbsB_elt;
-    BcrossGradAbsB_elt = B_x*GradAbsB_y - B_y*GradAbsB_x;
-    derivs[2*PARTICLES_PER_BLOCK] = fak1*B_z + fak2*BcrossGradAbsB_elt;
-    derivs[3*PARTICLES_PER_BLOCK] = -mu[0]*(B_x*GradAbsB_x + B_y*GradAbsB_y + B_z*GradAbsB_z)/AbsB;
+    gc_cartesian_vacuum_xdot<T>(B_x, B_y, B_z, GradAbsB_x, GradAbsB_y, GradAbsB_z, AbsB, mu[0], x, y, z, v_par,
+        &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK], &derivs[3*PARTICLES_PER_BLOCK]);
     derivs[4*PARTICLES_PER_BLOCK] = block_interpolants[6*PARTICLES_PER_BLOCK]; // boundary dist fn
 
     // if collisions are turned on, write out AbsB and the flux label interpolant
@@ -292,15 +299,15 @@ __device__ void rhs_GC_CartesianVacuum(T* __restrict__ derivs, const T* __restri
 
 }
 
-template<typename T, RHS id>
-__host__ __device__ void gc_boozer_vacuum_xdot(T modB, T dmodBds, T dmodBdtheta, T dmodBdzeta, T G, T iota, 
-                                                T mu, T x1, T x2, T v_par,
-                                                T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot){
+template<typename T>
+__forceinline__ __host__ __device__ void gc_boozer_vacuum_xdot(T modB, T dmodBds, T dmodBdtheta, T dmodBdzeta, T G, T iota, T mu, T x1, T x2, T v_par,
+                                                T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
+                                                T mass=T(mass_d), T inv_psi0_charge=T(inv_psi0_charge_d)){
     T inv_s = rhypot(x1, x2);
 
     T modB_inv_G = modB / G;
 
-    T fak1 = T(mass_d)*(v_par*v_par/modB + mu) * T(inv_psi0_charge_d);
+    T fak1 = mass*(v_par*v_par/modB + mu) * inv_psi0_charge_d;
     T sdot = -dmodBdtheta*fak1;
     T zetadot = v_par*modB_inv_G;
     T tdot = dmodBds*fak1 + iota*zetadot;
@@ -335,7 +342,8 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
     dmodBdtheta *= sign;
     dmodBdzeta *= sign;
 
-    gc_boozer_vacuum_xdot<T, id>(modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota, mu_val, x1, x2, v_par,
+    gc_boozer_vacuum_xdot<T>(modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota,
+        mu_val, x1, x2, v_par,
         &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK], &derivs[3*PARTICLES_PER_BLOCK]);
 
     // if collisions are turned on, write out the magnetic field magnitude
@@ -343,6 +351,44 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
         derivs[4*PARTICLES_PER_BLOCK] = modB;
     }
 
+}
+
+template<typename T>
+__forceinline__ __host__ __device__ void gc_boozer_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota, T K, T dKdtheta, T dKdzeta,
+                                            T mu, T x1, T x2, T v_par,
+                                            T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
+                                            T mass=T(mass_d), T charge=T(charge_d), T inv_psi0=T(inv_psi0_d), T inv_psi0_charge=T(inv_psi0_charge_d)){
+
+    // General guiding center equations (mode='gc')
+    // C = - m v|| K,zeta /|B| - q iota + m v|| G' / |B|
+    // F = - m v|| K,theta /|B| + q + m v|| I' / |B|
+    // D = (F G - C I) / iota
+
+    T mass_vpar_modB = mass * v_par / modB;
+
+    T C = mass_vpar_modB * (-dKdzeta  + dGdpsi) - charge * iota;
+    T F = mass_vpar_modB * (-dKdtheta + dIdpsi) + charge ;
+    T inv_D_iota = 1 / (F * G - C * I);
+
+    T fak1 = mass_vpar_modB * v_par + mass * mu;
+
+    // sdot = (I |B|,zeta - G |B|,theta) m (v||^2/|B| + mu) / (iota D psi0)
+    T sdot = (I * dmodBdzeta - G * dmodBdtheta) * fak1 * inv_D_iota * inv_psi0_d;
+
+    // tdot = ((G |B|,psi - K |B|,zeta) m (v||^2/|B| + mu) - C v|| |B|) / (iota D)
+    T tdot = ((G * dmodBdpsi - K * dmodBdzeta) * fak1 - C * v_par * modB) * inv_D_iota;
+
+    // zetadot = (F v|| |B| - (|B|,psi I - |B|,theta K) m (v||^2/|B| + mu)) / (iota D)
+    T zetadot = (F * v_par * modB - (dmodBdpsi * I - dmodBdtheta * K) * fak1) * inv_D_iota;
+
+    // v||dot = (C |B|,theta - F |B|,zeta) mu |B| / (iota D)
+    T vpardot = (C * dmodBdtheta - F * dmodBdzeta) * mu * modB * inv_D_iota;
+
+    T inv_s = rhypot(x1, x2);
+    x1_dot[0] = sdot*x1*inv_s - x2*tdot;
+    x2_dot[0] = sdot*x2*inv_s + x1*tdot;
+    zeta_dot[0] = zetadot;
+    v_par_dot[0] = vpardot;
 }
 
 
@@ -380,35 +426,9 @@ __device__ void rhs_GC_Boozer(T* __restrict__ derivs, const T* __restrict__ x_te
     dmodBdzeta *= sign;
     K *= sign;
 
-    // General guiding center equations (mode='gc')
-    // C = - m v|| K,zeta /|B| - q iota + m v|| G' / |B|
-    // F = - m v|| K,theta /|B| + q + m v|| I' / |B|
-    // D = (F G - C I) / iota
-
-    T mass_vpar_modB = T(mass_d) * v_par / modB;
-
-    T C = mass_vpar_modB * (-dKdzeta  + dGdpsi) - T(charge_d) * iota;
-    T F = mass_vpar_modB * (-dKdtheta + dIdpsi) + T(charge_d) ;
-    T inv_D_iota = 1 / (F * G - C * I);
-
-    T fak1 = mass_vpar_modB * v_par + T(mass_d) * mu_val;
-
-    // sdot = (I |B|,zeta - G |B|,theta) m (v||^2/|B| + mu) / (iota D psi0)
-    T sdot = (I * dmodBdzeta - G * dmodBdtheta) * fak1 * inv_D_iota * T(inv_psi0_d);
-
-    // tdot = ((G |B|,psi - K |B|,zeta) m (v||^2/|B| + mu) - C v|| |B|) / (iota D)
-    T tdot = ((G * dmodBdpsi - K * dmodBdzeta) * fak1 - C * v_par * modB) * inv_D_iota;
-
-    // zetadot = (F v|| |B| - (|B|,psi I - |B|,theta K) m (v||^2/|B| + mu)) / (iota D)
-    T zetadot = (F * v_par * modB - (dmodBdpsi * I - dmodBdtheta * K) * fak1) * inv_D_iota;
-
-    // v||dot = (C |B|,theta - F |B|,zeta) mu |B| / (iota D)
-    T vpardot = (C * dmodBdtheta - F * dmodBdzeta) * mu_val * modB * inv_D_iota;
-
-    derivs[0*PARTICLES_PER_BLOCK] = sdot*x1*inv_s - x2*tdot;
-    derivs[1*PARTICLES_PER_BLOCK] = sdot*x2*inv_s + x1*tdot;
-    derivs[2*PARTICLES_PER_BLOCK] = zetadot;
-    derivs[3*PARTICLES_PER_BLOCK] = vpardot;
+    gc_boozer_xdot<T>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota, K, dKdtheta, dKdzeta,
+        mu_val, x1, x2, v_par,
+        &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK], &derivs[3*PARTICLES_PER_BLOCK]);
 
     // if collisions are turned on, write out the magnitude of the magnetic field
     if constexpr (coll){
