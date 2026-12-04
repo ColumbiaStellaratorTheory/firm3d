@@ -8,10 +8,9 @@ and traced with collisions in the ATEN coil field, the background profiles
 read at the flux label tabulated beside it (tooling.cartesian.flux_label).
 The final states are filed in the collisional layout (t, s, -, -, v_par, v),
 s the flux label at the end point and the angle columns NaN, so that they
-compare with the CPU leg's (tooling/legs/cpu_collisions.py, which traces the same
-alphas in Boozer coordinates: no CPU tracer does collisions in Cartesian
-ones) and with upstream's CUDA run. Normally launched by run_benchmark.py;
-by hand:
+compare with the CPU leg's (tooling/legs/cpu_cartesian_collisions.py, the same
+alphas in the same field) and with upstream's CUDA run. Normally launched by
+run_benchmark.py; by hand:
 
 Usage
 -----
