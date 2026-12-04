@@ -91,7 +91,8 @@ particle_guiding_center_boozer_perturbed_tracing(
 class CartesianCollisionField;  // cartesian_field.h
 
 // Collisional guiding-center tracing in Cartesian coordinates in a coil
-// field; rows [t, x, y, z, v_par, v] (tracing.cpp).
+// field; rows [t, x, y, z, v_par, v]: the start, every dt_save if it is
+// positive, and the end (tracing.cpp).
 tuple<vector<vector<double>>, vector<vector<double>>>
 particle_guiding_center_cartesian_collision_tracing(
         shared_ptr<CartesianCollisionField> field,
@@ -107,7 +108,8 @@ particle_guiding_center_cartesian_collision_tracing(
         double reltol=1e-9,
         string ode_solver="boost",
         double DP_hmin=0.0,
-        uint64_t rng_seed=0
+        uint64_t rng_seed=0,
+        double dt_save=0.0
 );
 
 tuple<vector<vector<double>>, vector<vector<double>>>

@@ -5,7 +5,7 @@
 The workload of
 [upstream's Cartesian trajectory example](../upstream-cartesian-trajectories/README.md),
 unchanged but for the Metal leg's tolerance: 1e-7 instead of upstream's
-1e-8. The CPU leg, simsopt's double-precision guiding-centre tracer, stays at
+1e-8. The CPU leg, firm3d's double-precision Cartesian tracer, stays at
 1e-8.
 
 Float32 resolves relative changes of about 1.2e-7, its machine epsilon. At
@@ -16,9 +16,8 @@ tolerance float32 honours.
 
 So this benchmark asks how fast Metal traces and saves these trajectories at
 an accuracy float32 can deliver. The speedup is at each precision's own
-accuracy, not at matched tolerance. As in the original, the CPU leg records
-every accepted step, since simsopt's tracer takes no save interval, while
-the Metal leg saves every microsecond: the CPU leg times more output.
+accuracy, not at matched tolerance. Both legs save about one row per
+microsecond, as in the original.
 
 ## Results
 

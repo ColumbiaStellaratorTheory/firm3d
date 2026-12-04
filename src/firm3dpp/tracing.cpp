@@ -1001,7 +1001,9 @@ struct CartesianSDECoordinates {
 // solve_sde: drive any guiding-center right-hand side with the Monte Carlo
 // collision operator.  Output rows are [t, x1, x2, x3, v_par, v], the
 // position in the coordinates' physical form ([s, theta, zeta] in Boozer
-// coordinates, [x, y, z] in Cartesian ones).
+// coordinates, [x, y, z] in Cartesian ones): the start, every dtau_save if
+// it is positive (the orbit's state then, before the step's kick, as solve
+// saves it), and the end.
 //
 // At each accepted step the kick converts (v_par, mu) -> (v, xi) using |B| at
 // the current position, applies drift and noise, and converts back.
@@ -1024,7 +1026,8 @@ solve_sde_in(
     double tnorm,
     string ode_solver,
     double DP_hmin,
-    uint64_t rng_seed)
+    uint64_t rng_seed,
+    double dtau_save = 0.0)
 {
     // 4 for a static field, [x1, x2, x3, v_par]; 5 for a perturbed one, which
     // carries t as a fifth component.  The coordinates map both, and the kick
@@ -1082,12 +1085,29 @@ solve_sde_in(
     int iter = 0;
     bool stop = false;
     vector<double> y_now(state_size);
+    vector<double> y_save(state_size), sv_save(state_size);
+    vector<vector<double>> saved;  // this step's saves, kept unless it stops
 
     do {
         auto step = solver->do_step(rhs);
         iter++;
         double tau_last    = std::get<0>(step);
         double tau_current = std::get<1>(step);
+
+        // the orbit at every multiple of dtau_save within the step, from the
+        // dense output before the kick changes the state (k from the step's
+        // start, so that no rounding accumulates over a trace)
+        saved.clear();
+        if (dtau_save > 0.0) {
+            for (long k = (long)std::floor(tau_last / dtau_save) + 1;; ++k) {
+                const double tau_save = k * dtau_save;
+                // a save within rounding of tau_max is the final row's
+                if (tau_save > tau_current || tau_save >= tau_max * (1 - 1e-12)) break;
+                solver->calc_state(tau_save, y_save);
+                coords.from_y(y_save, sv_save);
+                saved.push_back(make_record(tau_save * tnorm, sv_save, mu));
+            }
+        }
 
         // On the step that crosses tau_max the orbit is interpolated back to
         // tau_max and the kick window shortened to match, so the endpoint is
@@ -1169,6 +1189,9 @@ solve_sde_in(
                     break;
                 }
             }
+        }
+        if (!stop) {  // as solve: a stopped step's saves are dropped
+            res.insert(res.end(), saved.begin(), saved.end());
         }
 
     } while (tau < tau_max && !stop);
@@ -1391,7 +1414,8 @@ particle_guiding_center_cartesian_collision_tracing(
     double reltol,
     string ode_solver,
     double DP_hmin,
-    uint64_t rng_seed)
+    uint64_t rng_seed,
+    double dt_save)
 {
     if (xyz_init.size() != 3)
         throw std::invalid_argument(
@@ -1414,7 +1438,7 @@ particle_guiding_center_cartesian_collision_tracing(
         {xyz_init[0], xyz_init[1], xyz_init[2], vtang},
         mu_init, tmax, dt, dtmax, abstol, reltol, stopping_criteria,
         1.0,  // physical units: no time normalization
-        ode_solver, DP_hmin, rng_seed);
+        ode_solver, DP_hmin, rng_seed, dt_save);
 }
 
 // compute derivative for a single point, with vacuum switch

@@ -293,7 +293,12 @@ class TestCartesianCollisions(unittest.TestCase):
             sample_rphiz_inside(6, cls.rrange, cls.zrange, cls.sc, lo=0.3)
         )
         cls.vpar = np.random.uniform(-1, 1, 6) * V_ALPHA
-        cls.backgrounds = [
+        cls.backgrounds = cls.backgrounds_for_tests()
+
+    @staticmethod
+    def backgrounds_for_tests():
+        """Deuterium and electrons, 1e20 m^-3 and 11 keV on axis."""
+        return [
             ThermalBackground(
                 lambda s: 1e20 * (1 - s**2),
                 lambda s: 1e4 * (1 - s) + 1e3,
@@ -401,6 +406,72 @@ class TestCartesianCollisions(unittest.TestCase):
         self.assertLessEqual(
             apart, 2 * error, f"apart {apart:.2e} m, error {error:.2e} m"
         )
+
+
+@unittest.skipUnless(HAS_SIMSOPT, "simsopt not available")
+class TestSaving(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.surf, cls.sc, cls.bsh, cls.rrange, cls.zrange, cls.field = setup_field()
+        cls.stop = [classifier_stopping_criterion(cls.sc, CLASSIFIER_H, CLASSIFIER_P)]
+        np.random.seed(8)
+        cls.xyz = rphiz_to_xyz(
+            sample_rphiz_inside(4, cls.rrange, cls.zrange, cls.sc, lo=0.3)
+        )
+        cls.vpar = np.random.uniform(-1, 1, 4) * V_ALPHA
+
+    def trace(self, tmax, dt_save=None, backgrounds=(), field=None):
+        res, _ = trace_particles_cartesian_with_collisions(
+            field or self.field,
+            self.xyz,
+            self.vpar,
+            list(backgrounds),
+            tmax=tmax,
+            mass=MASS,
+            charge=CHARGE,
+            Ekin=ENERGY,
+            tol=1e-7,
+            stopping_criteria=self.stop,
+            rng_seed=5,
+            dt_save=dt_save,
+        )
+        return res
+
+    def test_saves_every_dt_save_as_a_trace_to_then_ends(self):
+        """
+        A confined trajectory holds its start, every multiple of dt_save, and
+        its end, once (10 x 1e-6 rounds below 1e-5: no second row at tmax);
+        the state saved at T is, bit for bit, the end of the same trace run
+        to tmax = T (the same steps, the same dense output).
+        """
+        dt_save, n = 1e-6, 10
+        saved = self.trace(n * dt_save, dt_save)
+        for k in (3, 7):
+            ends = self.trace(k * dt_save)
+            for traj, end in zip(saved, ends):
+                if traj[-1, 0] < n * dt_save:
+                    continue  # lost before the end
+                np.testing.assert_array_equal(traj[:, 0], np.arange(n + 1) * dt_save)
+                np.testing.assert_array_equal(traj[k], end[-1])
+
+    def test_saving_leaves_a_collisional_trace_as_it_was(self):
+        """Saving reads the dense output only: the kicks, their random draws
+        and the final states are those of a trace that saves nothing."""
+        bgs = TestCartesianCollisions.backgrounds_for_tests()
+        plain = self.trace(3e-5, None, bgs)
+        saving = self.trace(3e-5, 1e-6, bgs)
+        for a, b in zip(plain, saving):
+            np.testing.assert_array_equal(a[-1], b[-1])
+
+    def test_collisions_need_a_flux_label(self):
+        """A field built without a label traces without collisions only."""
+        field = cartesian_collision_field(self.bsh, DEGREE, self.surf.nfp, True)
+        self.assertFalse(field.has_flux_label)
+        self.trace(1e-6, field=field)
+        with self.assertRaisesRegex(ValueError, "flux label"):
+            self.trace(
+                1e-6, None, TestCartesianCollisions.backgrounds_for_tests(), field
+            )
 
 
 @unittest.skipUnless(HAS_SIMSOPT, "simsopt not available")

@@ -1,11 +1,16 @@
-"""CPU (MPI) Cartesian benchmark: simsopt's guiding-centre tracer in a coil field.
+"""CPU (MPI) Cartesian benchmark: firm3d's guiding-centre tracer in a coil field.
 
-The CPU counterpart of tooling/legs/metal_cartesian.py, on the workload of upstream
-firm3d's examples/gpu_cartesian_tracing (tooling/cartesian.py): traces
-the same ensembles with simsopt's double-precision tracer, which upstream's
-CPU Cartesian tests compare its GPU kernels with, and writes timings and the
-loss-fraction curve to JSON, final states (t, x, y, z, vpar) to a sibling
-.npz (rank 0 only). Normally launched by run_benchmark.py; by hand, from benchmarks/:
+The CPU counterpart of tooling/legs/metal_cartesian.py, on the workload of
+upstream firm3d's examples/gpu_cartesian_tracing (tooling/cartesian.py) and,
+with a tracing.dt_save_s, of its trajectory examples: traces the same
+ensembles with firm3d's double-precision Cartesian tracer
+(firm3d.field.cartesian_collisions, without collisions): simsopt's
+guiding-centre tracer, ported, about twice as fast as simsopt's own. Losses
+are where the boundary classifier's signed distance turns negative, as in
+simsopt; trajectories are saved every dt_save_s, as the Metal leg saves
+them. Writes timings and the loss-fraction curve to JSON, final states
+(t, x, y, z, vpar) to a sibling .npz (rank 0 only). Normally launched by
+run_benchmark.py; by hand, from benchmarks/:
 
 Usage
 -----
@@ -22,6 +27,11 @@ from mpi4py import MPI  # noqa: F401  (must precede firm3d modules)
 
 from tooling import cartesian as cart
 from tooling import common as bc
+from firm3d.field.cartesian_collisions import (
+    cartesian_collision_field,
+    classifier_stopping_criterion,
+    trace_particles_cartesian_with_collisions,
+)
 from firm3d.util.mpi import comm_world, verbose
 
 
@@ -35,13 +45,12 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    from simsopt.field import LevelsetStoppingCriterion, trace_particles
-
     cfg = bc.load_config(config_path)
     species = bc.particle(cfg)
     tol = bc.tracing_tol(cfg, "cpu")
     seed = int(cfg["seed"])
     save = bc.save_options(cfg)
+    coils = cart.Coils.from_config(cfg)
 
     results: dict = {
         "backend": "cpu",
@@ -50,28 +59,33 @@ def main(config_path: Path, out_path: Path) -> None:
         "tol": tol,
     }
     t0 = time.time()
-    field, classifier, launch = cart.build_field(cfg)
+    coil_field, classifier, launch = cart.build_field(cfg)
+    field = cartesian_collision_field(
+        coil_field, int(cfg["interpolation"]["degree"]), launch.nfp, True
+    )
+    stop = classifier_stopping_criterion(
+        classifier, coils.classifier_h, coils.classifier_p
+    )
     results["field_build_s"] = time.time() - t0
     if verbose:
         print(f"coil field build: {results['field_build_s']:.1f} s", flush=True)
 
     def trace(points: np.ndarray, vpar: np.ndarray, tmax: float) -> list[np.ndarray]:
-        res_tys, _ = trace_particles(
+        res_tys, _ = trace_particles_cartesian_with_collisions(
             field,
             points,
             vpar,
+            [],
             tmax=tmax,
             mass=species.mass,
             charge=species.charge,
             Ekin=species.energy,
             tol=tol,
             comm=comm_world,
-            stopping_criteria=[LevelsetStoppingCriterion(classifier.dist)],
-            mode="gc_vac",
-            # simsopt saves every accepted step: it takes no dt_save
-            forget_exact_path=save["forget_exact_path"],
+            stopping_criteria=[stop],
+            dt_save=None if save["forget_exact_path"] else save["dt_save"],
         )
-        return res_tys  # rows (t, x, y, z, vpar)
+        return [ty[:, :5] for ty in res_tys]  # rows (t, x, y, z, vpar)
 
     final = bc.run_loss_workloads(
         cfg,

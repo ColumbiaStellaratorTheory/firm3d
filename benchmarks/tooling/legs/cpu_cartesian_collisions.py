@@ -5,12 +5,12 @@ examples/gpu_cartesian_collisional_tracing: the alphas the Metal leg traces
 (tooling/legs/metal_cartesian_collisions.py), fusion-birth alphas sampled in
 Boozer coordinates of the ATEN equilibrium and mapped to Cartesian ones,
 traced with collisions in the ATEN coil field by firm3d's double-precision
-Cartesian collisional tracer
-(firm3d.field.cartesian_collisions): simsopt's guiding-centre tracer, which
-the CPU legs of the collisionless Cartesian benchmarks run, with the
-collision kick of the Boozer CPU tracer after every accepted step, the
-profiles read at the same flux label as the Metal leg's. Losses are as
-simsopt's: where the boundary classifier's signed distance turns negative.
+Cartesian collisional tracer (firm3d.field.cartesian_collisions): simsopt's
+guiding-centre tracer, ported (the CPU legs of the collisionless Cartesian
+benchmarks run it without collisions), with the collision kick of the
+Boozer CPU tracer after every accepted step, the profiles read at the same
+flux label as the Metal leg's. Losses are as simsopt's: where the boundary
+classifier's signed distance turns negative.
 The final states are filed in the collisional layout (t, s, -, -, v_par, v),
 s the flux label at the end point. Normally launched by run_benchmark.py; by
 hand, from benchmarks/:

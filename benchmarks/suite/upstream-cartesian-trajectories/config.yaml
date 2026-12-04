@@ -1,20 +1,24 @@
-# Benchmark "upstream-cartesian-trajectories": CPU-vs-Metal tracing of alphas
-# in a coil field in Cartesian coordinates with every particle's state saved
-# every microsecond, on the workload of upstream firm3d's
+# Benchmark "upstream-cartesian-trajectories": CPU-vs-Metal tracing of alphas in
+# a coil field in Cartesian coordinates with every particle's state saved every
+# microsecond, on the workload of upstream firm3d's
 # examples/gpu_cartesian_trajectories: the ATEN coil field interpolated on a
 # cylindrical grid of 30 radial points, alphas from the s = 0.3 surface,
 # tolerance 1e-8, 0.1 ms, a save every 1e-6 s, 1,000 alphas. The example is not
 # in upstream's GPU CI and has no CUDA reference data; it draws its alphas
-# unseeded, so this benchmark seeds them (seed below). Its CPU leg is simsopt's
-# tracer, which takes no save interval: it records every accepted step, more
-# often than the Metal leg's every microsecond, so the CPU leg times somewhat
-# more output. Tolerance 1e-8 is upstream's and is kept, though it is finer
-# than float32 resolves (see upstream-boozer-trajectories/config.yaml;
+# unseeded, so this benchmark seeds them (seed below). The CPU leg is firm3d's
+# double-precision Cartesian tracer (firm3d.field.cartesian_collisions without
+# collisions, added in this fork): simsopt's guiding-centre tracer, ported,
+# about twice as fast as simsopt's own. Upstream firm3d has no CPU tracer in
+# Cartesian coordinates. It saves each state at every multiple of the save
+# interval, from the step's dense output; the Metal leg, as upstream's GPU code,
+# at the first step boundary at or after it: both about one row per microsecond.
+# Tolerance 1e-8 is upstream's and is kept, though it is finer than float32
+# resolves (see upstream-boozer-trajectories/config.yaml;
 # upstream-cartesian-trajectories-float32-tol is the variant with the Metal leg
-# at 1e-7). Results from
-# every machine live in results/upstream-cartesian-trajectories/; each run
-# records this file's fingerprint and the suite version, and make_plots.py
-# plots only the runs that match the file as it is now.
+# at 1e-7). Results from every machine live in
+# results/upstream-cartesian-trajectories/; each run records this file's
+# fingerprint and the suite version, and make_plots.py plots only the runs that
+# match the file as it is now.
 
 kind: cartesian_trajectories # selects the leg scripts, sanity check, and plots
 

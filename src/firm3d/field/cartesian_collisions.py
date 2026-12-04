@@ -74,7 +74,7 @@ def _interpolant(rule, ranges, value_size, values) -> sopp.RegularGridInterpolan
 
 
 def cartesian_collision_field(
-    field, degree: int, nfp: int, stellsym: bool, flux_label
+    field, degree: int, nfp: int, stellsym: bool, flux_label=None
 ) -> sopp.CartesianCollisionField:
     r"""
     Tabulate a coil field for collisional tracing in Cartesian coordinates.
@@ -96,7 +96,9 @@ def cartesian_collision_field(
         flux_label: Callable mapping an ``(N, 3)`` array of cylindrical
             points ``(r, phi, z)`` to the flux label :math:`s`, finite on
             the whole grid (as for
-            :class:`~firm3d.catapult.field.CatapultCartesianField`).
+            :class:`~firm3d.catapult.field.CatapultCartesianField`); the
+            collision kick reads the background profiles at it. ``None``
+            builds a field for collisionless tracing only.
 
     Returns:
         The field, for :func:`trace_particles_cartesian_with_collisions`.
@@ -117,19 +119,24 @@ def cartesian_collision_field(
 
         return values
 
-    def label(rphiz):
-        s = np.asarray(flux_label(rphiz), dtype=float).reshape(-1)
-        if not np.all(np.isfinite(s)):
-            raise ValueError(
-                "flux_label returned non-finite values on the interpolation grid"
-            )
-        return s
+    def finite_label(label):
+        def values(rphiz):
+            s = np.asarray(label(rphiz), dtype=float).reshape(-1)
+            if not np.all(np.isfinite(s)):
+                raise ValueError(
+                    "flux_label returned non-finite values on the interpolation grid"
+                )
+            return s
+
+        return values
 
     try:
         tabulated = sopp.CartesianCollisionField(
             _interpolant(rule, ranges, 3, at("B_cyl")),
             _interpolant(rule, ranges, 3, at("GradAbsB_cyl")),
-            _interpolant(rule, ranges, 1, label),
+            None
+            if flux_label is None
+            else _interpolant(rule, ranges, 1, finite_label(flux_label)),
             int(nfp),
             bool(stellsym),
         )
@@ -238,6 +245,7 @@ def trace_particles_cartesian_with_collisions(
     ode_solver="boost",
     DP_hmin=0.0,
     rng_seed=0,
+    dt_save=None,
 ):
     r"""
     Trace guiding-centre particles in Cartesian coordinates with Monte Carlo
@@ -276,11 +284,21 @@ def trace_particles_cartesian_with_collisions(
         DP_hmin: Minimum step of the ``"dormand_prince"`` solver [s].
         rng_seed: Seed of the per-particle Wiener process; particle ``i``
             uses ``rng_seed + i``, so that MPI runs are reproducible.
+        dt_save: Interval [s] at which each trajectory's state is recorded
+            between its start and end (the orbit's state then, before that
+            step's kick), as ``trace_particles_boozer`` records it; ``None``
+            keeps the start and end only.
 
     Returns:
-        Tuple ``(res_tys, res_hits)``: per particle, its initial and final
-        states as rows ``[t, x, y, z, v_par, v]``, and the stopping criteria
-        it met, as rows ``[t, -1 - index, x, y, z, v_par, v]``.
+        Tuple ``(res_tys, res_hits)``: per particle, its states as rows
+        ``[t, x, y, z, v_par, v]`` (the start, every ``dt_save``, the end),
+        and the stopping criteria it met, as rows
+        ``[t, -1 - index, x, y, z, v_par, v]``.
+
+    Raises:
+        ValueError: If ``backgrounds`` are given and ``field`` was built
+            without a flux label, or an argument is invalid.
+        RuntimeError: If tracing failed for a particle (on any rank).
     """
     if stopping_criteria is None:
         stopping_criteria = []
@@ -291,8 +309,15 @@ def trace_particles_cartesian_with_collisions(
             f"collision tracing supports ode_solver 'boost' or 'dormand_prince', "
             f"got {ode_solver!r}"
         )
+    if dt_save is not None and not dt_save > 0:
+        raise ValueError(f"dt_save must be positive, got {dt_save!r}")
     if isinstance(backgrounds, ThermalBackground):
         backgrounds = [backgrounds]
+    if backgrounds and not field.has_flux_label:
+        raise ValueError(
+            "collisions read the background profiles at a flux label: build the "
+            "field with cartesian_collision_field(..., flux_label=...)"
+        )
     cpp_backgrounds = []
     if backgrounds:
         _validate_species_count(backgrounds)
@@ -329,6 +354,7 @@ def trace_particles_cartesian_with_collisions(
                 ode_solver=str(ode_solver),
                 DP_hmin=float(DP_hmin),
                 rng_seed=int(rng_seed) + i,
+                dt_save=0.0 if dt_save is None else float(dt_save),
             )
         except Exception as exc:
             # recorded rather than raised, so that every rank reaches the

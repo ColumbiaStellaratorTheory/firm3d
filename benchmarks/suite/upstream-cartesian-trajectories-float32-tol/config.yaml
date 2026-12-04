@@ -3,13 +3,13 @@
 # examples/gpu_cartesian_trajectories) with the Metal leg at tolerance 1e-7
 # instead of upstream's 1e-8, which is finer than float32 resolves: there the
 # Metal leg's step control chases rounding, which costs it time and can turn
-# survivors into spurious losses. The CPU leg (simsopt's tracer) stays at
-# upstream's 1e-8, and records every accepted step, more often than the Metal
-# leg's every microsecond, so it times somewhat more output. The speedup is
-# therefore at each precision's accuracy, not at matched tolerance. Results from
-# every machine live in results/upstream-cartesian-trajectories-float32-tol/;
-# each run records this file's fingerprint and the suite version, and
-# make_plots.py plots only the runs that match the file as it is now.
+# survivors into spurious losses. The CPU leg (firm3d's Cartesian tracer, see
+# upstream-cartesian-trajectories/config.yaml) stays at upstream's 1e-8. The
+# speedup is therefore at each precision's accuracy, not at matched tolerance.
+# Results from every machine live in
+# results/upstream-cartesian-trajectories-float32-tol/; each run records this
+# file's fingerprint and the suite version, and make_plots.py plots only the
+# runs that match the file as it is now.
 
 kind: cartesian_trajectories # selects the leg scripts, sanity check, and plots
 

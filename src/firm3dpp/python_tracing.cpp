@@ -31,10 +31,21 @@ void init_tracing(py::module_ &m){
 
     py::class_<CartesianCollisionField, shared_ptr<CartesianCollisionField>>(m, "CartesianCollisionField", py::module_local(),
             "A coil field for collisional tracing in Cartesian coordinates: B and grad|B| in cylindrical components and the flux label, interpolated on one (r, phi, z) grid (cartesian_field.h).")
-        .def(py::init<shared_ptr<CylindricalInterpolant>, shared_ptr<CylindricalInterpolant>,
-                      shared_ptr<CylindricalInterpolant>, int, bool>(),
+        // flux_label may be None (collisionless tracing): taken as an object,
+        // as this pybind11 does not pass None to a holder-typed argument
+        .def(py::init([](shared_ptr<CylindricalInterpolant> B_cyl,
+                         shared_ptr<CylindricalInterpolant> GradAbsB_cyl,
+                         py::object flux_label, int nfp, bool stellsym) {
+                 return std::make_shared<CartesianCollisionField>(
+                     B_cyl, GradAbsB_cyl,
+                     flux_label.is_none()
+                         ? nullptr
+                         : flux_label.cast<shared_ptr<CylindricalInterpolant>>(),
+                     nfp, stellsym);
+             }),
              py::arg("B_cyl"), py::arg("GradAbsB_cyl"), py::arg("flux_label"),
              py::arg("nfp"), py::arg("stellsym"))
+        .def_property_readonly("has_flux_label", &CartesianCollisionField::has_flux_label)
         .def("evaluate",
              [](CartesianCollisionField& self, double x, double y, double z) {
                  double B[3], G[3], AbsB;
@@ -138,7 +149,8 @@ void init_tracing(py::module_ &m){
         py::arg("reltol")=1e-9,
         py::arg("ode_solver")="boost",
         py::arg("DP_hmin")=0.0,
-        py::arg("rng_seed")=uint64_t(0)
+        py::arg("rng_seed")=uint64_t(0),
+        py::arg("dt_save")=0.0
     );
 
     m.def("particle_guiding_center_boozer_perturbed_collision_tracing",

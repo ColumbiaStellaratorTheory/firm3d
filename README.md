@@ -293,6 +293,10 @@ do. A lost particle's last row is the end of the step that left the plasma.
 It runs about twice as fast as simsopt's tracer (measured on an Apple M4
 across the benchmarks' Cartesian fields and tolerances), as it calls its
 interpolants directly rather than through simsopt's field interface.
+With `dt_save` it records each trajectory every `dt_save`, from the step's
+dense output, as `trace_particles_boozer` does; a field built without a
+`flux_label` traces without collisions only. The benchmarks' Cartesian CPU
+legs run it, with and without collisions (`benchmarks/`).
 
 ## Stopping criteria
 
