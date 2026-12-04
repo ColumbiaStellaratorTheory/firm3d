@@ -180,9 +180,10 @@ public:
             this->h_ = h_taken;
         }
         
-        // Note: this is approximation since Boost
-        // manages timestep internally 
-        this->hnext_ = this->h_;
+        // the step the stepper proposes next, which a caller re-initializing
+        // it (solve_sde, after a collision kick) must pass back: the step
+        // just taken would keep the step size from ever growing
+        this->hnext_ = dense_stepper_.current_time_step();
         
         return std::make_pair(t_start, t_end);
     }
@@ -217,7 +218,6 @@ public:
     double get_hmax() const override { return this->hmax_; }
     
     double get_hnext() const override { 
-        // Boost manages this internally, so this is an approximation
         return this->hnext_;
     }
 
