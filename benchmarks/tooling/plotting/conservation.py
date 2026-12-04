@@ -31,13 +31,16 @@ from tooling.plotting.common import (
     LINEWIDTH,
     SURFACE,
     TEXT,
+    TIMING_NOTE,
     Run,
     Series,
     Tables,
     add_legend,
     tol_text,
     headline,
+    mark_timings,
     style_axis,
+    timing_cell,
 )
 
 BACKENDS = (("cpu", C_CPU, "o"), ("metal", C_GPU, "s"))  # leg, colour, marker
@@ -184,6 +187,7 @@ def work_precision_plot(
             ax.loglog(
                 times, drifts, marker, color=color, alpha=CELL_ALPHA, markersize=5
             )
+            mark_timings(ax, times, drifts, cells, marker, color, timing_axis="x")
             front_t, front_d = front(times, drifts)
             ax.loglog(
                 front_t,
@@ -225,9 +229,10 @@ def summary_table(series: list[Series]) -> str:
     See AtGpuBest.
     """
     rows = [
-        "| Machine | CPU ranks | Best median drift, CPU | Best median drift, GPU "
-        "| Tracing to the GPU's best, CPU / GPU | Speedup | With field builds |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| Machine | Runs | CPU ranks | Best median drift, CPU "
+        "| Best median drift, GPU | Tracing to the GPU's best, CPU / GPU "
+        "| Speedup | With field builds |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for s in series:
         cmp = at_gpu_best(s.run)
@@ -235,17 +240,17 @@ def summary_table(series: list[Series]) -> str:
             timing = "— | — | —"
         else:
             timing = (
-                f"{cmp.cpu['wall_s']:.2f} s ({cell_name(cmp.cpu)}) / "
-                f"{cmp.gpu['wall_s']:.2f} s ({cell_name(cmp.gpu)}) "
+                f"{timing_cell(cmp.cpu, 2)} ({cell_name(cmp.cpu)}) / "
+                f"{timing_cell(cmp.gpu, 2)} ({cell_name(cmp.gpu)}) "
                 f"| {cmp.speedup:.1f}× | {cmp.speedup_with_builds:.1f}×"
             )
         rows.append(
-            f"| {s.label} | {cpu_ranks(s.run)} "
+            f"| {s.label} | {s.runs} | {cpu_ranks(s.run)} "
             f"| {cmp.best_cpu['drift']['p50']:.1e} ({cell_name(cmp.best_cpu)}) "
             f"| {cmp.best_gpu['drift']['p50']:.1e} ({cell_name(cmp.best_gpu)}) "
             f"| {timing} |"
         )
-    return "\n".join(rows)
+    return "\n".join(rows) + f"\n\n{TIMING_NOTE}"
 
 
 def agreement_table(series: list[Series]) -> str:

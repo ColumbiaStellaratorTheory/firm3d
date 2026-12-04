@@ -12,7 +12,7 @@ from tooling import common as bc
 from tooling import fingerprints as fp
 from tooling import kinds
 import make_plots as mp
-from tooling.plotting.common import Headline
+from tooling.plotting.common import TIMING_NOTE, Headline
 from tests.benchmarks.support import (
     LOSS_CONFIG,
     N,
@@ -379,6 +379,36 @@ class TestEndToEnd(unittest.TestCase):
 
     def test_biased_gpu_is_not_graded(self) -> None:
         self.assertNotIn("physics check", self.warned)
+
+
+class TestRepeatedRuns(unittest.TestCase):
+    """A machine's runs combine: medians, the Runs column, the note."""
+
+    def test_page_reports_medians_over_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            loss = root / "results" / "loss-bench"
+            # CPU validation timings 140 s, 180 s, and a busy 900 s
+            for i, (scale, busy) in enumerate(((7.0, 0.0), (9.0, 0.0), (45.0, 3.0))):
+                write_loss_run(
+                    loss,
+                    f"run{i}",
+                    created=f"2026-11-0{i + 1}T10:00:00+00:00",
+                    cpu_wall_scale=scale,
+                    conditions={"others_cores": busy, "thermal_state": "nominal"},
+                )
+            suite_file(root, "loss-bench", "README.md").write_text(
+                marker_page("summary", "physics")
+            )
+            (root / "README.md").write_text(marker_page("at-a-glance"))
+            run_make_plots(root)
+            page = suite_file(root, "loss-bench", "README.md").read_text()
+            glance = (root / "README.md").read_text()
+        row = next(line for line in page.splitlines() if "MacBook" in line)
+        self.assertIn("| 3 | 10 |", row)  # three runs, ten ranks
+        self.assertIn("160.0 s / 20.0 s", row)  # the busy run left out
+        self.assertIn(TIMING_NOTE, page)
+        self.assertIn("3 runs", glance)
 
 
 class TestTwoLossBenchmarks(unittest.TestCase):

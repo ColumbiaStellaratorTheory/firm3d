@@ -198,10 +198,20 @@ def write_loss_run(
     sanity: bool = True,
     config: dict[str, Any] | None = None,
     fingerprints: dict[str, str] | None = None,
+    cpu_wall_scale: float = 7.0,
+    conditions: dict[str, Any] | None = None,
 ) -> Path:
-    """A loss run: GPU final states default to the CPU's (identical traces)."""
+    """A loss run: GPU final states default to the CPU's (identical traces).
+
+    Its CPU timings are cpu_wall_scale times the GPU's; conditions (a
+    Stopwatch's others_cores and thermal_state) go into every timed entry.
+    """
     cpu_states = final_states(N, TMAX, float(CONFIG["lost_fraction"]))
     gpu = cpu_states if gpu_states is None else gpu_states
+    cpu, metal = loss_results(cpu_states, cpu_wall_scale), loss_results(gpu, 1.0)
+    for entry in (*cpu["scaling"], cpu["validation"], *metal["scaling"]):
+        entry.update(conditions or {})
+    metal["validation"].update(conditions or {})
     return write_run(
         bench_dir,
         name,
@@ -209,8 +219,8 @@ def write_loss_run(
         tag=tag,
         machine=machine or machine_record(),
         config=LOSS_CONFIG if config is None else config,
-        cpu=loss_results(cpu_states, wall_scale=7.0),
-        metal=loss_results(gpu, wall_scale=1.0),
+        cpu=cpu,
+        metal=metal,
         arrays={
             "cpu_final_states.npz": {"final_states": cpu_states},
             "metal_final_states.npz": {"final_states": gpu},

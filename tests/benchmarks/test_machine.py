@@ -1,5 +1,7 @@
+import os
 import sys
 import unittest
+from unittest import mock
 
 from tooling import machine as mach
 from tests.benchmarks.support import machine_record
@@ -31,8 +33,50 @@ class TestLabels(unittest.TestCase):
         self.assertNotEqual(a, b)
 
 
+class TestProcessTimes(unittest.TestCase):
+    def test_parses_every_ps_time_format(self) -> None:
+        # macOS lets the minutes pass 59; hours and days lead when present
+        times = mach.parse_ps_times("  1  76:55.57\n 42 1:02:03.50\n7 2-01:00:00.00\n")
+        self.assertEqual(set(times), {1, 42, 7})
+        self.assertAlmostEqual(times[1], 76 * 60 + 55.57)
+        self.assertAlmostEqual(times[42], 3723.5)
+        self.assertAlmostEqual(times[7], 2 * 86400 + 3600)
+
+    def test_others_leave_out_the_job(self) -> None:
+        before = {1: 10.0, 2: 5.0, 3: 1.0}
+        after = {1: 12.0, 2: 9.0, 3: 0.2, 4: 0.5}
+        # 1 used 2 s; 2 is the job's; 3's PID was reused (0.2 s, all new);
+        # 4 started between the snapshots (0.5 s)
+        self.assertAlmostEqual(mach.others_cpu_seconds(before, after, {2}), 2.7)
+
+
+class TestStopwatch(unittest.TestCase):
+    def test_without_a_job_it_only_times(self) -> None:
+        with mach.Stopwatch(None) as clock:
+            pass
+        self.assertEqual(set(clock.timing), {"wall_s"})
+        self.assertGreaterEqual(clock.wall_s, 0.0)
+
+    def test_others_cores_over_the_span(self) -> None:
+        snapshots = iter([{1: 0.0, 9: 0.0}, {1: 2.0, 9: 50.0}])
+        with (
+            mock.patch.object(mach, "cpu_seconds_by_process", lambda: next(snapshots)),
+            mock.patch.object(mach, "thermal_state", lambda: "fair"),
+            mock.patch.object(mach.time, "time", side_effect=[0.0, 0.0, 4.0, 4.0]),
+            mach.Stopwatch({9}) as clock,
+        ):
+            pass
+        # process 1 used 2 s of CPU over 4 s; 9 is the job's own
+        self.assertEqual(
+            clock.timing, {"wall_s": 4.0, "others_cores": 0.5, "thermal_state": "fair"}
+        )
+
+
 @unittest.skipUnless(sys.platform == "darwin", "reads macOS hardware and state")
 class TestThisMac(unittest.TestCase):
+    def test_process_times_include_this_process(self) -> None:
+        self.assertIn(os.getpid(), mach.cpu_seconds_by_process())
+
     def test_machine_record_is_complete(self) -> None:
         record = mach.machine()
         self.assertEqual(set(record), set(machine_record()))

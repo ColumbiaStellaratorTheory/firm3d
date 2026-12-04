@@ -14,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from typing import Any
 
 THERMAL_STATES = ("nominal", "fair", "serious", "critical")  # NSProcessInfo order
@@ -93,9 +94,96 @@ def conditions() -> dict[str, Any]:
     return {
         "power_source": power.group(1) if power else "unknown",
         "low_power_mode": bool(_process_info(b"isLowPowerModeEnabled", ctypes.c_bool)),
-        "thermal_state": THERMAL_STATES[_process_info(b"thermalState", ctypes.c_long)],
+        "thermal_state": thermal_state(),
         "load_average": os.getloadavg()[0],
     }
+
+
+def thermal_state() -> str:
+    """macOS's system-wide thermal state, one of THERMAL_STATES."""
+    return THERMAL_STATES[_process_info(b"thermalState", ctypes.c_long)]
+
+
+class Stopwatch:
+    """Times a region, and records what the rest of the Mac did meanwhile.
+
+    Its ``timing`` is the region's ``wall_s`` and, unless ``job`` is None,
+    the mean number of cores that processes outside ``job`` (the benchmark's
+    own, job_pids) kept busy over the region, ``others_cores``, and the
+    thermal state at its end. The load average cannot give the first: it
+    counts the benchmark's own ranks and lags a minute behind. Every
+    process's CPU time is read just before and just after the region (one
+    ps call, about 20 ms, outside the timed span); a process that ended in
+    between goes uncounted. An MPI leg's ranks other than 0 pass job None
+    and only time.
+    """
+
+    def __init__(self, job: set[int] | None) -> None:
+        self.job = job
+        self.timing: dict[str, Any] = {}
+
+    def __enter__(self) -> "Stopwatch":
+        if self.job is not None:
+            self._cpu = cpu_seconds_by_process()
+            self._span_start = time.time()
+        self._start = time.time()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.timing = {"wall_s": time.time() - self._start}
+        if self.job is not None:
+            busy = others_cpu_seconds(self._cpu, cpu_seconds_by_process(), self.job)
+            self.timing["others_cores"] = busy / (time.time() - self._span_start)
+            self.timing["thermal_state"] = thermal_state()
+
+    @property
+    def wall_s(self) -> float:
+        return self.timing["wall_s"]
+
+
+def job_pids(comm: Any = None) -> set[int]:
+    """The benchmark's own processes, for Stopwatch: this one and its parent
+    (mpiexec's daemon, or run_benchmark.py), on every rank of ``comm``.
+
+    Collective over ``comm`` (an MPI communicator, or None).
+    """
+    mine = [os.getpid(), os.getppid()]
+    if comm is None or comm.size == 1:
+        return set(mine)
+    return {pid for pids in comm.allgather(mine) for pid in pids}
+
+
+def cpu_seconds_by_process() -> dict[int, float]:
+    """Every process's CPU time so far [s], by PID."""
+    return parse_ps_times(_run("ps", "-A", "-o", "pid=,time="))
+
+
+def parse_ps_times(text: str) -> dict[int, float]:
+    """CPU times [s] by PID from ``ps -o pid=,time=`` output, whose times
+    read [dd-][hh:]mm:ss.ss (macOS lets the minutes pass 59)."""
+    times = {}
+    for line in text.splitlines():
+        pid, cputime = line.split()
+        days, _, clock = cputime.rpartition("-")
+        seconds = 0.0
+        for part in clock.split(":"):
+            seconds = 60 * seconds + float(part)
+        times[int(pid)] = 86400 * int(days or 0) + seconds
+    return times
+
+
+def others_cpu_seconds(
+    before: dict[int, float], after: dict[int, float], job: set[int]
+) -> float:
+    """CPU time [s] that processes outside ``job`` used between two
+    snapshots of cpu_seconds_by_process: all of a process started between
+    them (or that reused an ended one's PID), nothing of one that ended."""
+    used = 0.0
+    for pid, t in after.items():
+        if pid not in job:
+            t0 = before.get(pid, 0.0)
+            used += t - t0 if t >= t0 else t
+    return used
 
 
 def label(m: dict[str, Any]) -> str:
