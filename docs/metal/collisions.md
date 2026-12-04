@@ -9,9 +9,12 @@ label the background profiles are read at, and the kick takes |B| as the
 norm of the field's interpolated components and s from that column, both
 at the accepted step's point. Upstream's three Cartesian collision tests
 are ported (`tests/field/test_metal_collisions.py`), the cross-coordinate
-relaxation check included. Neither firm3d nor simsopt has a CPU tracer for
-Cartesian collisions, so that check, Boozer against Cartesian on the same
-alphas, is the CPU-side reference.
+relaxation check included. Upstream has no CPU tracer for Cartesian
+collisions (nor does simsopt); this fork added one on 2026-12-03
+(`firm3d.field.cartesian_collisions`: simsopt's guiding-centre tracer with
+the Boozer CPU tracer's kick), which the Cartesian collisional benchmark's
+CPU leg runs and `tests/field/test_cartesian_collisions.py` checks against
+simsopt and, with the cross-coordinate check, against the Boozer tracer.
 
 ## What upstream does
 

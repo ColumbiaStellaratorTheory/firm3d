@@ -4,6 +4,7 @@
 #include "tracing.h"
 #include "ode_solvers.h"
 #include "collisions.h"
+#include "cartesian_field.h"
 #ifdef USE_GSL
     #include "symplectic.h"
 #endif
@@ -952,22 +953,67 @@ solve_sympl_wrapper(
 // ==========================================================================
 
 // --------------------------------------------------------------------------
+// The coordinates solve_sde traces in: the solver's state from the physical
+// one ([x1, x2, x3, v_par], + t for the perturbed right-hand sides) and back,
+// |B| at a physical state, and the flux label the kick reads the background
+// profiles at.
+// --------------------------------------------------------------------------
+
+// Boozer coordinates: the state [s, theta, zeta, v_par] mapped as
+// stzvt_to_y/y_to_stzvt map it (axis, vnorm, tnorm), |B| from the field, and
+// s as the flux label.
+struct BoozerSDECoordinates {
+    shared_ptr<BoozerMagneticField> field;
+    int axis;
+    double vnorm, tnorm;
+    Array2 stz_pt = xt::zeros<double>({1, 3});
+
+    void to_y(const vector<double>& sv, vector<double>& y) {
+        stzvt_to_y(sv, y, axis, vnorm, tnorm);
+    }
+    void from_y(const vector<double>& y, vector<double>& sv) {
+        y_to_stzvt(y, sv, axis, vnorm, tnorm);
+    }
+    double modB(const vector<double>& sv) {
+        stz_pt(0, 0) = sv[0];
+        stz_pt(0, 1) = sv[1];
+        stz_pt(0, 2) = sv[2];
+        field->set_points(stz_pt);
+        return field->modB_ref()(0);
+    }
+    double flux_label(const vector<double>& sv) { return sv[0]; }
+};
+
+// Cartesian coordinates: the state [x, y, z, v_par] in physical units, as the
+// solver's, with |B| and the flux label from a CartesianCollisionField.
+struct CartesianSDECoordinates {
+    shared_ptr<CartesianCollisionField> field;
+
+    void to_y(const vector<double>& sv, vector<double>& y) { y = sv; }
+    void from_y(const vector<double>& y, vector<double>& sv) { sv = y; }
+    double modB(const vector<double>& sv) { return field->modB(sv[0], sv[1], sv[2]); }
+    double flux_label(const vector<double>& sv) {
+        return field->flux_label(sv[0], sv[1], sv[2]);
+    }
+};
+
+// --------------------------------------------------------------------------
 // solve_sde: drive any guiding-center right-hand side with the Monte Carlo
-// collision operator.  Output rows are [t, s, theta, zeta, v_par, v].
-//
-// The orbit state is the ordinary [s, theta, zeta, v_par], optionally with t
-// as a fifth component for the perturbed right-hand sides.
+// collision operator.  Output rows are [t, x1, x2, x3, v_par, v], the
+// position in the coordinates' physical form ([s, theta, zeta] in Boozer
+// coordinates, [x, y, z] in Cartesian ones).
 //
 // At each accepted step the kick converts (v_par, mu) -> (v, xi) using |B| at
 // the current position, applies drift and noise, and converts back.
 // --------------------------------------------------------------------------
+template <class Coordinates>
 tuple<vector<vector<double>>, vector<vector<double>>>
-solve_sde(
+solve_sde_in(
     BaseRHS& rhs,
-    shared_ptr<BoozerMagneticField> field,
+    Coordinates& coords,
     const vector<ThermalBackground>& backgrounds,
     double m_a, double q_a,
-    vector<double> stzv_init,      // [s, theta, zeta, v_par] (+ t if size 5)
+    vector<double> stzv_init,      // physical state (+ t if size 5)
     double mu_init,                // magnetic moment [m^2/s^2/T]
     double tau_max,
     double dtau,
@@ -975,17 +1021,14 @@ solve_sde(
     double abstol,
     double reltol,
     vector<shared_ptr<StoppingCriterion>> stopping_criteria,
-    int axis,
-    double vnorm,
     double tnorm,
     string ode_solver,
     double DP_hmin,
     uint64_t rng_seed)
 {
-    // 4 for a static field, [s, theta, zeta, v_par]; 5 for a perturbed one,
-    // which carries t as a fifth component.  stzvt_to_y/y_to_stzvt handle both,
-    // and the kick writes only v_par and the mu parameter, so t round-trips
-    // untouched.
+    // 4 for a static field, [x1, x2, x3, v_par]; 5 for a perturbed one, which
+    // carries t as a fifth component.  The coordinates map both, and the kick
+    // writes only v_par and the mu parameter, so t round-trips untouched.
     const int state_size = rhs.get_state_size();
     if (state_size != 4 && state_size != 5)
         throw std::invalid_argument(
@@ -1015,31 +1058,22 @@ solve_sde(
     double mu = mu_init;
     rhs.set_mu(mu);
 
-    Array2 stz_pt = xt::zeros<double>({1, 3});
-    auto modB_at = [&](double s, double theta, double zeta) -> double {
-        stz_pt(0, 0) = s;
-        stz_pt(0, 1) = theta;
-        stz_pt(0, 2) = zeta;
-        field->set_points(stz_pt);
-        return field->modB_ref()(0);
-    };
-
     // Speed reconstructed from the orbit state and the mu in force for the
     // step the sample was taken in: v^2 = v_par^2 + 2 mu |B|.
     auto speed_at = [&](const vector<double>& sv, double mu_now) -> double {
-        double vperp2 = 2.0 * mu_now * modB_at(sv[0], sv[1], sv[2]);
+        double vperp2 = 2.0 * mu_now * coords.modB(sv);
         if (vperp2 < 0.0) vperp2 = 0.0;
         return std::sqrt(sv[3] * sv[3] + vperp2);
     };
 
-    // Helper: build a 6-element save record [t, s, theta, zeta, v_par, v]
+    // Helper: build a 6-element save record [t, x1, x2, x3, v_par, v]
     auto make_record = [&](double t_phys, const vector<double>& sv,
                            double mu_now) -> vector<double> {
         return {t_phys, sv[0], sv[1], sv[2], sv[3], speed_at(sv, mu_now)};
     };
 
     // Save initial state
-    stzvt_to_y(stzv_init, y, axis, vnorm, tnorm);
+    coords.to_y(stzv_init, y);
     res.push_back(make_record(0.0, stzv_init, mu));
 
     solver->initialize(y, 0.0, dtau, rhs);
@@ -1067,18 +1101,19 @@ solve_sde(
         }
         double h_taken = tau_current - tau_last;  // normalized step
         tau = tau_current;
-        y_to_stzvt(y_now, stzv, axis, vnorm, tnorm);
+        coords.from_y(y_now, stzv);
 
         // ---- Collision kick applied to (v, xi) at tau_current ----
         if (!backgrounds.empty()) {
-            double B = modB_at(stzv[0], stzv[1], stzv[2]);
+            double B = coords.modB(stzv);
             double v_now = std::sqrt(stzv[3] * stzv[3] + 2.0 * mu * B);
 
             if (v_now > 0.0 && B > 0.0) {
                 double xi_now = stzv[3] / v_now;
+                const double s_label = coords.flux_label(stzv);
 
                 auto coef = compute_collision_coefficients_from_views(
-                    v_now, stzv[0], m_a, q_a, bg_views, n_bg);
+                    v_now, s_label, m_a, q_a, bg_views, n_bg);
                 double h_phys = h_taken * tnorm;
 
                 // Sub-cycle the kick over the accepted step: size one
@@ -1096,7 +1131,7 @@ solve_sde(
                     t_left -= h_sub;
                     if (t_left <= 0.0) break;
                     c = compute_collision_coefficients_from_views(
-                            v_now, stzv[0], m_a, q_a, bg_views, n_bg);
+                            v_now, s_label, m_a, q_a, bg_views, n_bg);
                 }
 
                 stzv[3] = v_now * xi_now;
@@ -1104,7 +1139,7 @@ solve_sde(
                 rhs.set_mu(mu);
 
                 if (!crossed) {
-                    stzvt_to_y(stzv, y_now, axis, vnorm, tnorm);
+                    coords.to_y(stzv, y_now);
                     // The kick invalidated the derivative the solver caches
                     // between steps; re-initialize recomputes it, and
                     // get_hnext() keeps the adaptive step size.
@@ -1142,6 +1177,35 @@ solve_sde(
     res.push_back(make_record(tau * tnorm, stzv, mu));
 
     return std::make_tuple(res, res_hits);
+}
+
+// solve_sde in Boozer coordinates, the state [s, theta, zeta, v_par]
+// (+ t if size 5).
+tuple<vector<vector<double>>, vector<vector<double>>>
+solve_sde(
+    BaseRHS& rhs,
+    shared_ptr<BoozerMagneticField> field,
+    const vector<ThermalBackground>& backgrounds,
+    double m_a, double q_a,
+    vector<double> stzv_init,
+    double mu_init,
+    double tau_max,
+    double dtau,
+    double dtau_max,
+    double abstol,
+    double reltol,
+    vector<shared_ptr<StoppingCriterion>> stopping_criteria,
+    int axis,
+    double vnorm,
+    double tnorm,
+    string ode_solver,
+    double DP_hmin,
+    uint64_t rng_seed)
+{
+    BoozerSDECoordinates coords{field, axis, vnorm, tnorm};
+    return solve_sde_in(rhs, coords, backgrounds, m_a, q_a, stzv_init, mu_init,
+                        tau_max, dtau, dtau_max, abstol, reltol, stopping_criteria,
+                        tnorm, ode_solver, DP_hmin, rng_seed);
 }
 
 // --------------------------------------------------------------------------
@@ -1302,6 +1366,55 @@ particle_guiding_center_boozer_collision_tracing(
         DP_hmin,
         rng_seed
     );
+}
+
+// --------------------------------------------------------------------------
+// Public entry point: collision tracing in Cartesian coordinates, in a coil
+// field (CartesianCollisionField). With no backgrounds it is simsopt's
+// guiding-center tracing in a vacuum field (particle_guiding_center_tracing
+// in simsopt's src/simsoptpp/tracing.cpp): the same right-hand side, initial
+// and maximum step, and, with ode_solver "boost", the same dense-output
+// Dormand-Prince stepper, in physical units.
+// --------------------------------------------------------------------------
+tuple<vector<vector<double>>, vector<vector<double>>>
+particle_guiding_center_cartesian_collision_tracing(
+    shared_ptr<CartesianCollisionField> field,
+    vector<double> xyz_init,      // [x, y, z]
+    double m,
+    double q,
+    double vtotal,                // initial total speed [m/s]
+    double vtang,                 // initial v_par [m/s]
+    double tmax,
+    const vector<ThermalBackground>& backgrounds,
+    vector<shared_ptr<StoppingCriterion>> stopping_criteria,
+    double abstol,
+    double reltol,
+    string ode_solver,
+    double DP_hmin,
+    uint64_t rng_seed)
+{
+    if (xyz_init.size() != 3)
+        throw std::invalid_argument(
+            "particle_guiding_center_cartesian_collision_tracing: xyz_init needs 3 values");
+    const double AbsB = field->modB(xyz_init[0], xyz_init[1], xyz_init[2]);
+    // as the Boozer entry points: |v_par| within rounding of vtotal is clamped
+    vtang = std::clamp(vtang, -vtotal, vtotal);
+    const double vperp2 = vtotal * vtotal - vtang * vtang;
+    const double mu_init = vperp2 / (2 * AbsB);
+
+    // at most a quarter of a revolution per step, the first a thousandth of it
+    const double r0 = std::sqrt(xyz_init[0] * xyz_init[0] + xyz_init[1] * xyz_init[1]);
+    const double dtmax = r0 * 0.5 * M_PI / vtotal;
+    const double dt = 1e-3 * dtmax;
+
+    GuidingCenterVacuumCartesianRHS rhs(field, m, q, mu_init);
+    CartesianSDECoordinates coords{field};
+    return solve_sde_in(
+        rhs, coords, backgrounds, m, q,
+        {xyz_init[0], xyz_init[1], xyz_init[2], vtang},
+        mu_init, tmax, dt, dtmax, abstol, reltol, stopping_criteria,
+        1.0,  // physical units: no time normalization
+        ode_solver, DP_hmin, rng_seed);
 }
 
 // compute derivative for a single point, with vacuum switch

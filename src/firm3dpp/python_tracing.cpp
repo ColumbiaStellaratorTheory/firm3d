@@ -6,6 +6,7 @@ using std::shared_ptr;
 using std::vector;
 #include "tracing.h"
 #include "tracing_helpers.h"
+#include "cartesian_field.h"
 #ifdef USE_GSL
     #include "symplectic.h"
 #endif
@@ -24,6 +25,26 @@ void init_tracing(py::module_ &m){
         .def(py::init<int>());
     py::class_<StepSizeStoppingCriterion, shared_ptr<StepSizeStoppingCriterion>, StoppingCriterion>(m, "StepSizeStoppingCriterion", py::module_local())
         .def(py::init<double>());
+    py::class_<LevelsetStoppingCriterion, shared_ptr<LevelsetStoppingCriterion>, StoppingCriterion>(m, "LevelsetStoppingCriterion", py::module_local(),
+            "Stops a Cartesian trace where an (r, phi, z) interpolant of the signed distance to the plasma boundary is negative (simsopt's LevelsetStoppingCriterion).")
+        .def(py::init<shared_ptr<CylindricalInterpolant>>(), py::arg("levelset"));
+
+    py::class_<CartesianCollisionField, shared_ptr<CartesianCollisionField>>(m, "CartesianCollisionField", py::module_local(),
+            "A coil field for collisional tracing in Cartesian coordinates: B and grad|B| in cylindrical components and the flux label, interpolated on one (r, phi, z) grid (cartesian_field.h).")
+        .def(py::init<shared_ptr<CylindricalInterpolant>, shared_ptr<CylindricalInterpolant>,
+                      shared_ptr<CylindricalInterpolant>, int, bool>(),
+             py::arg("B_cyl"), py::arg("GradAbsB_cyl"), py::arg("flux_label"),
+             py::arg("nfp"), py::arg("stellsym"))
+        .def("evaluate",
+             [](CartesianCollisionField& self, double x, double y, double z) {
+                 double B[3], G[3], AbsB;
+                 self.evaluate(x, y, z, B, G, AbsB);
+                 return py::make_tuple(vector<double>(B, B + 3), vector<double>(G, G + 3), AbsB);
+             },
+             py::arg("x"), py::arg("y"), py::arg("z"),
+             "(B, grad|B|, |B|) at a Cartesian point, B and grad|B| in Cartesian components.")
+        .def("flux_label", &CartesianCollisionField::flux_label,
+             py::arg("x"), py::arg("y"), py::arg("z"), "The flux label at a Cartesian point.");
 
     m.attr("COLL_MAX_SPECIES") = py::int_(COLL_MAX_SPECIES);
 
@@ -98,6 +119,24 @@ void init_tracing(py::module_ &m){
         py::arg("abstol")=1e-9,
         py::arg("reltol")=1e-9,
         py::arg("ode_solver")="dormand_prince",
+        py::arg("DP_hmin")=0.0,
+        py::arg("rng_seed")=uint64_t(0)
+    );
+
+    m.def("particle_guiding_center_cartesian_collision_tracing",
+        &particle_guiding_center_cartesian_collision_tracing,
+        py::arg("field"),
+        py::arg("xyz_init"),
+        py::arg("m"),
+        py::arg("q"),
+        py::arg("vtotal"),
+        py::arg("vtang"),
+        py::arg("tmax"),
+        py::arg("backgrounds"),
+        py::arg("stopping_criteria")=vector<shared_ptr<StoppingCriterion>>{},
+        py::arg("abstol")=1e-9,
+        py::arg("reltol")=1e-9,
+        py::arg("ode_solver")="boost",
         py::arg("DP_hmin")=0.0,
         py::arg("rng_seed")=uint64_t(0)
     );
