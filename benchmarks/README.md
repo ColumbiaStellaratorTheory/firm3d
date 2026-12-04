@@ -148,8 +148,9 @@ Rules that keep pull requests conflict-free:
   (a crashed run) rather than submitting it.
 - Re-running on the same machine is welcome, and the more useful the
   noisier your timings: each timing on the pages is the median over a
-  machine's runs (with the same number of CPU ranks and Metal sources),
-  so repeat runs firm it up.
+  machine's runs (with the same number of CPU ranks, Metal sources and
+  macOS version, since each macOS release brings a new Metal shader
+  compiler), so repeat runs firm it up.
 
 No GitHub account? Zip the run folders and send them to the maintainer.
 

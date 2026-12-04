@@ -162,6 +162,21 @@ class TestCombinedRuns(unittest.TestCase):
         self.assertEqual(combined.folder.name, "new")
         self.assertEqual(combined.cpu["validation"]["n_lost"], 0)
 
+    def test_runs_on_other_macos_are_left_out(self) -> None:
+        """A macOS update brings a new Metal shader compiler."""
+        runs = [
+            timed("a", "2026-11-01T10:00:00+00:00", 1.0),
+            timed("b", "2026-11-02T10:00:00+00:00", 3.0),
+        ]
+        old_machine = {**runs[0].record["machine"], "macos": "26.6"}
+        runs[0] = dataclasses.replace(
+            runs[0], record={**runs[0].record, "machine": old_machine}
+        )
+        (series,), warned = quietly(pc.select_series, runs)
+        self.assertEqual(series.runs, 1)
+        self.assertEqual(series.run.metal["scaling"][0]["wall_s"], 3.0)
+        self.assertTrue(warned.rstrip().endswith("timings: a"), warned)
+
     def test_runs_with_other_ranks_are_left_out(self) -> None:
         runs = [
             timed("a", "2026-11-01T10:00:00+00:00", 1.0, ranks=10),
