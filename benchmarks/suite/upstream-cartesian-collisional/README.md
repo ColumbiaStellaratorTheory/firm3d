@@ -18,24 +18,32 @@ the example samples them in Boozer coordinates of the same equilibrium, with
 the same seed and profiles, and maps them to Cartesian ones. This
 benchmark's first 10,000 are upstream's to the last bit of rounding.
 
-## Two legs, two workloads
+## The CPU leg
 
-No CPU tracer does collisions in Cartesian coordinates: firm3d's is in
-Boozer coordinates, and simsopt's tracer has no collisions. So the CPU leg
-traces these alphas in Boozer coordinates, in the equilibrium field
-(`tooling/legs/cpu_collisions.py`, as the Boozer collisional benchmark does), while
-the Metal leg traces them in the coil field. That is upstream's own
-cross-coordinate check (ported to Metal in
-`tests/field/test_metal_collisions.py`): the two should slow and scatter the
-alphas alike. But the coil field is not the equilibrium, and the two legs
-trace different equations of motion, so their wall times are of different
-workloads: the pages quote no CPU/GPU speedup for this benchmark, only both
-times. Upstream's CUDA run traces the same alphas in the same coil field, so
-the comparison with it below is like for like.
+Until 2026-12-03 no CPU tracer did collisions in Cartesian coordinates:
+upstream firm3d's CPU tracers are Boozer-only, and simsopt's tracer has no
+collisions. The CPU leg is now firm3d's Cartesian collisional tracer
+(`firm3d.field.cartesian_collisions`, added in this fork): simsopt's
+guiding-centre tracer in a vacuum field, its C++ ported under simsopt's MIT
+licence, with the collision kick of firm3d's Boozer CPU tracer after every
+accepted step and the profiles read at the same flux label as the Metal
+leg's. Both legs trace the same alphas in the same coil field with the same
+collision model, so the speedup is like for like, as for the other
+benchmarks.
 
-The flux label limits the comparison of s: the Metal leg's (and CUDA's) s at
-the end is the nearest of 48 surfaces 0.02 apart, never below 0.02, while the
-CPU leg's is exact.
+Two differences remain, both small:
+
+- **Loss surface.** The CPU leg stops a particle where the boundary
+  classifier's own interpolant of the signed distance (degree 2 on a 0.1 m
+  grid over the whole torus) turns negative, as simsopt does; the GPU kernels
+  read the distance tabulated on the field's grid. The two interpolate the
+  same function, so a particle grazing the boundary may be lost on one leg
+  and not the other.
+- **CPU baseline.** With collisions off, this CPU tracer runs about twice as
+  fast as simsopt's own (measured on the M4, 2026-12-03, across the
+  Cartesian benchmarks' fields and tolerances), because it calls its
+  interpolants directly rather than through simsopt's field interface. A
+  faster CPU baseline gives a smaller, more conservative speedup.
 
 ## Results
 
@@ -45,8 +53,7 @@ CPU leg's is exact.
 
 ![Wall time vs ensemble size](plots/scaling.png)
 
-*Scaling leg: wall time against ensemble size (log–log). The CPU leg traces
-Boozer coordinates, so the lower panel's ratio is not a speedup.*
+*Scaling leg: wall time against ensemble size (log–log), and the speedup.*
 
 ![Final-state distributions](plots/distributions.png)
 
@@ -61,10 +68,9 @@ confined until then, per backend.*
 
 As on [the Boozer collisional page](../upstream-boozer-collisional/README.md#physics-agreement-in-distribution):
 paired mean shift with its 95% interval, spread ratio, KS and
-Anderson–Darling, over the alphas confined in both traces. Here CPU against
-GPU compares two fields as well as two tracers: in upstream's CUDA runs,
-the coil field leaves the alphas at a mean v / v0 of 0.9665 after 10 ms
-against the equilibrium's 0.9603, so expect a shift of that order.
+Anderson–Darling, over the alphas confined in both traces. Both legs read
+the flux label at the end point from the nearest of 48 surfaces 0.02 apart,
+so s compares in steps of 0.02, never below 0.02.
 
 <!-- make_plots:distributions -->
 *No runs of the current suite yet: see [Benchmark your Mac](../../README.md#benchmark-your-mac).*

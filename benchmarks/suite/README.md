@@ -84,12 +84,12 @@ particle by particle.
 This is `examples/gpu_cartesian_collisional_tracing`: the collisional
 alphas above, mapped to Cartesian coordinates and traced in the coil
 field. Profiles are read at a flux label taken from the nearest of 48
-surfaces, as upstream does. No CPU tracer does collisions in Cartesian
-coordinates, so the CPU leg is the Boozer collisional trace in the
-equilibrium field, which is upstream's own cross-coordinate check. The
-legs trace different workloads, so no speedup is quoted, only both wall
-times. The benchmark compares final-state distributions with the CPU, and
-like for like with CUDA's run of the same alphas in the same field.
+surfaces, as upstream does. The CPU leg is firm3d's Cartesian collisional
+tracer, added in this fork: simsopt's guiding-centre tracer with the
+collision kick of firm3d's Boozer CPU tracer, the same alphas in the same
+field. The benchmark measures scaling and speedup, and compares final-state
+distributions with the CPU and with CUDA's run of the same alphas in the
+same field.
 
 ## Upstream's other GPU examples
 

@@ -6,21 +6,19 @@
 # grid, the background profiles read at a flux label mapped from the ATEN
 # equilibrium, tolerance 1e-6, 10 ms. Its alphas are the Boozer collisional
 # example's (seed 8, the same equilibrium, profiles and backgrounds), mapped to
-# Cartesian coordinates, so this benchmark's first 10,000 are upstream's. No
-# CPU tracer does collisions in Cartesian coordinates (neither firm3d's nor
-# simsopt's), so the CPU leg traces these alphas in Boozer coordinates in the
-# equilibrium field, upstream's own cross-coordinate check: the physics
-# compares (both slow and scatter the alphas alike), but the CPU/GPU timing is
-# of two different workloads, not a like-for-like speedup. Upstream's CUDA run
-# traces the same alphas in the same coil field: that comparison is like for
-# like. Results from every machine live in
+# Cartesian coordinates, so this benchmark's first 10,000 are upstream's. Both
+# legs trace them in the coil field: the CPU leg with firm3d's Cartesian
+# collisional tracer (simsopt's guiding-centre tracer with the collision kick of
+# firm3d's Boozer CPU tracer; firm3d.field.cartesian_collisions), so the timing
+# is like for like. Upstream's CUDA run traces the same alphas in the same coil
+# field. Results from every machine live in
 # results/upstream-cartesian-collisional/; each run records this file's
 # fingerprint and the suite version, and make_plots.py plots only the runs that
 # match the file as it is now.
 
 kind: cartesian_collisions # selects the leg scripts, sanity check, and plots
 
-description: alphas with collisions, ATEN coil field, Cartesian (Metal) vs Boozer (CPU) # plot subtitle
+description: alphas with collisions, ATEN coil field, Cartesian coordinates (upstream's example) # plot subtitle
 glance_title: Upstream Cartesian collisional # names this benchmark's rows in the README at-a-glance table
 
 # the equilibrium the alphas are born in and the flux label is mapped from (the

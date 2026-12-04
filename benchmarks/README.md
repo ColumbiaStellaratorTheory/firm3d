@@ -31,9 +31,7 @@ markers one by one. For conservation, it is each backend's best median
 drift of a conserved momentum, normalised as on the
 [conservation page](suite/conservation-qh/README.md); "with builds" charges each
 backend's one-off field build to a single trace, the worst case. For the
-collisional benchmarks, it is the paired shift in mean speed at tmax; the
-Cartesian collisional one quotes no speedup, as its CPU leg traces a
-different workload.
+collisional benchmarks, it is the paired shift in mean speed at tmax.
 
 ## Benchmarks
 
@@ -48,7 +46,7 @@ different workload.
 | [Upstream's Boozer collisional example](suite/upstream-boozer-collisional/README.md) | speed and final-state distributions |
 | [Upstream's Boozer collisional example, tight tolerance](suite/upstream-boozer-collisional-tight/README.md) | the same, with energy-conserving tolerances |
 | [Upstream's Cartesian example](suite/upstream-cartesian/README.md) | speed and loss statistics, coil field |
-| [Upstream's Cartesian collisional example](suite/upstream-cartesian-collisional/README.md) | final-state distributions, coil field (no like-for-like CPU leg) |
+| [Upstream's Cartesian collisional example](suite/upstream-cartesian-collisional/README.md) | speed and final-state distributions, coil field |
 | [Upstream's Boozer trajectory example](suite/upstream-boozer-trajectories/README.md) | speed and loss statistics, trajectories saved |
 | [Upstream's Cartesian trajectory example](suite/upstream-cartesian-trajectories/README.md) | speed and loss statistics, trajectories saved, coil field |
 | [Upstream's Boozer trajectory example, float32 tolerance](suite/upstream-boozer-trajectories-float32-tol/README.md) | the same, Metal at 1e-7 |

@@ -17,9 +17,10 @@ physics comparison), and its own printed summary.
   time vs ensemble size and the loss-fraction history, as the loss kind
   (tooling/legs/cpu_cartesian.py, tooling/legs/metal_cartesian.py)
 - cartesian_collisions: the collisions kind's alphas traced with collisions
-  in a coil field in Cartesian coordinates on Metal; the CPU leg traces them
-  in Boozer coordinates, as no CPU tracer does Cartesian collisions
-  (tooling/legs/cpu_collisions.py, tooling/legs/metal_cartesian_collisions.py)
+  in a coil field in Cartesian coordinates, on the CPU by firm3d's Cartesian
+  collisional tracer (simsopt's guiding-centre tracer with the kick added)
+  (tooling/legs/cpu_cartesian_collisions.py,
+  tooling/legs/metal_cartesian_collisions.py)
 - trajectories, cartesian_trajectories: the loss and cartesian kinds with
   every particle's state saved every tracing.dt_save_s, as upstream's
   trajectory examples do, the saving timed with the tracing
@@ -62,9 +63,6 @@ class Kind:
     sections: Mapping[str, frozenset[str]] = field(default_factory=dict)
     # whether its config needs a backgrounds section (tooling.common.Backgrounds)
     needs_backgrounds: bool = False
-    # whether its legs time the same workload, so that their ratio is a
-    # speedup the pages may quote
-    comparable_timing: bool = True
     # packages its legs import beyond firm3d's own (pyproject's benchmarks
     # extra), which run_benchmark.py checks before anything runs
     requires: tuple[str, ...] = ()
@@ -291,7 +289,7 @@ KINDS = {
         requires=("simsopt",),  # the coil field, the sampler, the CPU tracer
     ),
     "cartesian_collisions": Kind(
-        "tooling.legs.cpu_collisions",
+        "tooling.legs.cpu_cartesian_collisions",
         "tooling.legs.metal_cartesian_collisions",
         collisions_sanity,
         collisions_summary,
@@ -301,7 +299,6 @@ KINDS = {
             "coils": COIL_KEYS,
         },
         needs_backgrounds=True,
-        comparable_timing=False,  # the CPU leg traces Boozer coordinates
         requires=("simsopt",),  # the coil field
     ),
     "trajectories": Kind(

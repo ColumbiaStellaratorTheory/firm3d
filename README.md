@@ -17,6 +17,7 @@ FIRM3D (Fast Ion Reduced Models in 3D) is a software suite for modeling of energ
 - [Guiding center integration](#guiding-center-integration)
   - [Unperturbed guiding center integration](#unperturbed-guiding-center-integration)
   - [Perturbed guiding center integration](#perturbed-guiding-center-integration)
+  - [Collisional tracing in Cartesian coordinates on the CPU](#collisional-tracing-in-cartesian-coordinates-on-the-cpu)
   - [Stopping criteria](#stopping-criteria)
   - [Trajectory saving](#trajectory-saving)
   - [Magnetic axis handling](#magnetic-axis-handling)
@@ -42,9 +43,8 @@ and verifies the build with the Metal test suite. Re-run it after every
 The Metal backend traces in single precision, since Apple GPUs have no FP64:
 guiding centres in Boozer coordinates (vacuum, finite-beta and no-K fields,
 with or without shear Alfvén waves, and with Coulomb collisions in vacuum and
-finite-beta fields) and in vacuum Cartesian fields. Collisions in Cartesian
-coordinates are traced on CUDA or the CPU only. `docs/metal/` holds the
-design notes.
+finite-beta fields) and in vacuum Cartesian fields, with or without Coulomb
+collisions. `docs/metal/` holds the design notes.
 
 ### Perlmutter (NERSC)
 
@@ -240,6 +240,59 @@ In the case of ``mode='gc'`` we solve the guiding center equations with $K=0$:
   D = q (G + I(-\alpha G'(\psi) + \iota) + \alpha G I'(\psi))
                 + \frac{m v_{\|}}{B} \left(-G'(\psi)I + G I'(\psi)\right)
 ```
+
+## Collisional tracing in Cartesian coordinates on the CPU
+
+*Added in this fork.* `firm3d.field.cartesian_collisions` traces guiding
+centres in a coil field in Cartesian coordinates, $(x, y, z, v_{||})$, with
+Monte Carlo Coulomb collisions on Maxwellian backgrounds: the CPU counterpart
+of the GPU's `trace_particles_cartesian_with_collisions_gpu`. Upstream firm3d
+has no CPU tracer in Cartesian coordinates, and simsopt's has no collisions,
+so this fork combines the two:
+
+- **The orbit is simsopt's.** The vacuum guiding-centre equations, the field
+  evaluation (an `InterpolatedField`'s interpolation and its stellarator
+  symmetry and field-period maps), the step sizing and the dense-output
+  Dormand-Prince stepper are ported from
+  [simsopt](https://github.com/hiddenSymmetries/simsopt)
+  (`src/simsoptpp/tracing.cpp`, `magneticfield_interpolated.h`,
+  `tracing.h`), as are the losses: a particle stops where a
+  `SurfaceClassifier`'s signed distance to the plasma boundary turns
+  negative. simsopt is © Simsopt contributors and distributed under the MIT
+  License; the ported C++ is `src/firm3dpp/cartesian_field.h`, which carries
+  that licence's notice.
+- **The collisions are firm3d's.** After every accepted step the kick of
+  `trace_particles_boozer_with_collisions` (drift by explicit Euler plus the
+  Milstein noise term, sub-cycled, following ASCOT5) is applied to
+  $(v, \xi)$, with the background profiles read at a flux label tabulated
+  beside the field, as the GPU kernels read theirs.
+
+```python
+from firm3d.field.cartesian_collisions import (
+    cartesian_collision_field,
+    classifier_stopping_criterion,
+    trace_particles_cartesian_with_collisions,
+)
+
+# bsh: a simsopt InterpolatedField of the coils (degree 3, nfp, stellsym=True);
+# sc: a SurfaceClassifier(surface, h=0.1, p=2); flux_label: (N, 3) (r, phi, z) -> s
+field = cartesian_collision_field(bsh, 3, nfp, True, flux_label)
+res_tys, res_hits = trace_particles_cartesian_with_collisions(
+    field, xyz_inits, parallel_speeds, backgrounds, tmax=1e-2, tol=1e-6,
+    stopping_criteria=[classifier_stopping_criterion(sc, 0.1, 2)], comm=comm,
+)  # per particle, rows [t, x, y, z, v_par, v]
+```
+
+With no backgrounds it follows `simsopt.field.trace_particles(...,
+mode="gc_vac")` to rounding over the first steps, after which the two part
+by the integration error (`tests/field/test_cartesian_collisions.py`). By
+design it differs where simsopt's field is not defined: off the
+interpolation grids (which the stages of a step leaving the plasma reach)
+firm3d's interpolant extrapolates from the nearest cell, as the GPU kernels
+do. A lost particle's last row is the end of the step that left the plasma.
+It runs about twice as fast as simsopt's tracer (measured on an Apple M4
+across the benchmarks' Cartesian fields and tolerances), as it calls its
+interpolants directly rather than through simsopt's field interface.
 
 ## Stopping criteria
 

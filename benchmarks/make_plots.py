@@ -375,11 +375,8 @@ def loss_glance_cells(
 
 
 def validation_speedup(s: Series) -> str:
-    """A machine's validation-ensemble speedup, naming the ensemble; none
-    for a kind whose legs time different workloads."""
+    """A machine's validation-ensemble speedup, naming the ensemble."""
     v_cpu, v_gpu = s.run.cpu["validation"], s.run.metal["validation"]
-    if not kinds.kind(s.run.record["config"]).comparable_timing:
-        return f"— (legs trace different workloads; {ensemble_text(v_cpu)})"
     return f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}× ({ensemble_text(v_cpu)})"
 
 
@@ -720,14 +717,12 @@ def summary_table(series: list[Series]) -> str:
         f"| {valid}: CPU / GPU | Speedup | Lost, CPU / GPU |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
-    comparable = kinds.kind(first.record["config"]).comparable_timing
     for s in series:
         c_big, g_big = s.run.cpu["scaling"][-1], s.run.metal["scaling"][-1]
         c_val, g_val = s.run.cpu["validation"], s.run.metal["validation"]
 
         def ratio(c: dict, g: dict) -> str:
-            # no speedup between legs that trace different workloads
-            return f"{c['wall_s'] / g['wall_s']:.1f}×" if comparable else "—"
+            return f"{c['wall_s'] / g['wall_s']:.1f}×"
 
         rows.append(
             f"| {s.label} | {s.run.record['mpi_ranks']} "
