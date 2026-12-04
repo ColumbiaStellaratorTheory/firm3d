@@ -228,8 +228,10 @@ class CatapultCartesianField:
         surface_classifier: A simsopt :class:`SurfaceClassifier`. Its signed
             distance to the plasma boundary is tabulated alongside the field
             and is what the kernel tests to decide that a particle is lost.
-        precision: ``"double"`` (the default) or ``"single"``: the precision
-            the table is stored in and the kernel runs in. Single precision
+        precision: ``"double"`` or ``"single"``: the precision the table is
+            stored in and the kernel runs in. The default is ``"double"``,
+            or, for a field with a ``flux_label``, the precision collisions
+            are traced in on this backend. Single precision
             is faster and halves the memory, and reproduces double
             precision loss fractions; it does not reproduce individual
             orbits, which diverge from their double precision counterparts
@@ -242,7 +244,9 @@ class CatapultCartesianField:
             reads to evaluate the thermal profiles, so
             :func:`trace_particles_cartesian_with_collisions_gpu` requires a
             field built with one, and the collisionless entry points refuse
-            one. Collisions are traced in double precision.
+            one. Collisions are traced in double precision on CUDA and in
+            single precision on Metal (Apple GPUs have no FP64), and a field
+            with a flux label must be in that precision.
 
     Attributes:
         dtype: The numpy dtype matching ``precision``.
@@ -252,12 +256,13 @@ class CatapultCartesianField:
         has_flux_label: Whether the flux label column is present.
     """
 
-    def __init__(self, field, surface_classifier, precision="double", flux_label=None):
-        self.dtype = _dtype_from_precision(precision)
+    def __init__(self, field, surface_classifier, precision=None, flux_label=None):
         # collisional tracing runs in double on CUDA, in single on Metal (no FP64)
-        collision_dtype = np.float32 if on_metal() else np.float64
-        if flux_label is not None and self.dtype != collision_dtype:
-            wanted = "single" if on_metal() else "double"
+        wanted = "single" if on_metal() else "double"
+        if precision is None:
+            precision = wanted if flux_label is not None else "double"
+        self.dtype = _dtype_from_precision(precision)
+        if flux_label is not None and self.dtype != _dtype_from_precision(wanted):
             raise ValueError(
                 "a flux label is tabulated for collisional tracing, which runs "
                 f"in {wanted} precision on this backend; pass precision='{wanted}'"
