@@ -222,19 +222,23 @@ def select_series(runs: list[Run]) -> list[Series]:
 
 def comparable_runs(runs: list[Run]) -> list[Run]:
     """A machine's runs (oldest first) whose timings combine with its
-    latest's: the same number of CPU ranks and the same Metal sources, which
-    the workload's fingerprint leaves free. The others are named in a
-    warning."""
+    latest's: the same number of CPU ranks, the same Metal sources and the
+    same macOS (each release brings a new Metal shader compiler), which the
+    workload's fingerprint leaves free. The others are named in a warning."""
     latest = runs[-1]
 
-    def setup(r: Run) -> tuple[Any, str]:
-        return r.record["mpi_ranks"], r.record["fingerprints"]["metal_sources"]
+    def setup(r: Run) -> tuple[Any, str, str]:
+        return (
+            r.record["mpi_ranks"],
+            r.record["fingerprints"]["metal_sources"],
+            r.record["machine"]["macos"],
+        )
 
     kept = [r for r in runs if setup(r) == setup(latest)]
     if left := [r.folder.name for r in runs if r not in kept]:
         warn(
-            f"{len(left)} run(s) with other CPU ranks or Metal sources than "
-            f"the machine's latest left out of its timings: {', '.join(left)}"
+            f"{len(left)} run(s) with other CPU ranks, Metal sources or macOS "
+            f"than the machine's latest left out of its timings: {', '.join(left)}"
         )
     return kept
 
