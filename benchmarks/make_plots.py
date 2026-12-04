@@ -53,6 +53,7 @@ from tooling.plotting.common import (
     SURFACE,
     TEXT,
     TEXT_2,
+    TIMING_NOTE,
     Headline,
     Run,
     Series,
@@ -63,7 +64,9 @@ from tooling.plotting.common import (
     headline,
     load_runs,
     select_series,
+    mark_timings,
     style_axis,
+    timing_cell,
     warn,
 )
 
@@ -375,9 +378,16 @@ def loss_glance_cells(
 
 
 def validation_speedup(s: Series) -> str:
-    """A machine's validation-ensemble speedup, naming the ensemble."""
+    """A machine's validation-ensemble speedup, naming the ensemble and,
+    when the machine has several runs, how many its medians are over; †
+    when a timing in it is a median of busy or warm timings alone."""
     v_cpu, v_gpu = s.run.cpu["validation"], s.run.metal["validation"]
-    return f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}× ({ensemble_text(v_cpu)})"
+    runs = f", {s.runs} runs" if s.runs > 1 else ""
+    flagged = "†" if v_cpu.get("flagged") or v_gpu.get("flagged") else ""
+    return (
+        f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}×{flagged} "
+        f"({ensemble_text(v_cpu)}{runs})"
+    )
 
 
 def ensemble_text(workload: dict[str, Any]) -> str:
@@ -633,6 +643,8 @@ def scaling_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> Non
         line = {"linestyle": s.linestyle, "linewidth": LINEWIDTH, "alpha": ALPHA}
         ax.loglog(n, t_cpu, marker="o", color=C_CPU, **line)
         ax.loglog(n, t_gpu, marker="s", color=C_GPU, **line)
+        mark_timings(ax, n, t_cpu, s.run.cpu["scaling"], "o", C_CPU)
+        mark_timings(ax, n, t_gpu, s.run.metal["scaling"], "s", C_GPU)
         speedup = t_cpu / t_gpu
         ax2.semilogx(n, speedup, marker="o", color=TEXT_2, **line)
         finals.append((n[-1], speedup[-1]))
@@ -693,6 +705,7 @@ def gpu_machines_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -
             linewidth=LINEWIDTH,
             alpha=ALPHA,
         )
+        mark_timings(ax, n, t_gpu, s.run.metal["scaling"], "s", C_GPU)
     ax.set_xlabel("Monte Carlo samples", color=TEXT, fontsize=10)
     ax.set_ylabel("Metal GPU wall time [s]", color=TEXT, fontsize=10)
     ax.set_title(
@@ -708,14 +721,15 @@ def gpu_machines_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -
 
 
 def summary_table(series: list[Series]) -> str:
-    """Markdown table of each machine's headline numbers."""
+    """Markdown table of each machine's headline numbers, its timings the
+    medians over its runs, followed by TIMING_NOTE."""
     first = series[0].run
     big = ensemble_text(first.cpu["scaling"][-1])
     valid = ensemble_text(first.cpu["validation"])
     rows = [
-        f"| Machine | CPU ranks | {big}: CPU / GPU | Speedup "
+        f"| Machine | Runs | CPU ranks | {big}: CPU / GPU | Speedup "
         f"| {valid}: CPU / GPU | Speedup | Lost, CPU / GPU |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for s in series:
         c_big, g_big = s.run.cpu["scaling"][-1], s.run.metal["scaling"][-1]
@@ -725,14 +739,14 @@ def summary_table(series: list[Series]) -> str:
             return f"{c['wall_s'] / g['wall_s']:.1f}×"
 
         rows.append(
-            f"| {s.label} | {s.run.record['mpi_ranks']} "
-            f"| {c_big['wall_s']:.1f} s / {g_big['wall_s']:.1f} s "
+            f"| {s.label} | {s.runs} | {s.run.record['mpi_ranks']} "
+            f"| {timing_cell(c_big)} / {timing_cell(g_big)} "
             f"| {ratio(c_big, g_big)} "
-            f"| {c_val['wall_s']:.1f} s / {g_val['wall_s']:.1f} s "
+            f"| {timing_cell(c_val)} / {timing_cell(g_val)} "
             f"| {ratio(c_val, g_val)} "
             f"| {c_val['n_lost']} / {g_val['n_lost']} |"
         )
-    return "\n".join(rows)
+    return "\n".join(rows) + f"\n\n{TIMING_NOTE}"
 
 
 def label_final_speedups(ax: Axes, finals: list[tuple[float, float]]) -> None:

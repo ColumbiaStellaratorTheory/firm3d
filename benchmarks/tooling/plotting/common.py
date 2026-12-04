@@ -2,13 +2,15 @@
 
 Every kind of benchmark is plotted with the same encoding: colour is the
 backend (CPU blue, GPU orange) and line style the machine, both spelled out
-in a legend below the figure. Each machine is drawn from its latest run that
-passed the sanity check, and keeps its line style for good: styles go to
-machines in order of their first run. Runs of different workloads are never
-mixed.
+in a legend below the figure. Each machine is drawn from its runs that
+passed the sanity check: its traces from the latest, each timing the median
+over its runs (combined_run), and it keeps its line style for good: styles
+go to machines in order of their first run. Runs of different workloads are
+never mixed.
 """
 
 import json
+import statistics
 import sys
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import matplotlib
+import numpy as np
 
 matplotlib.use("Agg")
 from matplotlib.axes import Axes
@@ -42,6 +45,33 @@ ALPHA = 0.7  # lets coincident curves from several machines show through
 LINEWIDTH = 2.0
 LEGEND_HEADER = Line2D([], [], linestyle="none")
 
+# A timing is "busy" when other processes (its others_cores, tooling/
+# machine.py Stopwatch) left its leg less than this share of the cores the
+# leg uses: the CPU leg's ranks, the Metal leg's one host thread (the GPU's
+# own contention is not measured). On a 10-core M4 running 10 ranks, more
+# than one core's worth: at rest, with a browser and a terminal open, its
+# other processes used 0.35-0.5 cores, and a macOS background service alone
+# took a whole core for minutes at a time. One whose thermal state at its
+# end was not nominal is "warm".
+FREE_SHARE = 0.9
+METAL_HOST_CORES = 1
+# the timings of a timed entry (one holding a wall_s) that are combined
+# across a machine's runs
+TIMING_KEYS = ("wall_s", "field_build_s")
+# what every page says of its timings, below its summary table
+TIMING_NOTE = (
+    "Timings are each machine's medians over its runs of this benchmark "
+    "(Runs). A timing taken while other processes left its leg less than "
+    f"{FREE_SHARE:.0%} of the cores it uses (the CPU leg's ranks, one for "
+    "the GPU leg's host thread), or while the Mac was warm, is left out of "
+    "a median when the machine has a timing without either; "
+    "† marks a median of such timings alone, drawn hollow in the plots, "
+    "where bars span a timing's runs. "
+    "Repeats of the same CPU work on an M4 MacBook Pro in use varied by up "
+    "to 20% (2026-12-03), so smaller differences between two timings are "
+    "within the noise."
+)
+
 
 @dataclass(frozen=True)
 class Run:
@@ -64,9 +94,11 @@ class Run:
 
 @dataclass(frozen=True)
 class Series:
-    """A machine as plotted: its latest run, legend label, and line style."""
+    """A machine as plotted: its runs combined (combined_run), the number of
+    runs, legend label, and line style."""
 
     run: Run
+    runs: int
     label: str
     linestyle: LineStyleType
     first_run: datetime  # of this machine, which fixes its line style
@@ -168,7 +200,8 @@ def select_series(runs: list[Run]) -> list[Series]:
             "choose a further encoding in tooling/plotting/common.py"
         )
 
-    latest = [machine_runs[-1] for machine_runs in by_machine.values()]
+    combined = [comparable_runs(machine_runs) for machine_runs in by_machine.values()]
+    latest = [machine_runs[-1] for machine_runs in combined]
     firsts = [machine_runs[0].created for machine_runs in by_machine.values()]
     # identical hardware from two contributors is told apart by their tags
     hardware = [mach.hardware_key(r.record["machine"]) for r in latest]
@@ -180,11 +213,101 @@ def select_series(runs: list[Run]) -> list[Series]:
     if len({r.record["fingerprints"]["metal_sources"] for r in latest}) > 1:
         warn("the plotted runs used different Metal kernel sources")
     return [
-        Series(r, label, style, first)
-        for r, label, style, first in zip(
-            latest, labels, LINESTYLES, firsts, strict=False
+        Series(combined_run(runs), len(runs), label, style, first)
+        for runs, label, style, first in zip(
+            combined, labels, LINESTYLES, firsts, strict=False
         )
     ]
+
+
+def comparable_runs(runs: list[Run]) -> list[Run]:
+    """A machine's runs (oldest first) whose timings combine with its
+    latest's: the same number of CPU ranks and the same Metal sources, which
+    the workload's fingerprint leaves free. The others are named in a
+    warning."""
+    latest = runs[-1]
+
+    def setup(r: Run) -> tuple[Any, str]:
+        return r.record["mpi_ranks"], r.record["fingerprints"]["metal_sources"]
+
+    kept = [r for r in runs if setup(r) == setup(latest)]
+    if left := [r.folder.name for r in runs if r not in kept]:
+        warn(
+            f"{len(left)} run(s) with other CPU ranks or Metal sources than "
+            f"the machine's latest left out of its timings: {', '.join(left)}"
+        )
+    return kept
+
+
+def combined_run(runs: list[Run]) -> Run:
+    """A machine's runs (oldest first, comparable_runs) as one: the latest,
+    with every timed entry's timings the medians over the runs.
+
+    A timed entry is a dict holding a ``wall_s`` (a scaling ensemble, the
+    validation ensemble, a conservation cell); runs of one workload hold the
+    same entries in the same places. Each gains ``runs`` (the timings its
+    medians are over), ``wall_s_range`` (their least and greatest wall
+    times) and ``flagged``: the medians are over the clean timings
+    (is_clean) when there are any, and over all, flagged, when none is.
+    """
+    latest = runs[-1]
+    cores = int(latest.record["machine"]["cpu_cores"])
+    cpu = (cores, int(latest.record["mpi_ranks"]))
+    metal = (cores, METAL_HOST_CORES)
+    return Run(
+        latest.folder,
+        latest.record,
+        _combine([r.cpu for r in runs], cpu),
+        _combine([r.metal for r in runs], metal),
+    )
+
+
+def _combine(nodes: list[Any], cores: tuple[int, int]) -> Any:
+    """One node of the runs' results, combined (combined_run); cores is the
+    Mac's and the leg's, for is_clean."""
+    latest = nodes[-1]
+    if isinstance(latest, dict):
+        if "wall_s" in latest:
+            return _combine_timed(nodes, cores)
+        return {
+            key: _combine([n[key] for n in nodes], cores)
+            if isinstance(value, dict | list)
+            else value
+            for key, value in latest.items()
+        }
+    if isinstance(latest, list) and any(isinstance(x, dict) for x in latest):
+        return [_combine([n[i] for n in nodes], cores) for i in range(len(latest))]
+    return latest
+
+
+def _combine_timed(
+    entries: list[dict[str, Any]], cores: tuple[int, int]
+) -> dict[str, Any]:
+    """One timed entry of the runs, its timings the medians (combined_run)."""
+    clean = [e for e in entries if is_clean(e, *cores)]
+    used = clean or entries
+    combined = dict(entries[-1])
+    for key in TIMING_KEYS:
+        if key in combined:
+            combined[key] = statistics.median(e[key] for e in used)
+    walls = [e["wall_s"] for e in used]
+    combined.update(runs=len(used), wall_s_range=(min(walls), max(walls)))
+    combined["flagged"] = not clean
+    return combined
+
+
+def is_clean(entry: dict[str, Any], mac_cores: int, leg_cores: int) -> bool:
+    """Whether a timing was taken with the Mac neither busy nor warm
+    (FREE_SHARE), for a leg using leg_cores of the Mac's mac_cores; one
+    filed without its conditions counts as clean."""
+    free = mac_cores - entry.get("others_cores", 0.0)
+    busy = free < FREE_SHARE * min(leg_cores, mac_cores)
+    return not busy and entry.get("thermal_state", "nominal") == "nominal"
+
+
+def timing_cell(entry: dict[str, Any], digits: int = 1) -> str:
+    """A combined timed entry's wall time for a table, † when flagged."""
+    return f"{entry['wall_s']:.{digits}f} s" + ("†" if entry.get("flagged") else "")
 
 
 def add_legend(
@@ -269,3 +392,47 @@ def warn(message: str) -> None:
 def tol_text(tol: float) -> str:
     """A tolerance as plots and tables print it: 1e-7, not 1e-07."""
     return f"{tol:g}".replace("e-0", "e-")
+
+
+def mark_timings(
+    ax: Axes,
+    x: np.ndarray,
+    y: np.ndarray,
+    entries: list[dict[str, Any]],
+    marker: str,
+    color: str,
+    timing_axis: str = "y",
+) -> None:
+    """Over plotted points (x, y) whose ``timing_axis`` coordinate is the
+    timing of combined entries (combined_run): each timing's range over its
+    runs where it has several, and a hollow marker where it is a median of
+    busy or warm timings alone (TIMING_NOTE)."""
+    x, y = np.asarray(x), np.asarray(y)
+    t = y if timing_axis == "y" else x
+    ranged = np.array([e.get("runs", 1) > 1 for e in entries], dtype=bool)
+    if ranged.any():
+        lo = np.array([e["wall_s_range"][0] for e in entries])[ranged]
+        hi = np.array([e["wall_s_range"][1] for e in entries])[ranged]
+        span = np.array([t[ranged] - lo, hi - t[ranged]])
+        xerr, yerr = (None, span) if timing_axis == "y" else (span, None)
+        ax.errorbar(
+            x[ranged],
+            y[ranged],
+            xerr=xerr,
+            yerr=yerr,
+            fmt="none",
+            ecolor=color,
+            elinewidth=1.0,
+            capsize=3,
+            alpha=ALPHA,
+        )
+    flagged = np.array([bool(e.get("flagged")) for e in entries], dtype=bool)
+    if flagged.any():
+        ax.plot(
+            x[flagged],
+            y[flagged],
+            linestyle="none",
+            marker=marker,
+            markerfacecolor=SURFACE,
+            markeredgecolor=color,
+        )

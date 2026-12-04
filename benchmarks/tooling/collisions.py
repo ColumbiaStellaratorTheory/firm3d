@@ -7,13 +7,13 @@ v_par, v) are filed for the distribution comparison
 Only the tracer differs between the legs.
 """
 
-import time
 from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 
 from tooling import common as bc
+from tooling import machine as mach
 from tooling.analysis import collision_stats as cs
 
 # (points, vpar, tmax) -> (nparticles, 6) final states (t, s, theta, zeta, vpar, v)
@@ -63,31 +63,32 @@ def run_workloads(
         (nparticles, 6) final states of the validation ensemble.
     """
     tmax = float(cfg["tracing"]["tmax_s"])
+    job = bc.stopwatch_job(verbose)
     scaling = []
     for n in cfg["scaling_nparticles"]:
         points, vpar = sample(int(n))
-        t0 = time.time()
-        final = trace(points, vpar, tmax)
-        wall = time.time() - t0
+        with mach.Stopwatch(job) as clock:
+            final = trace(points, vpar, tmax)
         n_lost = int(bc.lost_mask(final[:, 0], tmax).sum())
         scaling.append(
-            {"nparticles": int(n), "tmax_s": tmax, "wall_s": wall, "n_lost": n_lost}
+            {"nparticles": int(n), "tmax_s": tmax, **clock.timing, "n_lost": n_lost}
         )
         if verbose:
-            print(f"n={n}: {wall:.2f} s wall, {n_lost} lost", flush=True)
+            print(f"n={n}: {clock.wall_s:.2f} s wall, {n_lost} lost", flush=True)
     results["scaling"] = scaling
 
     val = cfg["validation"]
     n_val, tmax_val = int(val["nparticles"]), float(val["tmax_s"])
     points, vpar = sample(n_val)
-    t0 = time.time()
-    final = snap_survivor_times(trace(points, vpar, tmax_val), tmax_val)
-    wall = time.time() - t0
+    with mach.Stopwatch(job) as clock:
+        final = trace(points, vpar, tmax_val)
+    final = snap_survivor_times(final, tmax_val)
+    wall = clock.wall_s
     v0 = bc.particle(cfg).velocity
     results["validation"] = {
         "nparticles": n_val,
         "tmax_s": tmax_val,
-        "wall_s": wall,
+        **clock.timing,
         "n_lost": int(bc.lost_mask(final[:, 0], tmax_val).sum()),
         "moments": cs.moments(final, tmax_val, v0),
     }

@@ -1,4 +1,5 @@
 import contextlib
+import dataclasses
 import io
 import json
 import tempfile
@@ -23,10 +24,22 @@ def run(
         "created": created,
         "tag": tag,
         "machine": machine_record(**machine),
+        "mpi_ranks": 10,  # as run_benchmark.py files every run
         "sanity": {"passed": sanity},
         "fingerprints": {"config": config, "equilibrium": "e0", "metal_sources": metal},
     }
     return pc.Run(Path(name), record, {}, {})
+
+
+def timed(
+    name: str, created: str, wall_s: float, ranks: int = 10, **conditions: object
+) -> pc.Run:
+    """A run of one timed entry on both legs, filed with conditions."""
+    entry = {"nparticles": 100, "wall_s": wall_s, **conditions}
+    base = run(name, created)
+    record = {**base.record, "mpi_ranks": ranks}
+    leg = {"scaling": [entry], "validation": {**entry, "n_lost": 0}}
+    return dataclasses.replace(base, record=record, cpu=leg, metal=leg)
 
 
 def quietly(function, *args):
@@ -94,6 +107,71 @@ class TestSelectSeries(unittest.TestCase):
         ]
         _, warned = quietly(pc.select_series, runs)
         self.assertIn("Metal kernel sources", warned)
+
+
+class TestCombinedRuns(unittest.TestCase):
+    """A machine's timings are medians over its runs, without busy or warm
+    ones when it has others (FREE_SHARE: 10 ranks on a 10-core Mac are busy
+    beyond one core of other work, the GPU leg's one host thread beyond 9.1)."""
+
+    def combined(self, *walls_and_conditions: tuple[float, dict]) -> dict:
+        runs = [
+            timed(f"r{i}", f"2026-11-0{i + 1}T10:00:00+00:00", wall, **cond)
+            for i, (wall, cond) in enumerate(walls_and_conditions)
+        ]
+        return pc.combined_run(runs).cpu["scaling"][0]
+
+    def test_median_and_range_over_runs(self) -> None:
+        entry = self.combined((1.0, {}), (6.0, {}), (2.0, {}))  # mean 3
+        self.assertEqual(entry["wall_s"], 2.0)
+        self.assertEqual(entry["wall_s_range"], (1.0, 6.0))
+        self.assertEqual(entry["runs"], 3)
+        self.assertFalse(entry["flagged"])
+
+    def test_busy_and_warm_timings_are_left_out(self) -> None:
+        entry = self.combined(
+            (1.0, {"others_cores": 0.4}),
+            (3.0, {"thermal_state": "nominal"}),
+            (100.0, {"others_cores": 2.0}),
+            (50.0, {"thermal_state": "fair"}),
+        )
+        self.assertEqual((entry["wall_s"], entry["runs"]), (2.0, 2))
+        self.assertFalse(entry["flagged"])
+
+    def test_busy_timings_alone_are_flagged(self) -> None:
+        entry = self.combined((4.0, {"others_cores": 2.0}), (6.0, {"others_cores": 3}))
+        self.assertEqual((entry["wall_s"], entry["runs"]), (5.0, 2))
+        self.assertTrue(entry["flagged"])
+
+    def test_the_gpu_leg_tolerates_more_other_work(self) -> None:
+        runs = [
+            timed(f"r{i}", f"2026-11-0{i + 1}T10:00:00+00:00", wall, others_cores=c)
+            for i, (wall, c) in enumerate(((1.0, 0.0), (3.0, 5.0), (8.0, 9.5)))
+        ]
+        combined = pc.combined_run(runs)
+        cpu, gpu = combined.cpu["scaling"][0], combined.metal["scaling"][0]
+        self.assertEqual((cpu["wall_s"], cpu["runs"]), (1.0, 1))
+        self.assertEqual((gpu["wall_s"], gpu["runs"]), (2.0, 2))
+
+    def test_traces_and_counts_come_from_the_latest_run(self) -> None:
+        runs = [
+            timed("old", "2026-11-01T10:00:00+00:00", 1.0),
+            timed("new", "2026-11-02T10:00:00+00:00", 3.0),
+        ]
+        combined = pc.combined_run(runs)
+        self.assertEqual(combined.folder.name, "new")
+        self.assertEqual(combined.cpu["validation"]["n_lost"], 0)
+
+    def test_runs_with_other_ranks_are_left_out(self) -> None:
+        runs = [
+            timed("a", "2026-11-01T10:00:00+00:00", 1.0, ranks=10),
+            timed("capped", "2026-11-02T10:00:00+00:00", 9.0, ranks=5),
+            timed("b", "2026-11-03T10:00:00+00:00", 3.0, ranks=10),
+        ]
+        (series,), warned = quietly(pc.select_series, runs)
+        self.assertEqual(series.runs, 2)
+        self.assertEqual(series.run.cpu["scaling"][0]["wall_s"], 2.0)
+        self.assertIn("capped", warned)
 
 
 class TestCheckComparable(unittest.TestCase):

@@ -23,6 +23,7 @@ from mpi4py import MPI  # noqa: F401  (must precede firm3d modules)
 
 from tooling import common as bc
 from tooling import conservation as cc
+from tooling import machine as mach
 from firm3d.field.boozermagneticfield import InterpolatedBoozerField
 from firm3d.field.tracing import (
     MaxToroidalFluxStoppingCriterion,
@@ -93,6 +94,7 @@ def main(config_path: Path, out_path: Path) -> None:
 
     cells = []
     drift = np.zeros((len(resolutions), len(tols), n))
+    job = bc.stopwatch_job(verbose)
     for i, res in enumerate(resolutions):
         if comm_world is not None:  # None when run without MPI
             comm_world.Barrier()
@@ -111,14 +113,13 @@ def main(config_path: Path, out_path: Path) -> None:
         for j, tol in enumerate(tols):
             if comm_world is not None:  # rank 0's drift evaluation must not be timed
                 comm_world.Barrier()
-            t0 = time.time()
-            res_tys = trace(field, points, vpar, tmax, dt_save, tol, species)
-            wall = time.time() - t0
+            with mach.Stopwatch(job) as clock:
+                res_tys = trace(field, points, vpar, tmax, dt_save, tol, species)
             if not verbose:
                 continue
             cell = {"resolution": res, "tol": tol, "field_build_s": build_s}
             drift[i, j], record = cc.record_cell(
-                spline, res_tys, cfg, {**cell, "wall_s": wall}
+                spline, res_tys, cfg, {**cell, **clock.timing}
             )
             cells.append(record)
         del field  # never hold two resolutions' interpolants at once

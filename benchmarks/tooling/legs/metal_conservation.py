@@ -21,6 +21,7 @@ import numpy as np
 
 from tooling import common as bc
 from tooling import conservation as cc
+from tooling import machine as mach
 from firm3d.catapult.field import CatapultBoozerField
 from firm3d.catapult.tracing import trace_particles_boozer_gpu
 
@@ -81,6 +82,7 @@ def main(config_path: Path, out_path: Path) -> None:
 
     cells = []
     drift = np.zeros((len(resolutions), len(tols), n))
+    job = mach.job_pids()
     for i, res in enumerate(resolutions):
         t0 = time.time()
         cfield = CatapultBoozerField(spline, res, res, res, precision="single")
@@ -89,12 +91,11 @@ def main(config_path: Path, out_path: Path) -> None:
         w, t_w = bc.WARMUP_PARTICLES, bc.WARMUP_TMAX_S
         trace(cfield, points[:w], vpar[:w], t_w, t_w, tols[0], species)
         for j, tol in enumerate(tols):
-            t0 = time.time()
-            res_tys = trace(cfield, points, vpar, tmax, dt_save, tol, species)
-            wall = time.time() - t0
+            with mach.Stopwatch(job) as clock:
+                res_tys = trace(cfield, points, vpar, tmax, dt_save, tol, species)
             cell = {"resolution": res, "tol": tol, "field_build_s": build_s}
             drift[i, j], record = cc.record_cell(
-                spline, res_tys, cfg, {**cell, "wall_s": wall}
+                spline, res_tys, cfg, {**cell, **clock.timing}
             )
             cells.append(record)
         del cfield

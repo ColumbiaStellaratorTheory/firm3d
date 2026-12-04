@@ -7,7 +7,6 @@ in the same field, and the loss legs' workload driver and results files.
 
 import json
 import math
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +16,7 @@ import numpy as np
 from ruamel.yaml import YAML
 
 from tooling import kinds
+from tooling import machine as mach
 from firm3d.field.boozermagneticfield import (
     BoozerRadialInterpolant,
     InterpolatedBoozerField,
@@ -30,6 +30,7 @@ from firm3d.field.tracing_helpers import (
 from firm3d.saw.ae3d import AE3DEigenvector
 from firm3d.trajectory_helpers import compute_loss_fraction
 from firm3d.util.functions import sigmav
+from firm3d.util.mpi import comm_world
 
 
 @dataclass(frozen=True)
@@ -762,6 +763,14 @@ LossTracer = Callable[[np.ndarray, np.ndarray, float], list[np.ndarray]]
 Sampler = Callable[[int], tuple[np.ndarray, np.ndarray]]
 
 
+def stopwatch_job(verbose: bool) -> set[int] | None:
+    """The benchmark's own processes, for its legs' Stopwatches: on the rank
+    that files the results (``verbose``), None on the others, which only
+    time. Collective over the MPI ranks."""
+    job = mach.job_pids(comm_world)
+    return job if verbose else None
+
+
 def run_loss_workloads(
     cfg: dict[str, Any],
     trace: LossTracer,
@@ -796,27 +805,27 @@ def run_loss_workloads(
         trajectories, survivors' times snapped onto tmax.
     """
     tmax = float(cfg["tracing"]["tmax_s"])
+    job = stopwatch_job(verbose)
     scaling = []
     for n in cfg["scaling_nparticles"]:
         points, vpar = sample(int(n))
-        t0 = time.time()
-        res_tys = trace(points, vpar, tmax)
-        wall = time.time() - t0
+        with mach.Stopwatch(job) as clock:
+            res_tys = trace(points, vpar, tmax)
         snap_survivor_times_inplace(res_tys, tmax)
         lost = n_lost(res_tys, tmax)
         scaling.append(
-            {"nparticles": int(n), "tmax_s": tmax, "wall_s": wall, "n_lost": lost}
+            {"nparticles": int(n), "tmax_s": tmax, **clock.timing, "n_lost": lost}
         )
         if verbose:
-            print(f"n={n}: {wall:.2f} s wall, {lost} lost", flush=True)
+            print(f"n={n}: {clock.wall_s:.2f} s wall, {lost} lost", flush=True)
     results["scaling"] = scaling
 
     val = cfg["validation"]
     n_val, tmax_val = int(val["nparticles"]), float(val["tmax_s"])
     points, vpar = sample(n_val)
-    t0 = time.time()
-    res_tys = trace(points, vpar, tmax_val)
-    wall = time.time() - t0
+    with mach.Stopwatch(job) as clock:
+        res_tys = trace(points, vpar, tmax_val)
+    wall = clock.wall_s
     snap_survivor_times_inplace(res_tys, tmax_val)
     times, loss_frac = compute_loss_fraction(
         res_tys, tmin=float(val["tmin_s"]), tmax=tmax_val
@@ -824,7 +833,7 @@ def run_loss_workloads(
     results["validation"] = {
         "nparticles": n_val,
         "tmax_s": tmax_val,
-        "wall_s": wall,
+        **clock.timing,
         "n_lost": n_lost(res_tys, tmax_val),
         "loss_times_s": times.tolist(),
         "loss_fraction": loss_frac.tolist(),

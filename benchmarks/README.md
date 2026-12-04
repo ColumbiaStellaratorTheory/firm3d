@@ -20,8 +20,9 @@ from every contributor's Mac are filed here and plotted together.
 <!-- /make_plots:at-a-glance -->
 
 An overview of what has been run, and on which machines: each benchmark
-spans one row per machine that has run it (its latest run that passed the
-sanity check). The full data are on each benchmark's page and in the
+spans one row per machine that has run it (its runs that passed the
+sanity check, each timing the median over them). The full data are on each
+benchmark's page and in the
 technical report. Speedups are wall-time ratios, CPU (MPI,
 one rank per physical core) over GPU, for the workload in brackets; a CPU
 leg capped below that by memory is marked, since fewer ranks flatter the
@@ -65,8 +66,10 @@ chip · CPU cores (performance + efficiency) · GPU cores · memory · macOS.
 In the figures, colour is the backend (blue CPU, orange GPU) and line
 style the machine (solid, dashed, dotted, dash-dot, in order of each
 machine's first run); lines are semi-transparent so coincident curves show
-through, and each machine is drawn from its latest run that passed the
-run-time sanity check.
+through. Each machine is drawn from its runs that passed the run-time
+sanity check: its traces from the latest, each timing the median over its
+runs, with bars spanning them (see
+[Reproducibility and noise](#reproducibility-and-noise)).
 
 ## Benchmark your Mac
 
@@ -143,8 +146,10 @@ Rules that keep pull requests conflict-free:
   contributions never collide.
 - Never edit another run's folder, and delete any `*.incomplete` folder
   (a crashed run) rather than submitting it.
-- Re-running on the same machine (after an update, say) is welcome: the
-  plots show each machine's latest run, the older ones stay on record.
+- Re-running on the same machine is welcome, and the more useful the
+  noisier your timings: each timing on the pages is the median over a
+  machine's runs (with the same number of CPU ranks and Metal sources),
+  so repeat runs firm it up.
 
 No GitHub account? Zip the run folders and send them to the maintainer.
 
@@ -160,12 +165,24 @@ No GitHub account? Zip the run folders and send them to the maintainer.
   see it.** Back-to-back M4 runs agreed to ~1% on the 3-minute loss
   validation leg, but short legs swung by up to 15% (CPU, 10,000 markers ×
   1 ms: 37.7 s, then 32.0 s) and CPU conservation tracing at 64³ by up to
-  2×, all with the thermal state "nominal". Each run therefore records
-  the load average too, and the run order is fixed (CPU, 60 s cool-down,
-  GPU). **Treat speedup differences between machines under ~15% as noise**
-  until each machine has repeat runs. Fanless machines (MacBook Air)
-  throttle under sustained load; that is a property of the machine, not
-  noise, which is why the chassis is in the label.
+  2×, all with the thermal state "nominal". On an M4 MacBook Pro in use
+  (2026-12-03), repeats of the same CPU tracing varied by up to 20%, and a
+  macOS background service alone (`knowledgeconstructiond`) kept a whole
+  core busy for minutes at a time. The run order is fixed (CPU, 60 s
+  cool-down, GPU), and **every timing records the conditions it was taken
+  in**: the mean number of cores that other processes kept busy over it
+  (read from every process's CPU time just before and after, which the
+  load average cannot give: it counts the benchmark's own ranks and lags
+  a minute) and the thermal state at its end. A timing is *busy* when
+  other processes left its leg less than 90% of the cores it uses (the CPU
+  leg's ranks; one for the GPU leg's host thread, whose GPU contention is
+  not measured), *warm* when the thermal state was not nominal. Each
+  timing on the pages is the **median over a machine's runs**, leaving out
+  busy and warm timings when the machine has others; a median of such
+  timings alone is marked † and drawn hollow. **Treat timing differences
+  under ~20% as noise** until a machine has repeat runs. Fanless machines
+  (MacBook Air) throttle under sustained load; that is a property of the
+  machine, not noise, which is why the chassis is in the label.
 - **The run-time sanity check catches broken installs, not subtle
   physics.** It compares CPU and GPU loosely (loss counts within 3σ;
   conservation drifts within 10× where float32 resolves the tolerance).
