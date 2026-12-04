@@ -7,11 +7,13 @@ The workload of upstream firm3d's `examples/gpu_cartesian_trajectories`:
 30 radial points) in Cartesian coordinates, launched from the s = 0.3
 surface and traced for 0.1 ms at tolerance 1e-8, with every particle's state
 saved every microsecond, as the example saves them, rather than only its
-end. The legs time the tracing and the saving together. The CPU leg is
-simsopt's double-precision guiding-centre tracer, which takes no save
-interval and records every accepted step instead, so the CPU leg times more
-output than the Metal leg's every microsecond; the Metal leg saves every
-microsecond in single precision.
+end. The legs time the tracing and the saving together. The CPU leg is firm3d's double-precision Cartesian tracer
+(`firm3d.field.cartesian_collisions` without collisions, added in this
+fork; see [upstream's Cartesian example](../upstream-cartesian/README.md)).
+Both legs save about one row per microsecond: the CPU leg the state at
+every multiple of the interval, from the step's dense output, as firm3d's
+Boozer tracer saves; the Metal leg, as upstream's GPU code, the state at the
+first step boundary at or after it, up to one step late.
 
 The example is not one of those upstream's GPU CI runs, and no CUDA run of it
 is on file, so this benchmark compares the two legs only. Tolerance 1e-8 is

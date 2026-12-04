@@ -9,11 +9,17 @@ the field of the ATEN coil set (`coils.curves_22_7_21`, the
 stellarator-symmetric half of 40 coils, by Biot–Savart), interpolated on a
 cylindrical grid of 16 radial points, traced in Cartesian coordinates at
 tolerance 1e-6 for 10 ms from the s = 0.3 surface of `wout_aten_rescaled.nc`,
-and lost when they cross its plasma boundary. The CPU leg is simsopt's
-double-precision guiding-centre tracer, which upstream's Cartesian GPU tests
-compare with; the Metal leg is the Metal Cartesian kernel in single
-precision, with the field and the boundary's distance function tabulated
-from the same interpolant.
+and lost when they cross its plasma boundary. The CPU leg is firm3d's
+double-precision Cartesian tracer (`firm3d.field.cartesian_collisions`
+without collisions, added in this fork): simsopt's guiding-centre tracer,
+ported, with simsopt's loss test on the boundary classifier's distance.
+Upstream firm3d has no CPU tracer in Cartesian coordinates: its Cartesian GPU
+tests check the GPU's field and derivatives against the CPU's, and its single
+precision against its double. With collisions off this CPU tracer runs about
+twice as fast as simsopt's own, so the speedup is against the faster CPU
+baseline. The Metal leg is the Metal Cartesian kernel in single precision,
+with the field and the boundary's distance function tabulated from the same
+interpolant.
 
 Upstream traces 100,000 alphas; this benchmark traces up to 10,000. Its
 alphas are drawn as upstream's are (points of the launch surface, by

@@ -43,7 +43,9 @@ Two differences remain, both small:
   fast as simsopt's own (measured on the M4, 2026-12-03, across the
   Cartesian benchmarks' fields and tolerances), because it calls its
   interpolants directly rather than through simsopt's field interface. A
-  faster CPU baseline gives a smaller, more conservative speedup.
+  faster CPU baseline gives a smaller, more conservative speedup; the
+  collisionless Cartesian benchmarks run the same tracer, without
+  collisions, so all the Cartesian speedups share that baseline.
 
 ## Results
 

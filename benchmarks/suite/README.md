@@ -74,9 +74,11 @@ tests. It also measures scaling and speedup.
 ATEN coil set, on a cylindrical grid of 16 radial points, traced in
 Cartesian coordinates. The alphas start on the s = 0.3 surface, are traced
 for 10 ms at tolerance 1e-6, and are lost at the plasma boundary of
-`wout_aten_rescaled.nc`. The CPU leg is simsopt's guiding-centre tracer,
-the one that upstream's Cartesian GPU tests compare with. The benchmark
-measures scaling, speedup, and losses against the CPU. Upstream's example
+`wout_aten_rescaled.nc`. The CPU leg is firm3d's Cartesian tracer, added
+in this fork (simsopt's guiding-centre tracer, ported; upstream firm3d has
+no CPU tracer in Cartesian coordinates), as in all the Cartesian
+benchmarks. The benchmark measures scaling, speedup, and losses against
+the CPU. Upstream's example
 draws its alphas unseeded, so its CUDA run is compared in summary, not
 particle by particle.
 
@@ -111,8 +113,7 @@ the same interval.
 This is `examples/gpu_cartesian_trajectories`: 1,000 alphas in the ATEN
 coil field (a grid of 30 radial points), from the s = 0.3 surface, traced
 for 0.1 ms with every state saved every microsecond. The benchmark measures
-the same quantities. Its CPU leg, simsopt's tracer, records every accepted
-step instead, so the CPU leg times more output than the Metal leg does.
+the same quantities; both legs save about one row per microsecond.
 
 ## Variants of upstream examples
 
