@@ -118,7 +118,7 @@ def _launch_boozer(
 
 
 def _launch_cartesian(
-    cfield, xyz_inits, parallel_speeds, tmax, dt, mu, mass, charge, vtotal, tol
+    cfield, xyz_inits, tracing_speeds, tmax, dt, mu, mass, charge, vtotal, tol, gc=True
 ):
     """
     One CATAPULT launch in a CatapultCartesianField. Returns the
@@ -141,34 +141,55 @@ def _launch_cartesian(
         raise ValueError("initial positions contain NaN or infinite values")
     _check_finite_scalar("vtotal", vtotal)
     nparticles = xyz_inits.shape[0]
-    parallel_speeds = np.ascontiguousarray(parallel_speeds, dtype=dtype)
+    tracing_speeds = np.ascontiguousarray(tracing_speeds, dtype=dtype)
     tmax = np.ascontiguousarray(tmax, dtype=np.float64)
     dt = np.ascontiguousarray(dt, dtype=dtype)
     mu = np.ascontiguousarray(mu, dtype=dtype)
-    _check_per_particle(
-        nparticles, parallel_speeds=parallel_speeds, tmax=tmax, dt=dt, mu=mu
-    )
+    if gc:
+        _check_per_particle(
+            nparticles, parallel_speeds=tracing_speeds, tmax=tmax, dt=dt, mu=mu
+        )
     # a sentinel mu leaves the kernel to derive it from vtotal and the
     # parallel speed, where |vpar| > vtotal would make it negative
-    if np.any(mu < 0):
-        _validate_parallel_speeds(parallel_speeds, vtotal)
-    out = firm3dpp.cartesian_gpu_tracing(
-        quad_pts=cfield.quad_info,
-        rrange=cfield.rrange,
-        phirange=cfield.phirange,
-        zrange=cfield.zrange,
-        xyz_init=xyz_inits,
-        m=mass,
-        q=charge,
-        vtotal=vtotal,
-        vtang=parallel_speeds,
-        tmax=tmax,
-        tol=tol,
-        dt_in=dt,
-        mu_in=mu,
-        nparticles=nparticles,
-    )
-    return np.asarray(out, dtype=dtype).reshape(nparticles, 7)
+    if np.any(mu < 0) and gc:
+        _validate_parallel_speeds(tracing_speeds, vtotal)
+    
+    out = None
+    if gc: # trace guiding center trajectories
+        out = firm3dpp.gc_cartesian_gpu_tracing(
+            quad_pts=cfield.quad_info,
+            rrange=cfield.rrange,
+            phirange=cfield.phirange,
+            zrange=cfield.zrange,
+            xyz_init=xyz_inits,
+            m=mass,
+            q=charge,
+            vtotal=vtotal,
+            vtang=tracing_speeds,
+            tmax=tmax,
+            tol=tol,
+            dt_in=dt,
+            mu_in=mu,
+            nparticles=nparticles,
+        )
+    else: # gc = False, trace with full orbit
+        out = firm3dpp.fo_cartesian_gpu_tracing(
+            quad_pts=cfield.quad_info,
+            rrange=cfield.rrange,
+            phirange=cfield.phirange,
+            zrange=cfield.zrange,
+            xyz_init=xyz_inits,
+            m=mass,
+            q=charge,
+            vtotal=vtotal,
+            vtang=tracing_speeds,
+            tmax=tmax,
+            tol=tol,
+            dt_in=dt,
+            mu_in=mu,
+            nparticles=nparticles,
+        )
+    return np.asarray(out, dtype=dtype).reshape(nparticles, -1)
 
 
 def _per_particle(value, nparticles, dtype, default):
@@ -358,6 +379,7 @@ def save_trajectories_cartesian_gpu(
     tol,
     dt=None,
     mu=None,
+    gc=True,
 ):
     """
     Trace particles in Cartesian coordinates using CATAPULT, saving the
@@ -398,6 +420,7 @@ def save_trajectories_cartesian_gpu(
             charge,
             vtotal,
             tol,
+            gc,
         )
 
     return _save_trajectories(
@@ -424,7 +447,7 @@ def _vtotal(Ekin, mass):
     return float(np.sqrt(2 * Ekin / mass))
 
 
-def _cpu_format(inits, parallel_speeds, bodies, tmax):
+def _cpu_format(inits, parallel_speeds, bodies, tmax, gc=True):
     """
     Assemble the CPU tracers' (res_tys, res_hits) from GPU results.
 
@@ -445,13 +468,14 @@ def _cpu_format(inits, parallel_speeds, bodies, tmax):
     )
     res_tys = []
     res_hits = []
+    n_elts = 5 if gc else 7
     for i in range(nparticles):
-        body = np.asarray(bodies[i], dtype=np.float64)[:, :5]
+        body = np.asarray(bodies[i], dtype=np.float64)[:, :n_elts]
         res_tys.append(np.vstack((first[i], body)))
         # the kernel stops at t >= tmax in the field's precision, so allow
         # for tmax's own rounding to float32 before calling a particle lost
         if body[-1, 0] < tmax[i] * (1 - 1e-6):
-            res_hits.append(np.array([[body[-1, 0], -1.0, *body[-1, 1:5]]]))
+            res_hits.append(np.array([[body[-1, 0], -1.0, *body[-1, 1:n_elts]]]))
         else:
             res_hits.append(np.asarray([]))
     return res_tys, res_hits
@@ -544,7 +568,7 @@ def trace_particles_boozer_gpu(
         bodies = save_trajectories_boozer_gpu(
             field, stz_inits, parallel_speeds, _one_tmax(tmax), dt_save, **kwargs
         )
-    return _cpu_format(stz_inits, parallel_speeds, bodies, tmax)
+    return _cpu_format(stz_inits, parallel_speeds, bodies, tmax, gc=True)
 
 
 def trace_particles_boozer_perturbed_gpu(
@@ -635,7 +659,7 @@ def trace_particles_boozer_perturbed_gpu(
         vtotal,
         tol,
     )
-    return _cpu_format(stz_inits, parallel_speeds, _to_boozer(final)[:, None, :], tmax)
+    return _cpu_format(stz_inits, parallel_speeds, _to_boozer(final)[:, None, :], tmax, gc=True)
 
 
 def trace_particles_cartesian_gpu(
@@ -649,6 +673,7 @@ def trace_particles_cartesian_gpu(
     tol=1e-9,
     dt_save=1e-6,
     forget_exact_path=False,
+    gc=True,
 ):
     """
     Trace particles in Cartesian coordinates using CATAPULT. The arguments
@@ -668,6 +693,7 @@ def trace_particles_cartesian_gpu(
     tol: tolerance for the ODE solver, used as both the absolute and the
         relative tolerance
     dt_save, forget_exact_path: as for trace_particles_boozer_gpu
+    gc: if True, trace the guiding center equations; if False, trace the full orbit
 
     Returns: 2 element tuple containing
         - res_tys: a list with one (ntimesteps, 5) array per particle of rows
@@ -676,6 +702,7 @@ def trace_particles_cartesian_gpu(
         - res_hits: a list with one array per particle: a single row
           (t, -1, x, y, z, vpar) at the final state of a particle that
           crossed the surface, or an empty array
+        - when gc = False, the full velocity vector is returned
     """
     if not isinstance(field, CatapultCartesianField):
         raise TypeError(
@@ -702,12 +729,13 @@ def trace_particles_cartesian_gpu(
             charge,
             kwargs["vtotal"],
             tol,
+            gc,
         )[:, None, :]
     else:
         bodies = save_trajectories_cartesian_gpu(
             field, xyz_inits, parallel_speeds, _one_tmax(tmax), dt_save, **kwargs
         )
-    return _cpu_format(xyz_inits, parallel_speeds, bodies, tmax)
+    return _cpu_format(xyz_inits, parallel_speeds, bodies, tmax, gc=gc)
 
 
 def _prepare_backgrounds(backgrounds, mass, charge, collisionless_entry_point):
