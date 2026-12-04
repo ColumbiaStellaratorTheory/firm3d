@@ -189,43 +189,80 @@ as upstream runs it.
 −6.4e-5 v0 (interval straddling zero) on 10,000 alphas, both slowing them
 by 3.51%, against 3.97% in upstream's CUDA run at 1e-6.
 
-## Known limit: dispatch length in very collisional plasmas
+## Dispatch length in very collisional plasmas
 
-The host sizes each trace dispatch from the last one's GPU time, aiming at
-50 ms, so that macOS never kills a long command buffer while the display
-is on. A collisional step's cost is not steady, though: the kick sub-steps
-in proportion to the step size (up to 10,000 times), and the step size
-grows up to fivefold per step from its start at 1/1000 of its maximum. In
-fusion-relevant plasmas this is harmless; in very dense, cold ones it is
-not. Longest dispatch, 4,000 alphas for 0.1 ms on an M4 (2026-12-02):
+The host splits a trace into dispatches of about 50 ms of GPU time, so that
+macOS never kills a long command buffer while the display is on. A
+collisionless trace sizes each dispatch from the last one's time. A
+collisional step's cost is not steady, though: the kick sub-steps in
+proportion to the step size, the step size grows up to fivefold per step,
+and in a dense, cold plasma an alpha slows down within a few steps, after
+which a single kick can sub-step tens of thousands of times. Sizing from the
+last dispatch then overshoots, and since one step over every particle takes
+longer the more particles there are, no step count is short enough for a
+large ensemble. Longest dispatch on an M4 before the fix (2026-12-02):
 
 | Plasma | Longest dispatch |
 | --- | --- |
 | upstream's example, n_e 1e20 m^-3, 11.5 keV | 16 ms |
 | n_e 1e22 m^-3, 1 keV | 74 ms |
-| n_e 1e23 m^-3, 100 eV | 844 ms |
+| n_e 1e23 m^-3, 100 eV, 4,000 alphas | 765 ms |
+| n_e 1e23 m^-3, 100 eV, 20,000 alphas | 3,167 ms |
 
-At 1e23 m^-3, 100 eV, one step over all particles takes 0.64 s, and that
-grows with the particle count (the GPU runs only some 85 blocks of 8 at
-once), so 100,000 alphas there would take seconds per dispatch, long
-enough for macOS to kill it. Two host-side fixes were tried and measured,
-and neither is in the code:
+The last is four times the 0.8 s dispatch macOS killed on an M1 Pro.
 
-- Running the blocks in groups when a single step overruns, halving the
-  groups until that stops helping: the longest dispatch fell only to
-  802 ms (the first, 8-step dispatch is the long one) and total GPU time
-  doubled, as every group waits on its own slowest particle.
-- Starting collisional traces with 1-step dispatches over groups of 128
-  blocks, regrowing them, and splitting in proportion to a 0.2 s cap: the
-  ramp-up of the step size makes the early, cheap steps a poor guide, the
-  controller grew to 4 steps over all blocks, and the longest dispatch
-  rose to 1.3 s.
+Since 2026-12-03 (`CollisionalPlanner` in `metal_wrapper.mm`) a collisional
+trace's dispatches are planned from a prediction of their cost rather than
+sized from the last one's:
 
-A fix needs the host to predict a step's cost (from the particles' step
-sizes and the collision frequencies) rather than react to the last
-dispatch's, or the kick's sub-steps to be bounded per dispatch. Until
-then, very collisional plasmas with large ensembles should be traced
-with the display off, or in smaller batches.
+- **Per particle:** the sub-steps of each coming step, from the rates the
+  kernel reports at every kick (its sub-step rate and slowing-down rate
+  `|K| / v`, output only), the step size and its measured growth, and the
+  sub-step rate's measured growth. A kick whose particle could slow to a
+  tenth of its v^3 within the step is predicted at the kick's bound of
+  40,000 sub-steps. Before its first kick a particle has the largest rates
+  the profiles give at the birth speed.
+- **Per block:** its slowest particle's sub-steps, at 0.09 orbit steps
+  each (measured), plus the orbit step.
+- **Per dispatch:** its blocks' cost over the blocks the GPU holds at once
+  (8 per GPU core, the core count read from the IORegistry), or its
+  slowest block's, whichever is larger; times the GPU seconds per unit of
+  cost, learned from the dispatches so far as costed by the sub-steps they
+  actually took (the draw counts), and times how far the prediction has
+  fallen short of that cost.
+
+Where one step over every block would overrun the target, the blocks are
+dispatched in groups (a block offset in the trace parameters), never smaller
+than one GPU wave. Where even one step of one wave overruns it, the target
+cannot be met, and dispatches may take up to twice that, at most 0.25 s, so
+that fewer dispatches each wait on their slowest block. Collisionless traces
+keep the old sizing, unchanged.
+
+Every particle traces exactly as before, bit for bit: a block's particles,
+random streams and derivative slots follow its index whichever dispatch
+covers it, and a particle's trajectory depends only on its own state and
+stream, however its steps are batched
+(`tests/field/test_metal_collisions.py` checks a grouped trace against one
+whose every dispatch covers all blocks). Measured on the M4 (2026-12-03),
+the Metal leg of shrunk benchmark workloads, the same outputs bit for bit
+in every row:
+
+| Workload | Longest dispatch, before → after | GPU time, before → after |
+| --- | --- | --- |
+| Boozer vacuum, SAW, Cartesian (no collisions) | 52, 51, 51 → 51, 53, 50 ms | unchanged (same dispatches) |
+| upstream's collisional plasma, Boozer | 51 → 41 ms | 0.63 → 0.60 s |
+| upstream's collisional plasma, Cartesian | 57 → 46 ms | 0.95 → 0.91 s |
+| n_e 1e22 m^-3, 1 keV, 4,000 alphas, 0.1 ms | 75 → 68 ms | 0.18 → 0.25 s |
+| n_e 1e23 m^-3, 100 eV, 4,000 alphas, 0.1 ms | 765 → 247 ms | 39.7 → 49.4 s |
+| n_e 1e23 m^-3, 100 eV, 20,000 alphas, 10 us | 3,167 → 219 ms | 23.3 → 32.5 s |
+
+In upstream's plasma the plan matches the old sizing. In the dense, cold
+plasmas the longest dispatch no longer grows with the ensemble, at 25-40%
+more GPU time: grouped dispatches each wait on their slowest block, and
+the prediction errs on the safe side. At 1e22 m^-3 the alphas all
+thermalise within a few dispatches of each other, and their cost grows
+faster than the prediction there, so one dispatch still overruns the target
+by about a third.
 
 ## Tests
 

@@ -348,7 +348,8 @@ pybind11_add_module(${PROJECT_NAME}
 )
 
 if(METAL_TARGETS)
-    target_link_libraries(${PROJECT_NAME} PRIVATE "-framework Metal" "-framework Foundation")
+    target_link_libraries(${PROJECT_NAME} PRIVATE "-framework Metal" "-framework Foundation"
+                          "-framework IOKit")
     set_target_properties(${PROJECT_NAME} PROPERTIES
         OBJCXX_STANDARD 17
         OBJCXX_STANDARD_REQUIRED ON)

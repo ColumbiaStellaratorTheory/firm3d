@@ -72,6 +72,9 @@ struct TraceParams {
     // and the Philox key, the 64-bit seed with its low word first
     int coll_n_species;
     uint coll_seed[2];
+    // the trace kernel's first block when the host dispatches the blocks in
+    // groups (each dispatch's threadgroups then count from 0); 0 otherwise
+    int block_offset;
 };
 
 // position weights for Dormand-Prince 5 timesteps
@@ -1214,6 +1217,19 @@ inline int collision_substeps(float v, thread const CollCoefficients& c, float h
     return (int)ceil(n);
 }
 
+// Sub-steps per second of window the kick needs at speed v: collision_substeps'
+// count before it is rounded and clamped is this times h. Reported to the
+// host with the slowing-down rate |K| / v, from which it predicts each
+// dispatch's cost; neither changes anything traced.
+inline float collision_substep_rate(float v, thread const CollCoefficients& c) {
+    if (!(v > 0.0f)) {
+        return 0.0f;
+    }
+    const float drift = max(c.nu_D, fabs(c.K) / v) / COLL_SUBSTEP_SAFETY;
+    const float diffusion = 2.0f*c.D_par / (v*v) / (COLL_SUBSTEP_SAFETY*COLL_SUBSTEP_SAFETY);
+    return max(drift, diffusion);
+}
+
 // One Milstein step of (v, xi) over h; a port of milstein_collision_step
 // with each increment summed before it is added (see the section comment).
 inline void milstein_step(thread float& v, thread float& xi,
@@ -1240,14 +1256,19 @@ inline void milstein_step(thread float& v, thread float& xi,
 // The kick over an accepted orbit step of h at flux label s: sub-cycled as
 // solve_sde does, each sub-step re-sized from the coefficients at the updated
 // speed. Draws one normal pair per sub-step from stream `stream`, advancing
-// draw. Leaves (v, xi) unchanged where the model is undefined.
+// draw. Leaves (v, xi) unchanged where the model is undefined. Sets rates to
+// collision_substep_rate and |K| / v at the kick's start (0 where the model
+// is undefined).
 inline void collision_kick(thread float& v, thread float& xi, float s, float h,
                            thread uint& draw, uint stream,
-                           device const float* coll, constant TraceParams& P) {
+                           device const float* coll, constant TraceParams& P,
+                           thread float2& rates) {
     CollCoefficients c;
+    rates = float2(0.0f);
     if (!collision_coefficients(v, s, coll, P, c)) {
         return;
     }
+    rates = float2(collision_substep_rate(v, c), v > 0.0f ? fabs(c.K) / v : 0.0f);
     float t_left = h;
     for (int pass = 0; pass < COLL_MAX_SUBSTEP_PASSES; ++pass) {
         const int n = pass == COLL_MAX_SUBSTEP_PASSES - 1
@@ -1283,6 +1304,7 @@ inline void adjust_time(threadgroup float* t,
                         threadgroup float* mu,
                         threadgroup uint* rng_draws,
                         threadgroup float* v_tot,
+                        threadgroup float2* coll_rate,
                         device const float* coll,
                         uint first_particle,
                         constant TraceParams& P,
@@ -1389,8 +1411,10 @@ inline void adjust_time(threadgroup float* t,
         const float s = cartesian ? block_interpolants[7*PARTICLES_PER_BLOCK + p]
                                   : sqrt(x1*x1 + x2*x2);
         uint draw = rng_draws[p];
-        collision_kick(v, xi, s, dt_p, draw, first_particle + p, coll, P);
+        float2 rates;
+        collision_kick(v, xi, s, dt_p, draw, first_particle + p, coll, P, rates);
         rng_draws[p] = draw;
+        coll_rate[p] = rates;
         state[3*PARTICLES_PER_BLOCK + p] = v*xi;
         mu[p] = v*v*(1.0f - xi)*(1.0f + xi) / (2.0f*B);
         v_tot[p] = v;
@@ -1506,8 +1530,12 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
                          device uint* rng_draws_g [[buffer(12)]],
                          device float* v_tot_g [[buffer(13)]],
                          device float* t_lo_g [[buffer(14)]],
+                         device float2* coll_rate_g [[buffer(15)]],
                          uint tid [[thread_index_in_threadgroup]],
-                         uint bid [[threadgroup_position_in_grid]]) {
+                         uint group_bid [[threadgroup_position_in_grid]]) {
+    // the block among all the trace's, whichever group of them this dispatch
+    // covers: its particles, derivative slots and Philox streams follow it
+    const uint bid = group_bid + (uint)P.block_offset;
     uint idx = tid + bid*PARTICLES_PER_BLOCK;
     const bool collisional = COLLISIONAL;
 
@@ -1530,6 +1558,7 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
     threadgroup float block_mu[PARTICLES_PER_BLOCK];
     threadgroup uint rng_draws[PARTICLES_PER_BLOCK];
     threadgroup float v_tot[PARTICLES_PER_BLOCK];
+    threadgroup float2 coll_rate[PARTICLES_PER_BLOCK];
 
     device float* block_derivs = derivs_g + bid*PARTICLES_PER_BLOCK*7*N_DERIV_OUTPUTS;
 
@@ -1552,6 +1581,7 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         if (collisional) {
             rng_draws[tid] = rng_draws_g[idx];
             v_tot[tid] = v_tot_g[idx];
+            coll_rate[tid] = coll_rate_g[idx];
             // setup_boozer sized the first step from the orbit alone, so it
             // can reach past tmax; adjust_time bounds every later one
             if (block_t[tid] < block_tmax[tid]) {
@@ -1597,7 +1627,7 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         }
         adjust_time(block_t, block_t_lo, block_dt, block_tmax, state, block_derivs, x_temp,
                     has_left, block_dtmax, is_valid_arr, block_interpolants, block_mu,
-                    rng_draws, v_tot, coll, bid*PARTICLES_PER_BLOCK, P, tid);
+                    rng_draws, v_tot, coll_rate, coll, bid*PARTICLES_PER_BLOCK, P, tid);
         // orders adjust_time's reads of derivs, and its first-same-as-last
         // copy, before the next step's writes by other threads
         threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
@@ -1615,6 +1645,7 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
             mu_g[idx] = block_mu[tid];
             rng_draws_g[idx] = rng_draws[tid];
             v_tot_g[idx] = v_tot[tid];
+            coll_rate_g[idx] = coll_rate[tid];
         }
     }
 }
@@ -1792,7 +1823,8 @@ kernel void test_collisions(device const float* in_f [[buffer(0)]],
         float v = a[0], xi = a[1];
         uint draw = 0;
         for (int k = 0; k < (int)a[4]; ++k) {
-            collision_kick(v, xi, a[2], a[3], draw, gid, coll, P);
+            float2 rates;  // the trace kernel's report, unused here
+            collision_kick(v, xi, a[2], a[3], draw, gid, coll, P, rates);
         }
         out_f[2*gid + 0] = v;
         out_f[2*gid + 1] = xi;

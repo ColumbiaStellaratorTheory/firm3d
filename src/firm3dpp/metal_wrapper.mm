@@ -14,9 +14,12 @@
 // a fixed GPU time (macOS kills a command buffer that runs too long while the
 // display is on), with all per-particle state in device buffers; the host
 // redispatches until every particle has reached its tmax or left the plasma.
+// A collisional trace's dispatches are planned from a prediction of their
+// cost instead (CollisionalPlanner), and may cover the blocks in groups.
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <IOKit/IOKitLib.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -94,6 +97,7 @@ struct TraceParams {
     int saw_nharmonics;
     int coll_n_species;
     uint32_t coll_seed[2];
+    int block_offset;  // trace kernel: the first block of this dispatch's group
 };
 
 // The interpolants of a trace's table; must match n_table_interpolants in
@@ -164,6 +168,376 @@ int next_dispatch_steps(int steps, double gpu_s) {
 // Safety cap on steps per particle, so a step size collapsing to zero
 // surfaces as an error instead of an endless host loop.
 constexpr long MAX_TRACE_STEPS = 1000000000;
+
+// Collisional dispatch planning. A collisional step's cost is not steady: the
+// kick sub-steps in proportion to the step size, the step size grows up to
+// fivefold per step, and in a dense, cold plasma an alpha can slow down
+// within one kick, which then sub-steps thousands of times. Scaling the last
+// dispatch (next_dispatch_steps) can therefore overshoot the target many
+// times over (0.76 s on an M4, 4,000 alphas at n_e 1e23 m^-3 and 100 eV; see
+// docs/metal/collisions.md). Collisional traces are planned from a
+// prediction instead: each particle's sub-steps in each coming step, from the
+// rates the kernel reports at every kick (the sub-step rate and the
+// slowing-down rate |K| / v), its step size, and how fast that has been
+// growing; each block's cost, which its slowest particle sets; and each
+// dispatch's GPU time, from the costs of the blocks it covers and the time
+// per unit of cost measured on the dispatches so far. Where one step over
+// every block would overrun the target, the blocks are dispatched in groups,
+// each in its own command buffer.
+
+// A kick sub-step's cost in the model's units, an orbit step of a block
+// being 1: a block's step costs 1 plus this times its slowest particle's
+// sub-steps. Measured on an M4: 41 us for one step of 80 blocks at one
+// sub-step each, 0.131 s at 35,600 (n_e 1e23 m^-3, 100 eV).
+constexpr double SUBSTEP_COST = 0.09;
+// The kick's bound on its sub-steps (COLL_MAX_SUBSTEP_PASSES in the kernel).
+constexpr double MAX_KICK_SUBSTEPS = 4.0 * COLL_MAX_SUBSTEPS;
+// A particle faster than the background slows down as v^3 falls by 3 |K| / v
+// per unit time, and its collision rates grow as v^-3, so as 1 / (1 - 3 |K|
+// t / v). Its sub-steps over a window are predicted at that growth, and at
+// MAX_KICK_SUBSTEPS where the fraction of v^3 left would fall below this (its
+// speed can then collapse within the window). It bounds a particle's first
+// round only, where nothing is known of its rates' growth; from its second,
+// a kick's own window is bounded so and the growth from one step to the next
+// is the one measured over the last round.
+constexpr double MIN_PLANNED_V3_KEPT = 0.1;
+// Bound on the measured growth of a particle's sub-step rate per step.
+constexpr double MAX_RATE_GROWTH = 10.0;
+// adjust_time's bound on a step's growth over the last.
+constexpr double MAX_STEP_GROWTH = 5.0;
+// Steps whose growth the prediction follows one by one; later ones are
+// costed at the last of these steps' size, with the rates (or speed loss)
+// the whole dispatch could reach.
+constexpr int PLANNED_GROWTH_STEPS = 32;
+// Blocks of the trace kernel resident at once per GPU core (about 85 on a
+// 10-core M4): a dispatch of fewer takes its slowest block's time, however
+// few it covers, so no group is smaller.
+constexpr int RESIDENT_BLOCKS_PER_CORE = 8;
+// Used where the GPU core count cannot be read.
+constexpr int FALLBACK_GPU_CORES = 8;
+// Where even one step of one wave of blocks is predicted to overrun
+// TARGET_DISPATCH_S, the target cannot be met; dispatches may then take up to
+// twice that, to share each dispatch's wait on its slowest block among more
+// blocks, but no longer than this (well below the 0.8 s ones macOS killed).
+constexpr double OVERRUN_LIMIT_S = 0.25;
+// A planned round's steps may at most double the last round's, against
+// timer noise, but may always reach this many.
+constexpr int PLANNED_STEPS_FLOOR = 16;
+
+// GPU cores, from the IORegistry (Metal does not report them).
+int gpu_core_count() {
+    static const int cores = [] {
+        int n = 0;
+        io_iterator_t it = 0;
+        if (IOServiceGetMatchingServices(kIOMainPortDefault,
+                                         IOServiceMatching("AGXAccelerator"),
+                                         &it) != KERN_SUCCESS) {
+            return FALLBACK_GPU_CORES;
+        }
+        for (io_object_t entry = IOIteratorNext(it); entry != 0 && n == 0;
+             entry = IOIteratorNext(it)) {
+            CFTypeRef value = IORegistryEntryCreateCFProperty(
+                entry, CFSTR("gpu-core-count"), kCFAllocatorDefault, 0);
+            if (value != nullptr) {
+                if (CFGetTypeID(value) == CFNumberGetTypeID()) {
+                    CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &n);
+                }
+                CFRelease(value);
+            }
+            IOObjectRelease(entry);
+        }
+        IOObjectRelease(it);
+        return n > 0 ? n : FALLBACK_GPU_CORES;
+    }();
+    return cores;
+}
+
+// The rates the kernel reports at a kick (collision_substep_rate and |K| / v)
+// at their largest anywhere on the backgrounds' profiles at speed v: every
+// particle's bound before its first kick reports its own.
+struct KickRates {
+    float rate = 0.0f;     // sub-steps per second of window [1/s]
+    float slowing = 0.0f;  // |K| / v [1/s]
+};
+
+KickRates first_kick_rates(const vector<ThermalBackground>& backgrounds, double m_a,
+                           double q_a, double v) {
+    ThermalBackgroundView views[COLL_MAX_SPECIES];
+    vector<double> nT_storage;
+    const int n_bg = make_thermal_views(backgrounds, views, nT_storage);
+    KickRates out;
+    for (const ThermalBackground& bg : backgrounds) {
+        for (double s : bg.s_grid) {
+            CollisionCoefficients c = {};
+            if (compute_collision_coefficients_core(v, s, m_a, q_a, views, n_bg, &c) !=
+                COLL_OK) {
+                continue;
+            }
+            const double drift = std::max(c.nu_D, std::fabs(c.K) / v) /
+                                 COLL_SUBSTEP_SAFETY;
+            const double diffusion = 2.0 * c.D_par / (v * v) /
+                                     (COLL_SUBSTEP_SAFETY * COLL_SUBSTEP_SAFETY);
+            out.rate = std::max(out.rate, (float)std::max(drift, diffusion));
+            out.slowing = std::max(out.slowing, (float)(std::fabs(c.K) / v));
+        }
+    }
+    return out;
+}
+
+// The host's view of the per-particle state a plan reads (shared buffers).
+struct TraceState {
+    const float* t;
+    const float* dt;
+    const float* dtmax;
+    const float* tmax;
+    const uint8_t* left;
+    const float* rates;     // per particle: sub-step rate, |K| / v, at the last kick
+    const uint32_t* draws;  // per particle: random draws, one per sub-step
+};
+
+// One dispatch of a planned round: blocks [first_block, first_block + blocks)
+// for the round's steps, and the cost the plan predicted for it.
+struct DispatchGroup {
+    int first_block;
+    int blocks;
+    double cost;
+};
+
+class CollisionalPlanner {
+public:
+    CollisionalPlanner(int nparticles, int nblocks)
+        : n_(nparticles), nblocks_(nblocks),
+          resident_(RESIDENT_BLOCKS_PER_CORE * gpu_core_count()),
+          growth_(nparticles, MAX_STEP_GROWTH), rate_growth_(nparticles, 0.0),
+          dt_start_(nparticles, 0.0f), rate_start_(nparticles, 0.0f),
+          draws_start_(nparticles, 0) {}
+
+    // The next round: its steps per dispatch and its groups of blocks. The
+    // first round calibrates the time per unit of cost: one step of the
+    // first wave of blocks.
+    int plan(const TraceState& st, vector<DispatchGroup>& groups) {
+        std::copy(st.dt, st.dt + n_, dt_start_.begin());
+        std::copy(st.draws, st.draws + n_, draws_start_.begin());
+        for (int i = 0; i < n_; ++i) {
+            rate_start_[i] = st.rates[2 * i];
+        }
+        groups.clear();
+        int steps = 1;
+        if (seconds_per_cost_ <= 0.0) {
+            profile(st, steps);
+            const int blocks = std::min(resident_, nblocks_);
+            groups.push_back({0, blocks, group_cost(0, blocks, steps)});
+        } else {
+            const int cap = std::min(std::max(2 * last_steps_, PLANNED_STEPS_FLOOR),
+                                     MAX_DISPATCH_STEPS);
+            profile(st, cap);
+            // the target, or more where one step of one wave overruns it
+            budget_ = TARGET_DISPATCH_S / (seconds_per_cost_ * shortfall_);
+            partition(1, groups);
+            double worst = 0.0;
+            for (const DispatchGroup& g : groups) {
+                worst = std::max(worst, g.cost);
+            }
+            if (worst > budget_) {
+                budget_ = std::max(worst, std::min(2.0 * worst,
+                                                   OVERRUN_LIMIT_S /
+                                                       (seconds_per_cost_ * shortfall_)));
+            }
+            // the fewest groups a plan can have is one step's; take the most
+            // steps that fit in that many (the cost rises with the steps)
+            const size_t fewest = partition(1, groups);
+            int lo = 1, hi = cap;
+            vector<DispatchGroup> trial;
+            while (lo < hi) {
+                const int mid = lo + (hi - lo + 1) / 2;
+                if (partition(mid, trial) == fewest && feasible(trial)) {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            steps = lo;
+            partition(steps, groups);
+        }
+        last_steps_ = steps;
+        return steps;
+    }
+
+    // Learn from one dispatch, costed by the sub-steps it actually took (the
+    // draws): the GPU time per unit of cost, and how far the prediction
+    // falls short of the cost (never taken below 1, so a pessimistic
+    // prediction is kept). Each rises at once and falls slowly.
+    void observe(const TraceState& st, const DispatchGroup& g, double gpu_s) {
+        double total = 0.0, most = 0.0;
+        for (int b = g.first_block; b < g.first_block + g.blocks; ++b) {
+            if (block_cost(b, last_steps_) <= 0.0) {
+                continue;  // finished before the dispatch
+            }
+            uint32_t substeps = 0;
+            const int end = std::min(n_, (b + 1) * PARTICLES_PER_BLOCK);
+            for (int i = b * PARTICLES_PER_BLOCK; i < end; ++i) {
+                substeps = std::max(substeps, st.draws[i] - draws_start_[i]);
+            }
+            const double c = last_steps_ + SUBSTEP_COST * substeps;
+            total += c;
+            most = std::max(most, c);
+        }
+        const double cost = std::max(total / resident_, most);
+        if (cost <= 0.0) {
+            return;
+        }
+        const double seen = gpu_s / cost;
+        const double shortfall = g.cost > 0.0 ? cost / g.cost : 1.0;
+        shortfall_ = std::max({1.0, shortfall, 0.8 * shortfall_ + 0.2});
+        seconds_per_cost_ = seconds_per_cost_ <= 0.0
+                                ? seen
+                                : std::max(seen, 0.8 * seconds_per_cost_ + 0.2 * seen);
+    }
+
+    // After a round: each stepped particle's growth per step of its step
+    // size and of its sub-step rate.
+    void finish(const TraceState& st, int steps) {
+        for (int i = 0; i < n_; ++i) {
+            if (st.draws[i] == draws_start_[i]) {
+                continue;  // not kicked this round
+            }
+            if (dt_start_[i] > 0.0f && st.dt[i] > 0.0f) {
+                const double g = std::pow((double)st.dt[i] / dt_start_[i], 1.0 / steps);
+                growth_[i] = std::clamp(g, 1.0, MAX_STEP_GROWTH);
+            }
+            const float rate = st.rates[2 * i];
+            if (rate_start_[i] > 0.0f && rate > 0.0f && draws_start_[i] > 0) {
+                const double g = std::pow((double)rate / rate_start_[i], 1.0 / steps);
+                rate_growth_[i] = std::clamp(g, 1.0, MAX_RATE_GROWTH);
+            }
+        }
+    }
+
+private:
+    // Predicted sub-steps of a kick over a window h at sub-step rate `rate`,
+    // its speed slowing at `slowing` (|K| / v) over a window `window` before
+    // the kick's end (MIN_PLANNED_V3_KEPT).
+    static double substeps(double rate, double h, double slowing, double window) {
+        const double v3_kept = 1.0 - 3.0 * slowing * window;
+        if (v3_kept <= MIN_PLANNED_V3_KEPT) {
+            return MAX_KICK_SUBSTEPS;
+        }
+        return std::clamp(std::ceil(rate * h / v3_kept), 1.0, MAX_KICK_SUBSTEPS);
+    }
+
+    // Each block's cumulative cost over its next steps, up to max_steps.
+    void profile(const TraceState& st, int max_steps) {
+        planned_ = std::min(max_steps, PLANNED_GROWTH_STEPS);
+        prefix_.assign((size_t)nblocks_ * (planned_ + 1), 0.0);
+        tail_.assign(nblocks_, 0.0);
+        vector<double> most(planned_);
+        for (int b = 0; b < nblocks_; ++b) {
+            std::fill(most.begin(), most.end(), 0.0);
+            double tail_most = 0.0;
+            bool active = false;
+            const int end = std::min(n_, (b + 1) * PARTICLES_PER_BLOCK);
+            for (int i = b * PARTICLES_PER_BLOCK; i < end; ++i) {
+                if (st.left[i] || !(st.t[i] < st.tmax[i])) {
+                    continue;
+                }
+                active = true;
+                double rate = st.rates[2 * i], slowing = st.rates[2 * i + 1];
+                const double dtmax = st.dtmax[i];
+                // a measured rate growth: each kick bounded alone, the rates
+                // growing from step to step as measured; else the window's
+                const bool measured = rate_growth_[i] > 0.0;
+                double h = st.dt[i], window = 0.0;
+                for (int j = 0; j < planned_; ++j) {
+                    const double step = std::min(h, dtmax);
+                    window = measured ? step : window + step;
+                    most[j] = std::max(most[j], substeps(rate, step, slowing, window));
+                    h *= growth_[i];
+                    if (measured) {
+                        rate *= rate_growth_[i];
+                        slowing *= rate_growth_[i];
+                    }
+                }
+                // the remaining steps at the last one's size and the rates at
+                // the end of the longest dispatch planned
+                const double step = std::min(h, dtmax);
+                const int rest = max_steps - planned_;
+                if (measured) {
+                    const double grown = std::pow(rate_growth_[i], rest);
+                    tail_most = std::max(
+                        tail_most, substeps(rate * grown, step, slowing * grown, step));
+                } else {
+                    tail_most = std::max(
+                        tail_most, substeps(rate, step, slowing, window + rest * step));
+                }
+            }
+            if (!active) {
+                continue;  // a finished block costs nothing
+            }
+            double* pre = &prefix_[(size_t)b * (planned_ + 1)];
+            for (int j = 0; j < planned_; ++j) {
+                pre[j + 1] = pre[j] + 1.0 + SUBSTEP_COST * most[j];
+            }
+            tail_[b] = 1.0 + SUBSTEP_COST * tail_most;
+        }
+    }
+
+    double block_cost(int b, int steps) const {
+        const double* pre = &prefix_[(size_t)b * (planned_ + 1)];
+        return steps <= planned_ ? pre[steps]
+                                 : pre[planned_] + (steps - planned_) * tail_[b];
+    }
+
+    // A dispatch's cost: its blocks' total over the resident ones, or its
+    // slowest block's, whichever is larger.
+    double group_cost(int first, int blocks, int steps) const {
+        double total = 0.0, most = 0.0;
+        for (int b = first; b < first + blocks; ++b) {
+            const double c = block_cost(b, steps);
+            total += c;
+            most = std::max(most, c);
+        }
+        return std::max(total / resident_, most);
+    }
+
+    // Groups of consecutive blocks for the given steps, each as large as the
+    // target allows but never below one resident wave; returns their count.
+    size_t partition(int steps, vector<DispatchGroup>& groups) const {
+        groups.clear();
+        for (int b = 0; b < nblocks_;) {
+            const int first = b;
+            double total = 0.0, most = 0.0;
+            for (; b < nblocks_; ++b) {
+                const double c = block_cost(b, steps);
+                const double cost = std::max((total + c) / resident_, std::max(most, c));
+                if (b - first >= resident_ && cost > budget_) {
+                    break;
+                }
+                total += c;
+                most = std::max(most, c);
+            }
+            groups.push_back({first, b - first, std::max(total / resident_, most)});
+        }
+        return groups.size();
+    }
+
+    bool feasible(const vector<DispatchGroup>& groups) const {
+        return std::all_of(groups.begin(), groups.end(),
+                           [&](const DispatchGroup& g) { return g.cost <= budget_; });
+    }
+
+    const int n_, nblocks_, resident_;
+    vector<double> growth_;          // per particle: step-size growth per step
+    vector<double> rate_growth_;     // per particle: sub-step rate growth per step, 0 unmeasured
+    vector<float> dt_start_;         // per particle: step size at the round's start
+    vector<float> rate_start_;       // per particle: sub-step rate at the round's start
+    vector<uint32_t> draws_start_;   // per particle: draws at the round's start
+    double seconds_per_cost_ = 0.0;  // measured; 0 until the first dispatch
+    double budget_ = 0.0;            // a dispatch's cost limit this round
+    double shortfall_ = 1.0;         // measured cost over predicted, at least 1
+    int last_steps_ = 1;
+    int planned_ = 0;
+    vector<double> prefix_, tail_;
+};
 
 // Dispatch profiling, enabled with FIRM3D_METAL_PROFILE=1: sums each command
 // buffer's GPU-busy interval (GPUStartTime..GPUEndTime) so kernel time can be
@@ -690,7 +1064,9 @@ const char* metal_sources_sha256() {
 // parallel speeds, with params set for the field and RHS; shared by the
 // Boozer and Cartesian entry points. Returns the (nparticles, 7) rows
 // (t, three coordinates, vpar, dt, mu); a collisional trace (params with
-// coll_n_species > 0 and coll from pack_backgrounds) appends the speed v.
+// coll_n_species > 0 and coll from pack_backgrounds) appends the speed v;
+// kicks (first_kick_rates) bounds its rates before the first kick, from
+// which its dispatches are planned.
 static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams params,
                                   py::array_t<float>& init_pos,
                                   py::array_t<float>& vtang,
@@ -698,7 +1074,8 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
                                   py::array_t<float>& dt_in,
                                   py::array_t<float>& mu_in, int nparticles,
                                   const vector<float>& waves = NO_WAVES,
-                                  const vector<float>& coll = NO_COLLISIONS) {
+                                  const vector<float>& coll = NO_COLLISIONS,
+                                  const KickRates& kicks = KickRates()) {
     @autoreleasepool {
         MetalContext& ctx = context();
 
@@ -764,6 +1141,15 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         vector<float> v_tot(n_coll, params.v_total);
         id<MTLBuffer> v_tot_b = make_buffer(ctx.device, n_coll*sizeof(float),
                                             v_tot.data(), "the speeds");
+        // each particle's kick sub-step and slowing-down rates, which the
+        // kernel reports at every kick and the dispatch planning reads
+        vector<float> rates(2*n_coll);
+        for (size_t i = 0; i < n_coll; ++i) {
+            rates[2*i] = kicks.rate;
+            rates[2*i + 1] = kicks.slowing;
+        }
+        id<MTLBuffer> rate_b = make_buffer(ctx.device, rates.size()*sizeof(float),
+                                           rates.data(), "the kick rates");
 
         run_command(ctx.queue, ctx.setup,
                     @[state_b, quad_b, mu_b, dt_b, dtmax_b, t_b, derivs_b], params, 7,
@@ -774,7 +1160,7 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         // setBytes then replaces
         NSArray<id<MTLBuffer>>* trace_buffers =
             @[state_b, quad_b, derivs_b, mu_b, tmax_b, t_b, dt_b, dtmax_b, left_b,
-              waves_b, waves_b, coll_b, draws_b, v_tot_b, t_lo_b];
+              waves_b, waves_b, coll_b, draws_b, v_tot_b, t_lo_b, rate_b];
         id<MTLComputePipelineState> trace = collisional ? ctx.trace_coll : ctx.trace;
         const float* t_host = (const float*)t_b.contents;
         const float* dt_host = (const float*)dt_b.contents;
@@ -786,7 +1172,8 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         long steps = 0;  // per particle, at most
         int most_steps = 0;
         double longest_s = 0.0;
-        while (true) {
+        // the particles still tracing; throws on the kernel's NaN step mark
+        auto count_active = [&]() {
             long active = 0;
             for (int i = 0; i < nparticles; ++i) {
                 if (std::isnan(dt_host[i])) {  // the kernel's mark (trace_step)
@@ -799,33 +1186,62 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
                 }
                 active += (!left_host[i] && t_host[i] < tmax_f[i]) ? 1 : 0;
             }
-            if (active == 0) {
-                break;
-            }
-            if (steps >= MAX_TRACE_STEPS) {
+            if (active > 0 && steps >= MAX_TRACE_STEPS) {
                 throw std::runtime_error(
                     "Metal tracing did not finish after " +
                     std::to_string(MAX_TRACE_STEPS) +
                     " steps; the step size has likely collapsed");
             }
-            ++dispatches;
-            steps += params.max_steps;
-            most_steps = std::max(most_steps, params.max_steps);
-            // capture the second dispatch: past start-up transients, still
-            // early enough that nearly all particles are active
+            return active;
+        };
+        // one dispatch of blocks [first, first + blocks); captures the
+        // second into FIRM3D_METAL_CAPTURE, past start-up transients but
+        // early enough that nearly all particles are active
+        auto dispatch = [&](int first, int blocks) {
             static const char* capture_path = std::getenv("FIRM3D_METAL_CAPTURE");
+            ++dispatches;
+            params.block_offset = first;
             double gpu_s;
             if (capture_path != nullptr && dispatches == 2) {
                 gpu_s = capture_dispatch(ctx.queue, trace, trace_buffers, params,
-                                         9, nblocks, capture_path);
+                                         9, blocks, capture_path);
                 capture_path = nullptr;
             } else {
                 gpu_s = run_command(ctx.queue, trace, trace_buffers, params, 9,
-                                    nblocks);
+                                    blocks);
             }
+            params.block_offset = 0;
             longest_s = std::max(longest_s, gpu_s);
-            if (fixed_steps == 0) {
-                params.max_steps = next_dispatch_steps(params.max_steps, gpu_s);
+            return gpu_s;
+        };
+        int most_groups = 1;
+        if (collisional && fixed_steps == 0) {
+            const TraceState st{t_host, dt_host, (const float*)dtmax_b.contents,
+                                tmax_f.data(), left_host,
+                                (const float*)rate_b.contents,
+                                (const uint32_t*)draws_b.contents};
+            CollisionalPlanner planner(nparticles, nblocks);
+            vector<DispatchGroup> groups;
+            while (count_active() > 0) {
+                params.max_steps = planner.plan(st, groups);
+                steps += params.max_steps;
+                most_steps = std::max(most_steps, params.max_steps);
+                most_groups = std::max(most_groups, (int)groups.size());
+                for (const DispatchGroup& g : groups) {
+                    if (g.cost > 0.0) {  // else every particle in it is done
+                        planner.observe(st, g, dispatch(g.first_block, g.blocks));
+                    }
+                }
+                planner.finish(st, params.max_steps);
+            }
+        } else {
+            while (count_active() > 0) {
+                steps += params.max_steps;
+                most_steps = std::max(most_steps, params.max_steps);
+                const double gpu_s = dispatch(0, nblocks);
+                if (fixed_steps == 0) {
+                    params.max_steps = next_dispatch_steps(params.max_steps, gpu_s);
+                }
             }
         }
         if (prof.enabled) {
@@ -835,10 +1251,10 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
             double gpu = prof.gpu_s - prof_gpu0;
             fprintf(stderr,
                     "[metal-profile] trace: %d particles, %ld dispatches of up to %d "
-                    "steps, longest %.1f ms, GPU busy %.3f s, loop wall %.3f s "
-                    "(GPU %.1f%%)\n",
-                    nparticles, dispatches, most_steps, 1e3 * longest_s, gpu, wall,
-                    wall > 0.0 ? 100.0 * gpu / wall : 0.0);
+                    "steps in up to %d groups, longest %.1f ms, GPU busy %.3f s, "
+                    "loop wall %.3f s (GPU %.1f%%)\n",
+                    nparticles, dispatches, most_steps, most_groups, 1e3 * longest_s,
+                    gpu, wall, wall > 0.0 ? 100.0 * gpu / wall : 0.0);
         }
 
         const float* state_host = (const float*)state_b.contents;
@@ -913,7 +1329,8 @@ vector<double> boozer_collision_gpu_tracing(
                        dt_f = to_float(dt_in), mu_f(n);
     std::fill_n(mu_f.mutable_data(), n, -1.0f); // sentinel: derive mu from vtotal
     vector<float> out = trace_on_gpu(quad_pts, params, stz_f, vtang_f, tmax, dt_f, mu_f,
-                                     nparticles, NO_WAVES, coll);
+                                     nparticles, NO_WAVES, coll,
+                                     first_kick_rates(backgrounds, m, q, vtotal));
     return vector<double>(out.begin(), out.end());
 }
 
@@ -954,7 +1371,8 @@ vector<double> cartesian_collision_gpu_tracing(
                        dt_f = to_float(dt_in), mu_f(n);
     std::fill_n(mu_f.mutable_data(), n, -1.0f); // sentinel: derive mu from vtotal
     vector<float> out = trace_on_gpu(quad_pts, params, xyz_f, vtang_f, tmax, dt_f, mu_f,
-                                     nparticles, NO_WAVES, coll);
+                                     nparticles, NO_WAVES, coll,
+                                     first_kick_rates(backgrounds, m, q, vtotal));
     return vector<double>(out.begin(), out.end());
 }
 
