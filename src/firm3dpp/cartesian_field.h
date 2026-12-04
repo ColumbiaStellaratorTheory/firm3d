@@ -64,7 +64,8 @@ using CylindricalInterpolant = RegularGridInterpolant3D<InterpolantArray>;
 
 // The field a Cartesian collisional trace runs in: B and grad|B| in
 // cylindrical components, and the flux label the kick reads the background
-// profiles at, each interpolated on the same (r, phi, z) grid, which covers
+// profiles at (null for collisionless tracing), each interpolated on the
+// same (r, phi, z) grid, which covers
 // one field period above the midplane when the field has stellarator
 // symmetry, as simsopt's InterpolatedField does. It keeps its last point's
 // evaluation, which a step's kick and the solver's restart after it ask for
@@ -126,8 +127,15 @@ public:
         return AbsB;
     }
 
+    bool has_flux_label() const { return flux_label_ != nullptr; }
+
     // The flux label at (x, y, z); scalar, so unchanged by the symmetries.
     double flux_label(double x, double y, double z) {
+        if (!flux_label_) {
+            throw std::logic_error(
+                "CartesianCollisionField: built without a flux label, which "
+                "collisional tracing reads the background profiles at");
+        }
         double r, phi;
         bool mirrored;
         to_grid(x, y, z, r, phi, mirrored);
