@@ -325,6 +325,17 @@ def is_clean(entry: dict[str, Any], mac_cores: int, leg_cores: int) -> bool:
     return not busy and entry.get("thermal_state", "nominal") == "nominal"
 
 
+# what a headline speedup says when its CPU time is a single timing: the
+# CPU's large ensembles are timed once per run (tooling.common.repeats)
+ONE_CPU_TIMING = "1 CPU timing"
+
+
+def timings(entry: dict[str, Any]) -> int:
+    """How many timings a timed entry's wall time rests on: a combined
+    entry's ``timings`` (combined_run), else its own repeats."""
+    return entry.get("timings", len(entry.get("repeats", [entry])))
+
+
 def timing_cell(entry: dict[str, Any], digits: int = 1) -> str:
     """A combined timed entry's wall time for a table, † when flagged."""
     return f"{entry['wall_s']:.{digits}f} s" + ("†" if entry.get("flagged") else "")
