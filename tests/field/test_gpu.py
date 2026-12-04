@@ -1203,6 +1203,354 @@ class TestGPUTracingBoozerNoKSAW(unittest.TestCase):
         check_single_precision(self, run, 1e-6, [1, 2, 4])
 
 
+@unittest.skipUnless(HAS_CUDA, "CUDA support not available")
+class TestGPULargeHostBuffers(unittest.TestCase):
+    """
+    The GPU entry points with host staging buffers larger than the default
+    8 MiB Linux stack. Before those buffers moved to the heap, these calls
+    died with SIGSEGV under ``ulimit -s 8192``.
+    """
+
+    INTERPOLATION_POINTS = 200_000
+    DERIVATIVE_POINTS = 140_000
+    TIMESTEP_PARTICLES = 130_000
+    TRACING_PARTICLES = 100_000
+
+    @classmethod
+    def setUpClass(cls):
+        cls.n_metagrid_pts = 15
+        cls.bri, field, cls.nfp = get_field(
+            "examples/inputs/boozmn_aten_rescaled_low_res.nc",
+            cls.n_metagrid_pts,
+            True,
+        )
+        cls.field = CATAPULTField(
+            field,
+            ns=cls.n_metagrid_pts,
+            ntheta=cls.n_metagrid_pts,
+            nzeta=cls.n_metagrid_pts,
+            nfp=cls.nfp,
+        )
+        cls.VELOCITY = np.sqrt(2 * ENERGY / MASS)
+
+    @staticmethod
+    def sample_stz(n):
+        s = np.linspace(0.05, 0.95, n)
+        theta = np.linspace(0.0, 2 * np.pi, n, endpoint=False)
+        zeta = np.linspace(0.0, 2 * np.pi, n, endpoint=False)
+        return np.column_stack((s, theta, zeta))
+
+    @staticmethod
+    def sample_vpar(n, velocity):
+        return velocity * np.sin(np.linspace(0.0, 4 * np.pi, n))
+
+    def test_large_interpolation(self):
+        stz = self.sample_stz(self.INTERPOLATION_POINTS)
+        gpu = self.field.compute_gpu_interpolant(stz)
+        self.assertEqual(gpu.shape, (self.INTERPOLATION_POINTS, 6))
+        self.assertTrue(np.all(np.isfinite(gpu)))
+        self.assertTrue(np.all(gpu[:, 0] > 0))
+        subset = np.linspace(0, len(stz) - 1, 64, dtype=int)
+        cpu = self.field.compute_cpu_interpolant(stz[subset])
+        np.testing.assert_allclose(gpu[subset], cpu, rtol=1e-8, atol=1e-8)
+
+    def test_large_derivatives(self):
+        stz = self.sample_stz(self.DERIVATIVE_POINTS)
+        vpar = self.sample_vpar(self.DERIVATIVE_POINTS, self.VELOCITY)
+        gpu = self.field.compute_gpu_derivatives(stz, vpar, self.VELOCITY)
+        self.assertEqual(gpu.shape, (self.DERIVATIVE_POINTS, 4))
+        self.assertTrue(np.all(np.isfinite(gpu)))
+        subset = np.linspace(0, len(stz) - 1, 64, dtype=int)
+        cpu = self.field.compute_cpu_derivatives(
+            stz[subset], vpar[subset], self.VELOCITY
+        )
+        np.testing.assert_allclose(gpu[subset], cpu, rtol=1e-8, atol=1e-8)
+
+    def test_large_timestep(self):
+        stz = self.sample_stz(self.TIMESTEP_PARTICLES)
+        vpar = self.sample_vpar(self.TIMESTEP_PARTICLES, self.VELOCITY)
+        gpu = self.field.compute_gpu_timestep(
+            stz, vpar, self.VELOCITY, None, self.field.psi0
+        )
+        self.assertEqual(gpu.shape, (self.TIMESTEP_PARTICLES, 5))
+        self.assertTrue(np.all(np.isfinite(gpu)))
+        self.assertTrue(np.all(gpu[:, 0] > 0))
+        # Stay away from the s = 1 loss boundary so both tracers return a
+        # final state for the CPU comparison.
+        subset = np.linspace(
+            int(0.2 * len(stz)), int(0.8 * len(stz)) - 1, 32, dtype=int
+        )
+        cpu = self.field.compute_cpu_timesteps(
+            stz[subset], vpar[subset], self.VELOCITY, None, self.field.psi0
+        )
+        np.testing.assert_allclose(gpu[subset], cpu, rtol=1e-8, atol=1e-12)
+
+    def test_large_tracing(self):
+        n = self.TRACING_PARTICLES
+        stz = self.sample_stz(n)
+        xyz = np.column_stack(
+            (
+                stz[:, 0] * np.cos(stz[:, 1]),
+                stz[:, 0] * np.sin(stz[:, 1]),
+                stz[:, 2],
+            )
+        )
+        vpar = self.sample_vpar(n, self.VELOCITY)
+        tmax = 1e-8
+        out = firm3dpp.boozer_gpu_tracing(
+            quad_pts=self.field.quad_info,
+            srange=self.field.range0,
+            trange=self.field.range1,
+            zrange=self.field.range2,
+            stz_init=xyz,
+            m=MASS,
+            q=CHARGE,
+            vtotal=self.VELOCITY,
+            vtang=vpar,
+            tmax=np.full(n, tmax),
+            tol=1e-9,
+            psi0=self.field.psi0,
+            dt_in=-np.ones(n),
+            mu_in=-np.ones(n),
+            nparticles=n,
+            vacuum=True,
+        )
+        out = np.asarray(out)
+        self.assertEqual(out.shape, (n * 7,))
+        out = out.reshape((n, 7))
+        self.assertTrue(np.all(np.isfinite(out)))
+        # Every row was written, including the particles the persistent-thread
+        # kernel picks up after the first wave.
+        self.assertTrue(np.all(np.any(out != 0.0, axis=1)))
+        self.assertTrue(np.all(out[:, 0] >= tmax))
+        self.assertTrue(np.all(out[:, 5] > 0))
+        self.assertTrue(np.all(out[:, 6] >= 0))
+
+        subset = np.linspace(
+            int(0.2 * len(stz)), int(0.8 * len(stz)) - 1, 32, dtype=int
+        )
+        small = firm3dpp.boozer_gpu_tracing(
+            quad_pts=self.field.quad_info,
+            srange=self.field.range0,
+            trange=self.field.range1,
+            zrange=self.field.range2,
+            stz_init=xyz[subset],
+            m=MASS,
+            q=CHARGE,
+            vtotal=self.VELOCITY,
+            vtang=vpar[subset],
+            tmax=np.full(len(subset), tmax),
+            tol=1e-9,
+            psi0=self.field.psi0,
+            dt_in=-np.ones(len(subset)),
+            mu_in=-np.ones(len(subset)),
+            nparticles=len(subset),
+            vacuum=True,
+        )
+        np.testing.assert_allclose(
+            out[subset], np.asarray(small).reshape((-1, 7)), rtol=1e-12, atol=0
+        )
+
+        # Vacuum guiding-center motion conserves the magnetic moment and the
+        # total speed; |B| is evaluated at the final positions.
+        final = out[subset]
+        final_stz = np.column_stack(
+            (
+                np.hypot(final[:, 1], final[:, 2]),
+                np.arctan2(final[:, 2], final[:, 1]),
+                final[:, 3],
+            )
+        )
+        self.field.field.set_points(final_stz)
+        modB = self.field.field.modB()[:, 0]
+        speed_sq = final[:, 4] ** 2 + 2 * final[:, 6] * modB
+        np.testing.assert_allclose(
+            speed_sq, self.VELOCITY**2, rtol=1e-4, atol=1e-4 * self.VELOCITY**2
+        )
+
+    def test_large_tracing_single_precision(self):
+        n = 200_000
+        stz = self.sample_stz(n)
+        xyz = np.column_stack(
+            (
+                stz[:, 0] * np.cos(stz[:, 1]),
+                stz[:, 0] * np.sin(stz[:, 1]),
+                stz[:, 2],
+            )
+        ).astype(np.float32)
+        vpar = self.sample_vpar(n, self.VELOCITY).astype(np.float32)
+        quad_pts32 = self.field.quad_info.astype(np.float32)
+        dt_in = np.full(n, -1.0, dtype=np.float32)
+        mu_in = np.full(n, -1.0, dtype=np.float32)
+        tmax = 1e-8
+        out = firm3dpp.boozer_gpu_tracing(
+            quad_pts=quad_pts32,
+            srange=self.field.range0,
+            trange=self.field.range1,
+            zrange=self.field.range2,
+            stz_init=xyz,
+            m=MASS,
+            q=CHARGE,
+            vtotal=self.VELOCITY,
+            vtang=vpar,
+            tmax=np.full(n, tmax),
+            tol=1e-6,
+            psi0=self.field.psi0,
+            dt_in=dt_in,
+            mu_in=mu_in,
+            nparticles=n,
+            vacuum=True,
+        )
+        out = np.asarray(out, dtype=np.float32)
+        self.assertEqual(out.shape, (n * 7,))
+        out = out.reshape((n, 7))
+        self.assertTrue(np.all(np.isfinite(out)))
+        self.assertTrue(np.all(np.any(out != 0.0, axis=1)))
+        self.assertTrue(np.all(out[:, 0] >= tmax))
+        self.assertTrue(np.all(out[:, 5] > 0))
+        self.assertTrue(np.all(out[:, 6] >= 0))
+
+        subset = np.linspace(
+            int(0.2 * len(stz)), int(0.8 * len(stz)) - 1, 32, dtype=int
+        )
+        small = firm3dpp.boozer_gpu_tracing(
+            quad_pts=quad_pts32,
+            srange=self.field.range0,
+            trange=self.field.range1,
+            zrange=self.field.range2,
+            stz_init=np.ascontiguousarray(xyz[subset]),
+            m=MASS,
+            q=CHARGE,
+            vtotal=self.VELOCITY,
+            vtang=np.ascontiguousarray(vpar[subset]),
+            tmax=np.full(len(subset), tmax),
+            tol=1e-6,
+            psi0=self.field.psi0,
+            dt_in=np.ascontiguousarray(dt_in[subset]),
+            mu_in=np.ascontiguousarray(mu_in[subset]),
+            nparticles=len(subset),
+            vacuum=True,
+        )
+        np.testing.assert_allclose(
+            out[subset],
+            np.asarray(small, dtype=np.float32).reshape((-1, 7)),
+            rtol=1e-6,
+            atol=0,
+        )
+
+    def test_empty_batches_and_owned_outputs(self):
+        empty_stz = np.empty((0, 3), dtype=np.float64)
+        empty_1d = np.empty(0, dtype=np.float64)
+
+        interp_empty = firm3dpp.test_gpu_interpolation(
+            self.field.quad_info,
+            self.field.range0,
+            self.field.range1,
+            self.field.range2,
+            empty_stz,
+            "boozer_vacuum",
+            0,
+        )
+        self.assertEqual(len(interp_empty), 0)
+
+        with self.assertRaises(ValueError):
+            firm3dpp.test_gpu_interpolation(
+                self.field.quad_info,
+                self.field.range0,
+                self.field.range1,
+                self.field.range2,
+                empty_stz,
+                "invalid_rhs",
+                0,
+            )
+
+        deriv_empty = firm3dpp.test_derivatives_boozer(
+            self.field.quad_info,
+            self.field.range0,
+            self.field.range1,
+            self.field.range2,
+            empty_stz,
+            empty_1d,
+            self.VELOCITY,
+            MASS,
+            CHARGE,
+            self.field.psi0,
+            0,
+            vacuum=True,
+        )
+        self.assertEqual(len(deriv_empty), 0)
+
+        ts_empty = firm3dpp.test_timestep_boozer(
+            self.field.quad_info,
+            self.field.range0,
+            self.field.range1,
+            self.field.range2,
+            empty_stz,
+            MASS,
+            CHARGE,
+            self.VELOCITY,
+            empty_1d,
+            1e-8,
+            self.field.psi0,
+            0,
+            vacuum=True,
+        )
+        self.assertEqual(len(ts_empty), 0)
+
+        trace_empty = firm3dpp.boozer_gpu_tracing(
+            quad_pts=self.field.quad_info,
+            srange=self.field.range0,
+            trange=self.field.range1,
+            zrange=self.field.range2,
+            stz_init=empty_stz,
+            m=MASS,
+            q=CHARGE,
+            vtotal=self.VELOCITY,
+            vtang=empty_1d,
+            tmax=empty_1d,
+            tol=1e-6,
+            psi0=self.field.psi0,
+            dt_in=empty_1d,
+            mu_in=empty_1d,
+            nparticles=0,
+            vacuum=True,
+        )
+        self.assertEqual(len(trace_empty), 0)
+
+        stz_small = self.sample_stz(4)
+        vpar_small = self.sample_vpar(4, self.VELOCITY)
+        interp_out = firm3dpp.test_gpu_interpolation(
+            self.field.quad_info,
+            self.field.range0,
+            self.field.range1,
+            self.field.range2,
+            stz_small.copy(),
+            "boozer_vacuum",
+            len(stz_small),
+        )
+        self.assertEqual(interp_out.shape, (len(stz_small) * 6,))
+        self.assertTrue(interp_out.flags.owndata)
+        self.assertTrue(np.all(np.isfinite(interp_out)))
+
+        deriv_out = firm3dpp.test_derivatives_boozer(
+            self.field.quad_info,
+            self.field.range0,
+            self.field.range1,
+            self.field.range2,
+            stz_small.copy(),
+            vpar_small,
+            self.VELOCITY,
+            MASS,
+            CHARGE,
+            self.field.psi0,
+            len(stz_small),
+            vacuum=True,
+        )
+        self.assertEqual(deriv_out.shape, (len(stz_small) * 4,))
+        self.assertTrue(deriv_out.flags.owndata)
+        self.assertTrue(np.all(np.isfinite(deriv_out)))
+
+
 @unittest.skipUnless(HAS_SIMSOPT and HAS_CUDA, "simsopt or CUDA not available")
 class TestGPUTracingCartesian(unittest.TestCase):
     def setUp(self):
