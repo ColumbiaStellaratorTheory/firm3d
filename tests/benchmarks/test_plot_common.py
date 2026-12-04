@@ -153,6 +153,27 @@ class TestCombinedRuns(unittest.TestCase):
         self.assertEqual((cpu["wall_s"], cpu["runs"]), (1.0, 1))
         self.assertEqual((gpu["wall_s"], gpu["runs"]), (2.0, 2))
 
+    def test_repeats_within_a_run_are_timings_of_their_own(self) -> None:
+        busy = {"wall_s": 50.0, "others_cores": 2.0}
+        repeated = {
+            "wall_s": 2.0,  # the run's own median, superseded by the pooled one
+            "field_build_s": 7.0,
+            "repeats": [{"wall_s": 1.0}, {"wall_s": 2.0}, {"wall_s": 9.0}, busy],
+        }
+        runs = [
+            timed("a", "2026-11-01T10:00:00+00:00", 3.0, field_build_s=5.0),
+            timed("b", "2026-11-02T10:00:00+00:00", 0.0),
+        ]
+        leg = {"scaling": [repeated], "validation": {**repeated, "n_lost": 0}}
+        runs[1] = dataclasses.replace(runs[1], cpu=leg)
+        entry = pc.combined_run(runs).cpu["scaling"][0]
+        self.assertEqual(entry["wall_s"], 2.5)  # median of 1, 2, 3, 9
+        self.assertEqual((entry["timings"], entry["runs"]), (4, 2))
+        self.assertEqual(entry["wall_s_range"], (1.0, 9.0))
+        self.assertEqual(entry["field_build_s"], 7.0)  # median of 5, 7, 7, 7
+        self.assertNotIn("repeats", entry)
+        self.assertFalse(entry["flagged"])
+
     def test_traces_and_counts_come_from_the_latest_run(self) -> None:
         runs = [
             timed("old", "2026-11-01T10:00:00+00:00", 1.0),

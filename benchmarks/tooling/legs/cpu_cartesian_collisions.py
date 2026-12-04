@@ -107,7 +107,7 @@ def main(config_path: Path, out_path: Path) -> None:
         final[:, 4:6] = end[:, 4:6]
         return final
 
-    final = bcc.run_workloads(cfg, trace, sample, results, verbose)
+    final = bcc.run_workloads(cfg, trace, sample, results["backend"], results, verbose)
     if verbose:
         bc.write_results(out_path, results, final)
 

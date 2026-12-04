@@ -139,6 +139,7 @@ def main(config_path: Path, out_path: Path) -> None:
         cfg,
         tracer,
         lambda n: bc.sample_ensemble(field, n, cfg, species.velocity),
+        results["backend"],
         results,
         verbose=True,
     )

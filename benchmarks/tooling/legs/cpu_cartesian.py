@@ -91,6 +91,7 @@ def main(config_path: Path, out_path: Path) -> None:
         cfg,
         trace,
         lambda n: cart.sample(launch, n, seed, species.velocity),
+        results["backend"],
         results,
         verbose,
     )

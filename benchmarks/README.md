@@ -177,11 +177,18 @@ No GitHub account? Zip the run folders and send them to the maintainer.
   a minute) and the thermal state at its end. A timing is *busy* when
   other processes left its leg less than 90% of the cores it uses (the CPU
   leg's ranks; one for the GPU leg's host thread, whose GPU contention is
-  not measured), *warm* when the thermal state was not nominal. Each
-  timing on the pages is the **median over a machine's runs**, leaving out
-  busy and warm timings when the machine has others; a median of such
-  timings alone is marked † and drawn hollow. **Treat timing differences
-  under ~20% as noise** until a machine has repeat runs. Fanless machines
+  not measured), *warm* when the thermal state was not nominal. **Each
+  run times the GPU's ensembles and conservation cells, and the CPU's
+  ensembles of up to 1,000 particles, three times**, in rounds (every
+  ensemble once, then the repeats again in the same order) so that a
+  drift in the Mac's speed over a leg reaches every ensemble alike; the
+  CPU's larger ensembles are timed once, as repeating them would add
+  hours. Each timing on the pages is the **median over a machine's
+  runs and their repeats**, leaving out busy and warm timings when the
+  machine has others; a median of such timings alone is marked † and
+  drawn hollow. **Treat differences between single CPU timings of more
+  than 1,000 particles under ~20% as noise** until a machine has repeat
+  runs. Fanless machines
   (MacBook Air) throttle under sustained load; that is a property of the
   machine, not noise, which is why the chassis is in the label.
 - **The run-time sanity check catches broken installs, not subtle

@@ -76,7 +76,7 @@ def main(config_path: Path, out_path: Path) -> None:
     def sample(n: int) -> tuple[np.ndarray, np.ndarray]:
         return bc.sample_ensemble(field, n, cfg, species.velocity, comm=comm_world)
 
-    final = bcc.run_workloads(cfg, trace, sample, results, verbose)
+    final = bcc.run_workloads(cfg, trace, sample, results["backend"], results, verbose)
     if verbose:
         bc.write_results(out_path, results, final)
 

@@ -27,6 +27,7 @@ from matplotlib.lines import Line2D
 from matplotlib.typing import LineStyleType
 
 from tooling import machine as mach
+from tooling.common import CPU_REPEAT_MAX_PARTICLES, TIMING_REPEATS
 
 # dataviz reference palette (validated): slot 1 blue = CPU, slot 2 orange = GPU,
 # slot 3 aqua = a reference run's trace (the first three validate all-pairs)
@@ -61,12 +62,14 @@ TIMING_KEYS = ("wall_s", "field_build_s")
 # what every page says of its timings, below its summary table
 TIMING_NOTE = (
     "Timings are each machine's medians over its runs of this benchmark "
-    "(Runs). A timing taken while other processes left its leg less than "
+    f"(Runs), each of which times the GPU's ensembles {TIMING_REPEATS} times, "
+    f"and the CPU's of up to {CPU_REPEAT_MAX_PARTICLES:,} particles. "
+    "A timing taken while other processes left its leg less than "
     f"{FREE_SHARE:.0%} of the cores it uses (the CPU leg's ranks, one for "
     "the GPU leg's host thread), or while the Mac was warm, is left out of "
     "a median when the machine has a timing without either; "
     "† marks a median of such timings alone, drawn hollow in the plots, "
-    "where bars span a timing's runs. "
+    "where bars span a timing's repeats and runs. "
     "Repeats of the same CPU work on an M4 MacBook Pro in use varied by up "
     "to 20% (2026-12-03), so smaller differences between two timings are "
     "within the noise."
@@ -249,10 +252,13 @@ def combined_run(runs: list[Run]) -> Run:
 
     A timed entry is a dict holding a ``wall_s`` (a scaling ensemble, the
     validation ensemble, a conservation cell); runs of one workload hold the
-    same entries in the same places. Each gains ``runs`` (the timings its
-    medians are over), ``wall_s_range`` (their least and greatest wall
-    times) and ``flagged``: the medians are over the clean timings
-    (is_clean) when there are any, and over all, flagged, when none is.
+    same entries in the same places. An entry timed several times in a run
+    holds each timing under ``repeats`` (tooling.common.time_in_rounds), and
+    each counts as a timing of its own. Each entry gains ``timings`` (the
+    timings its medians are over), ``runs`` (the runs they come from),
+    ``wall_s_range`` (their least and greatest wall times) and ``flagged``:
+    the medians are over the clean timings (is_clean) when there are any,
+    and over all, flagged, when none is.
     """
     latest = runs[-1]
     cores = int(latest.record["machine"]["cpu_cores"])
@@ -288,15 +294,25 @@ def _combine_timed(
     entries: list[dict[str, Any]], cores: tuple[int, int]
 ) -> dict[str, Any]:
     """One timed entry of the runs, its timings the medians (combined_run)."""
-    clean = [e for e in entries if is_clean(e, *cores)]
-    used = clean or entries
-    combined = dict(entries[-1])
+    # (run, timing): a repeat carries its entry's untimed fields (field_build_s)
+    timings = [
+        (run, {**e, **t})
+        for run, e in enumerate(entries)
+        for t in e.get("repeats", [e])
+    ]
+    clean = [(run, t) for run, t in timings if is_clean(t, *cores)]
+    used = clean or timings
+    combined = {k: v for k, v in entries[-1].items() if k != "repeats"}
     for key in TIMING_KEYS:
         if key in combined:
-            combined[key] = statistics.median(e[key] for e in used)
-    walls = [e["wall_s"] for e in used]
-    combined.update(runs=len(used), wall_s_range=(min(walls), max(walls)))
-    combined["flagged"] = not clean
+            combined[key] = statistics.median(t[key] for _, t in used)
+    walls = [t["wall_s"] for _, t in used]
+    combined.update(
+        timings=len(used),
+        runs=len({run for run, _ in used}),
+        wall_s_range=(min(walls), max(walls)),
+        flagged=not clean,
+    )
     return combined
 
 
@@ -409,11 +425,11 @@ def mark_timings(
 ) -> None:
     """Over plotted points (x, y) whose ``timing_axis`` coordinate is the
     timing of combined entries (combined_run): each timing's range over its
-    runs where it has several, and a hollow marker where it is a median of
-    busy or warm timings alone (TIMING_NOTE)."""
+    timings where it has several, and a hollow marker where it is a median
+    of busy or warm timings alone (TIMING_NOTE)."""
     x, y = np.asarray(x), np.asarray(y)
     t = y if timing_axis == "y" else x
-    ranged = np.array([e.get("runs", 1) > 1 for e in entries], dtype=bool)
+    ranged = np.array([e.get("timings", 1) > 1 for e in entries], dtype=bool)
     if ranged.any():
         lo = np.array([e["wall_s_range"][0] for e in entries])[ranged]
         hi = np.array([e["wall_s_range"][1] for e in entries])[ranged]

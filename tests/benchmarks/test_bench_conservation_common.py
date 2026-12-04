@@ -1,9 +1,12 @@
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
+from unittest import mock
 
 import numpy as np
 
@@ -90,6 +93,49 @@ class TestPetaDrift(unittest.TestCase):
     def test_scale_needs_edge_flux(self) -> None:
         with self.assertRaisesRegex(ValueError, "psi0"):
             cc.peta_scale(field_with_psi0(None), 3.0)
+
+
+class TestTimeCells(unittest.TestCase):
+    """A resolution's cells, timed in rounds over the tolerances."""
+
+    CFG = {**CFG, "tolerances": [1e-6, 1e-8], "nparticles": 2}
+    CELL = {"resolution": 16, "field_build_s": 1.0}
+
+    def time_cells(self, backend: str, verbose: bool) -> tuple[list, np.ndarray]:
+        def record_cell(
+            field: object, res_tys: list[np.ndarray], cfg: dict, cell: dict
+        ) -> tuple[np.ndarray, dict]:
+            traced_at = float(res_tys[0][0])
+            return np.full(2, cell["tol"]), {**cell, "traced_at": traced_at}
+
+        tols: list[float] = []
+
+        def trace(tol: float) -> list[np.ndarray]:
+            tols.append(tol)
+            return [np.full(1, tol)]
+
+        with (
+            mock.patch.object(cc, "record_cell", record_cell),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            records, drift = cc.time_cells(
+                trace, field_with_psi0(1.0), self.CFG, self.CELL, backend, verbose
+            )
+        self.assertEqual(tols, [1e-6, 1e-8] * bc.repeats(backend, 2))
+        return records, drift
+
+    def test_cells_record_first_traces_with_their_repeats(self) -> None:
+        records, drift = self.time_cells("metal", verbose=True)
+        self.assertEqual([r["tol"] for r in records], [1e-6, 1e-8])
+        self.assertEqual([r["traced_at"] for r in records], [1e-6, 1e-8])
+        self.assertTrue(all(r["resolution"] == 16 for r in records))
+        self.assertEqual([len(r["repeats"]) for r in records], [bc.TIMING_REPEATS] * 2)
+        np.testing.assert_array_equal(drift, [[1e-6, 1e-6], [1e-8, 1e-8]])
+
+    def test_other_ranks_only_time(self) -> None:
+        records, drift = self.time_cells("cpu", verbose=False)
+        self.assertTrue(all(set(r) <= {"wall_s", "repeats"} for r in records))
+        np.testing.assert_array_equal(drift, 0.0)
 
 
 class TestSummarise(unittest.TestCase):

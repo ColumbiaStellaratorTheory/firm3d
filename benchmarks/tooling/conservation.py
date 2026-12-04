@@ -10,12 +10,20 @@ tolerances, and measure p_eta on that exact field, so the two backends are
 held to one yardstick.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from tooling.common import input_path, n_lost, particle, write_json
+from tooling.common import (
+    input_path,
+    n_lost,
+    particle,
+    repeats,
+    time_in_rounds,
+    write_json,
+)
 from firm3d.field.boozermagneticfield import BoozerSplineField
 from firm3d.field.tracing_helpers import (
     initialize_position_uniform_vol,
@@ -160,6 +168,60 @@ def peta_drift(
     return np.maximum.reduceat(change, starts) / scale
 
 
+def time_cells(
+    trace: Callable[[float], list[np.ndarray]],
+    field: BoozerSplineField,
+    cfg: dict[str, Any],
+    cell: dict[str, Any],
+    backend: str,
+    verbose: bool,
+) -> tuple[list[dict[str, Any]], np.ndarray]:
+    """One resolution's cells, a cell per tolerance, timed in rounds
+    (tooling.common.time_in_rounds).
+
+    Parameters
+    ----------
+    trace : Callable[[float], list[np.ndarray]]
+        Traces the markers at a tolerance, on this resolution's field.
+    field : BoozerSplineField
+        The exact field the traces are measured on.
+    cfg : dict[str, Any]
+        Parsed benchmark config.
+    cell : dict[str, Any]
+        ``resolution`` and ``field_build_s``, common to the cells.
+    backend : str
+        The leg's backend, "cpu" or "metal", which sets the repeats.
+    verbose : bool
+        Whether this is the rank that measures and files the cells (rank 0
+        of an MPI leg); the others only trace and time.
+
+    Returns
+    -------
+    tuple[list[dict[str, Any]], np.ndarray]
+        The cells' records (record_cell, with their timing fields), and
+        (len(tolerances), nparticles) per-marker drifts; on the other
+        ranks, records of timings only and zero drifts.
+    """
+    tols = [float(t) for t in cfg["tolerances"]]
+    n = int(cfg["nparticles"])
+    drift = np.zeros((len(tols), n))
+
+    def record(j: int, res_tys: list[np.ndarray]) -> dict[str, Any]:
+        if not verbose:
+            return {}
+        drift[j], rec = record_cell(field, res_tys, cfg, {**cell, "tol": tols[j]})
+        return rec
+
+    records = time_in_rounds(
+        [f"res {cell['resolution']}, tol {t:g}" for t in tols],
+        [repeats(backend, n)] * len(tols),
+        lambda j: trace(tols[j]),
+        record,
+        verbose,
+    )
+    return records, drift
+
+
 def record_cell(
     field: BoozerSplineField,
     res_tys: list[np.ndarray],
@@ -177,8 +239,8 @@ def record_cell(
     cfg : dict[str, Any]
         Parsed benchmark config.
     cell : dict[str, Any]
-        ``resolution``, ``tol``, ``field_build_s`` and ``wall_s``, to which
-        the record adds ``n_lost`` and the ``drift`` summary.
+        ``resolution``, ``tol`` and ``field_build_s``, to which the record
+        adds ``n_lost`` and the ``drift`` summary.
 
     Returns
     -------
@@ -194,7 +256,7 @@ def record_cell(
     }
     print(
         f"res {record['resolution']}, tol {record['tol']:g}: "
-        f"{record['wall_s']:.2f} s wall, median drift {record['drift']['p50']:.2e}",
+        f"median drift {record['drift']['p50']:.2e}",
         flush=True,
     )
     return drift, record
