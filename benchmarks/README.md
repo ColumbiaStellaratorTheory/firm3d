@@ -33,6 +33,9 @@ drift of a conserved momentum, normalised as on the
 [conservation page](suite/conservation-qh/README.md); "with builds" charges each
 backend's one-off field build to a single trace, the worst case. For the
 collisional benchmarks, it is the paired shift in mean speed at tmax.
+"1 CPU timing" marks a speedup whose CPU time was measured once: each run
+times the CPU's large ensembles once, and single CPU timings varied by up
+to 20% between repeats, so a further run on that Mac firms it up.
 
 ## Benchmarks
 

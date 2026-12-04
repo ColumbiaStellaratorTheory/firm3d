@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 
 from tooling.plotting import conservation as pcons
-from tooling.plotting.common import Run
+from tooling.plotting.common import ONE_CPU_TIMING, Run
 
 
 def cell(res: int, tol: float, wall: float, drift: float, build: float = 1.0) -> dict:
@@ -87,6 +87,24 @@ class TestCpuRanks(unittest.TestCase):
         ]
         self.assertNotIn("CPU on", speedups[0])
         self.assertTrue(speedups[1].endswith("CPU on 5 of 8 cores, memory-capped"))
+
+
+class TestSingleCpuTiming(unittest.TestCase):
+    """A speedup resting on one CPU timing says so; repeats or runs lift it."""
+
+    def speedup(self, cpu_cell: dict) -> str:
+        gpu = [cell(32, 1e-8, 0.8, 2e-6)]
+        cmp = pcons.at_gpu_best(conservation_run([cpu_cell], gpu))
+        return pcons.glance_cells(cmp, "10")[0]
+
+    def test_one_timing_is_named(self) -> None:
+        self.assertIn(ONE_CPU_TIMING, self.speedup(cell(16, 1e-8, 3.0, 1e-6)))
+
+    def test_several_timings_are_not(self) -> None:
+        combined = {**cell(16, 1e-8, 3.0, 1e-6), "timings": 2}
+        repeated = {**cell(16, 1e-8, 3.0, 1e-6), "repeats": [{}, {}, {}]}
+        self.assertNotIn(ONE_CPU_TIMING, self.speedup(combined))
+        self.assertNotIn(ONE_CPU_TIMING, self.speedup(repeated))
 
 
 class TestFormatting(unittest.TestCase):

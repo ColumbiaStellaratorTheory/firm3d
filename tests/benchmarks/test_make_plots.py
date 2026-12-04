@@ -12,7 +12,7 @@ from tooling import common as bc
 from tooling import fingerprints as fp
 from tooling import kinds
 import make_plots as mp
-from tooling.plotting.common import TIMING_NOTE, Headline
+from tooling.plotting.common import ONE_CPU_TIMING, TIMING_NOTE, Headline
 from tests.benchmarks.support import (
     LOSS_CONFIG,
     N,
@@ -409,6 +409,26 @@ class TestRepeatedRuns(unittest.TestCase):
         self.assertIn("160.0 s / 20.0 s", row)  # the busy run left out
         self.assertIn(TIMING_NOTE, page)
         self.assertIn("3 runs", glance)
+
+    def test_a_single_cpu_timing_is_named_in_the_glance_table(self) -> None:
+        def glance_after(runs: int) -> str:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for i in range(runs):
+                    write_loss_run(
+                        root / "results" / "loss-bench",
+                        f"run{i}",
+                        created=f"2026-11-0{i + 1}T10:00:00+00:00",
+                    )
+                suite_file(root, "loss-bench", "README.md").write_text(
+                    marker_page("summary", "physics")
+                )
+                (root / "README.md").write_text(marker_page("at-a-glance"))
+                run_make_plots(root)
+                return (root / "README.md").read_text()
+
+        self.assertIn(ONE_CPU_TIMING, glance_after(1))
+        self.assertNotIn(ONE_CPU_TIMING, glance_after(2))
 
 
 class TestTwoLossBenchmarks(unittest.TestCase):

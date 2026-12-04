@@ -45,6 +45,7 @@ from tooling.analysis import physics_check as phys
 from tooling.analysis import reference_runs as refs
 from tooling.plotting import conservation as plots_conservation
 from tooling.plotting.common import (
+    ONE_CPU_TIMING,
     ALPHA,
     C_CPU,
     C_GPU,
@@ -67,6 +68,7 @@ from tooling.plotting.common import (
     mark_timings,
     style_axis,
     timing_cell,
+    timings,
     warn,
 )
 
@@ -379,10 +381,13 @@ def loss_glance_cells(
 
 def validation_speedup(s: Series) -> str:
     """A machine's validation-ensemble speedup, naming the ensemble and,
-    when the machine has several runs, how many its medians are over; †
+    when the machine has several runs, how many its medians are over, and
+    when its CPU time is a single timing, that it is (ONE_CPU_TIMING); †
     when a timing in it is a median of busy or warm timings alone."""
     v_cpu, v_gpu = s.run.cpu["validation"], s.run.metal["validation"]
     runs = f", {s.runs} runs" if s.runs > 1 else ""
+    if timings(v_cpu) == 1:
+        runs += f", {ONE_CPU_TIMING}"
     flagged = "†" if v_cpu.get("flagged") or v_gpu.get("flagged") else ""
     return (
         f"{v_cpu['wall_s'] / v_gpu['wall_s']:.1f}×{flagged} "

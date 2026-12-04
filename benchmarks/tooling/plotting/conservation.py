@@ -25,6 +25,7 @@ import numpy as np
 from tooling import conservation as cc
 from tooling.analysis import physics_check as phys
 from tooling.plotting.common import (
+    ONE_CPU_TIMING,
     ALPHA,
     C_CPU,
     C_GPU,
@@ -41,6 +42,7 @@ from tooling.plotting.common import (
     mark_timings,
     style_axis,
     timing_cell,
+    timings,
 )
 
 BACKENDS = (("cpu", C_CPU, "o"), ("metal", C_GPU, "s"))  # leg, colour, marker
@@ -109,8 +111,9 @@ def glance_cells(cmp: AtGpuBest, ranks: str) -> tuple[str, str]:
 
     The speedup is at the GPU's best accuracy, also with each backend's
     field build charged to one trace; "—" when the CPU never reaches that
-    accuracy. A speedup against a memory-capped CPU leg (see cpu_ranks) says
-    so, since fewer CPU ranks flatter the GPU. The physics is each backend's
+    accuracy. A speedup whose CPU time is a single timing says so
+    (ONE_CPU_TIMING), and one against a memory-capped CPU leg (see
+    cpu_ranks) too, since fewer CPU ranks flatter the GPU. The physics is each backend's
     best median drift.
     """
     if cmp.speedup is None or cmp.speedup_with_builds is None:
@@ -120,6 +123,8 @@ def glance_cells(cmp: AtGpuBest, ranks: str) -> tuple[str, str]:
             f"{cmp.speedup:.1f}× at the GPU's best "
             f"({cmp.speedup_with_builds:.1f}× with builds)"
         )
+        if cmp.cpu is not None and timings(cmp.cpu) == 1:
+            speedup += f", {ONE_CPU_TIMING}"
         if ranks.endswith("memory-capped"):
             speedup += f", CPU on {ranks}"
     physics = (
