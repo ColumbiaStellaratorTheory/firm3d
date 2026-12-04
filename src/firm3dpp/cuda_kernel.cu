@@ -292,6 +292,25 @@ __device__ void rhs_GC_CartesianVacuum(T* __restrict__ derivs, const T* __restri
 
 }
 
+template<typename T, RHS id>
+__host__ __device__ void gc_boozer_vacuum_xdot(T modB, T dmodBds, T dmodBdtheta, T dmodBdzeta, T G, T iota, 
+                                                T mu, T x1, T x2, T v_par,
+                                                T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot){
+    T inv_s = rhypot(x1, x2);
+
+    T modB_inv_G = modB / G;
+
+    T fak1 = T(mass_d)*(v_par*v_par/modB + mu) * T(inv_psi0_charge_d);
+    T sdot = -dmodBdtheta*fak1;
+    T zetadot = v_par*modB_inv_G;
+    T tdot = dmodBds*fak1 + iota*zetadot;
+
+    x1_dot[0] = sdot*x1*inv_s - x2*tdot;
+    x2_dot[0] = sdot*x2*inv_s + x1*tdot;
+    zeta_dot[0] = zetadot;
+    v_par_dot[0] = -(iota*dmodBdtheta + dmodBdzeta)*mu*modB_inv_G;
+}
+
 
 // calc_derivs implementation for guiding center boozer vacuum tracing
 template <typename T, RHS id, bool coll>
@@ -312,22 +331,12 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
     T iota = block_interpolants[5*PARTICLES_PER_BLOCK];
     T mu_val = mu[0];
 
-    T modB_inv_G = modB / G;
-
     T sign = symmetry_exploited[0] ? (T)-1.0 : (T)1.0;
     dmodBdtheta *= sign;
     dmodBdzeta *= sign;
 
-
-    T fak1 = T(mass_d)*(v_par*v_par/modB + mu_val) * T(inv_psi0_charge_d);
-    T sdot = -dmodBdtheta*fak1;
-    T zetadot = v_par*modB_inv_G;
-    T tdot = dmodBds*fak1 + iota*zetadot;
-
-    derivs[0*PARTICLES_PER_BLOCK] = sdot*x1*inv_s - x2*tdot;
-    derivs[1*PARTICLES_PER_BLOCK] = sdot*x2*inv_s + x1*tdot;
-    derivs[2*PARTICLES_PER_BLOCK] = zetadot;
-    derivs[3*PARTICLES_PER_BLOCK] = -(iota*dmodBdtheta + dmodBdzeta)*mu_val*modB_inv_G;
+    gc_boozer_vacuum_xdot<T, id>(modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota, mu_val, x1, x2, v_par,
+        &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK], &derivs[3*PARTICLES_PER_BLOCK]);
 
     // if collisions are turned on, write out the magnetic field magnitude
     if constexpr (coll){
