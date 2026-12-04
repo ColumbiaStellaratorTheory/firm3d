@@ -370,7 +370,7 @@ class TestRunLossWorkloads(unittest.TestCase):
         results: dict = {}
         with contextlib.redirect_stdout(io.StringIO()):
             final = bc.run_loss_workloads(
-                self.CFG, self.trace, self.sample, results, True
+                self.CFG, self.trace, self.sample, "cpu", results, True
             )
         self.assertEqual([r["nparticles"] for r in results["scaling"]], [4, 8])
         self.assertEqual([r["n_lost"] for r in results["scaling"]], [1, 1])
@@ -380,6 +380,89 @@ class TestRunLossWorkloads(unittest.TestCase):
         # survivors' float32 end times snapped onto tmax
         self.assertEqual(final.shape, (10, 5))
         np.testing.assert_array_equal(final[1:, 0], 1e-3)
+
+
+class TestTimingRepeats(unittest.TestCase):
+    """Legs time ensembles several times, in rounds, keeping first results."""
+
+    def test_metal_repeats_every_ensemble_and_the_cpu_small_ones(self) -> None:
+        limit = bc.CPU_REPEAT_MAX_PARTICLES
+        self.assertEqual(bc.repeats("metal", 10 * limit), bc.TIMING_REPEATS)
+        self.assertEqual(bc.repeats("cpu", limit), bc.TIMING_REPEATS)
+        self.assertEqual(bc.repeats("cpu", limit + 1), 1)
+        self.assertGreater(bc.TIMING_REPEATS, 1)
+
+    def test_rounds_alternate_and_keep_first_results(self) -> None:
+        calls: list[int] = []
+        recorded: list[tuple[int, int]] = []
+
+        def trace(i: int) -> int:
+            calls.append(i)
+            return len(calls)  # which call this was
+
+        def record(i: int, result: int) -> dict:
+            recorded.append((i, result))
+            return {"workload": i}
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            entries = bc.time_in_rounds(["a", "b", "c"], [3, 1, 2], trace, record, True)
+        self.assertEqual(calls, [0, 1, 2, 0, 2, 0])
+        self.assertEqual(recorded, [(0, 1), (1, 2), (2, 3)])
+        self.assertEqual([e["workload"] for e in entries], [0, 1, 2])
+        self.assertEqual([len(e.get("repeats", [e])) for e in entries], [3, 1, 2])
+        once = entries[1]
+        self.assertIn("others_cores", once)  # its one timing, conditions and all
+        for e in (entries[0], entries[2]):
+            walls = [t["wall_s"] for t in e["repeats"]]
+            self.assertEqual(e["wall_s"], float(np.median(walls)))
+            self.assertTrue(all("others_cores" in t for t in e["repeats"]))
+
+    def test_every_trace_gets_a_fresh_ensemble(self) -> None:
+        seen: list[float] = []
+
+        def trace(points: np.ndarray, vpar: np.ndarray, tmax: float) -> list:
+            seen.append(float(points[0, 0]))
+            points[:] = -1.0  # a tracer may modify its inputs
+            return TestRunLossWorkloads.trace(points, vpar, tmax)
+
+        results: dict = {}
+        with contextlib.redirect_stdout(io.StringIO()):
+            bc.run_loss_workloads(
+                TestRunLossWorkloads.CFG,
+                trace,
+                TestRunLossWorkloads.sample,
+                "metal",
+                results,
+                True,
+            )
+        self.assertEqual(len(seen), 3 * bc.TIMING_REPEATS)
+        self.assertEqual(set(seen), {0.5})
+
+    def test_loss_legs_file_repeats_by_backend(self) -> None:
+        limit = bc.CPU_REPEAT_MAX_PARTICLES
+        cfg = {
+            **TestRunLossWorkloads.CFG,
+            "scaling_nparticles": [limit, limit + 1],
+            "validation": {"nparticles": 4, "tmax_s": 1e-3, "tmin_s": 1e-6},
+        }
+
+        def counts(backend: str) -> list[int]:
+            results: dict = {}
+            with contextlib.redirect_stdout(io.StringIO()):
+                bc.run_loss_workloads(
+                    cfg,
+                    TestRunLossWorkloads.trace,
+                    TestRunLossWorkloads.sample,
+                    backend,
+                    results,
+                    True,
+                )
+            entries = [*results["scaling"], results["validation"]]
+            return [len(e.get("repeats", [e])) for e in entries]
+
+        r = bc.TIMING_REPEATS
+        self.assertEqual(counts("metal"), [r, r, r])
+        self.assertEqual(counts("cpu"), [r, 1, r])
 
 
 class TestTrajectorySaving(unittest.TestCase):
@@ -401,6 +484,7 @@ class TestTrajectorySaving(unittest.TestCase):
                     cfg,
                     TestRunLossWorkloads.trace,
                     TestRunLossWorkloads.sample,
+                    "cpu",
                     results,
                     True,
                 )

@@ -16,6 +16,7 @@ mpiexec -n 10 -x VECLIB_MAXIMUM_THREADS=1 -x OMP_NUM_THREADS=1 \
 
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +24,6 @@ from mpi4py import MPI  # noqa: F401  (must precede firm3d modules)
 
 from tooling import common as bc
 from tooling import conservation as cc
-from tooling import machine as mach
 from firm3d.field.boozermagneticfield import InterpolatedBoozerField
 from firm3d.field.tracing import (
     MaxToroidalFluxStoppingCriterion,
@@ -94,7 +94,6 @@ def main(config_path: Path, out_path: Path) -> None:
 
     cells = []
     drift = np.zeros((len(resolutions), len(tols), n))
-    job = bc.stopwatch_job(verbose)
     for i, res in enumerate(resolutions):
         if comm_world is not None:  # None when run without MPI
             comm_world.Barrier()
@@ -110,18 +109,15 @@ def main(config_path: Path, out_path: Path) -> None:
             comm=comm_world,
         )
         build_s = time.time() - t0
-        for j, tol in enumerate(tols):
-            if comm_world is not None:  # rank 0's drift evaluation must not be timed
-                comm_world.Barrier()
-            with mach.Stopwatch(job) as clock:
-                res_tys = trace(field, points, vpar, tmax, dt_save, tol, species)
-            if not verbose:
-                continue
-            cell = {"resolution": res, "tol": tol, "field_build_s": build_s}
-            drift[i, j], record = cc.record_cell(
-                spline, res_tys, cfg, {**cell, **clock.timing}
-            )
-            cells.append(record)
+        records, drift[i] = cc.time_cells(
+            partial(trace, field, points, vpar, tmax, dt_save, species=species),
+            spline,
+            cfg,
+            {"resolution": res, "field_build_s": build_s},
+            results["backend"],
+            verbose,
+        )
+        cells += records
         del field  # never hold two resolutions' interpolants at once
     results["cells"] = cells
     if verbose:

@@ -7,6 +7,7 @@ in the same field, and the loss legs' workload driver and results files.
 
 import json
 import math
+import statistics
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,7 +87,7 @@ def particle(cfg: dict[str, Any]) -> Particle:
 # run's results or timings: the Metal kernel or wrapper (beyond comments),
 # the CPU or GPU tracers, the leg scripts' timed regions. Changes to a
 # benchmark's config need no bump: the config's fingerprint retires its runs.
-SUITE_VERSION = 2
+SUITE_VERSION = 3
 
 # the repository, the benchmarks folder, and its suite: one folder per
 # benchmark, holding its config.yaml, its page (README.md) and its plots/
@@ -196,6 +197,13 @@ def gpu_table_source(
 # compiles the Metal pipelines before anything is timed
 WARMUP_PARTICLES = 8
 WARMUP_TMAX_S = 1e-7
+
+# Each leg times an ensemble TIMING_REPEATS times (time_in_rounds): the Metal
+# legs every ensemble, the CPU legs those of up to CPU_REPEAT_MAX_PARTICLES
+# particles. Repeating the CPU's larger ones would add hours to a run; they
+# gain repeats from repeat runs, which make_plots.py combines.
+TIMING_REPEATS = 3
+CPU_REPEAT_MAX_PARTICLES = 1000
 
 
 def build_field(
@@ -771,18 +779,147 @@ def stopwatch_job(verbose: bool) -> set[int] | None:
     return job if verbose else None
 
 
+def repeats(backend: str, nparticles: int) -> int:
+    """How many times a leg of backend ("cpu" or "metal") times an ensemble
+    of nparticles (TIMING_REPEATS)."""
+    if backend == "metal" or nparticles <= CPU_REPEAT_MAX_PARTICLES:
+        return TIMING_REPEATS
+    return 1
+
+
+def time_in_rounds(
+    labels: list[str],
+    counts: list[int],
+    trace: Callable[[int], Any],
+    record: Callable[[int, Any], dict[str, Any]],
+    verbose: bool,
+) -> list[dict[str, Any]]:
+    """Time trace(i) counts[i] times for each workload i, in rounds.
+
+    Each round times every workload with repeats left, in order, so that a
+    drift in the Mac's speed over the leg (heat, other work) reaches each
+    workload alike rather than whichever was timed last. Only a workload's
+    first result is kept: record(i, result) turns it into the workload's
+    fields, outside the timing; the repeats' results are dropped.
+
+    Parameters
+    ----------
+    labels : list[str]
+        Each workload's name in the progress printed (``verbose``).
+    counts : list[int]
+        How many times to time each workload (repeats).
+    trace : Callable[[int], Any]
+        Traces workload i, leaving everything it reads unchanged.
+    record : Callable[[int, Any], dict[str, Any]]
+        Workload i's fields from its first result.
+    verbose : bool
+        Print progress (rank 0 of an MPI leg), which also files the
+        timings' conditions (stopwatch_job).
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Each workload's fields, with its timing fields (timed_fields).
+        Collective over the MPI ranks.
+    """
+    job = stopwatch_job(verbose)
+    fields: list[dict[str, Any]] = [{} for _ in counts]
+    timings: list[list[dict[str, Any]]] = [[] for _ in counts]
+    for round_ in range(max(counts, default=0)):
+        for i, count in enumerate(counts):
+            if round_ >= count:
+                continue
+            if comm_world is not None:  # rank 0's record must not be timed
+                comm_world.Barrier()
+            with mach.Stopwatch(job) as clock:
+                result = trace(i)
+            timings[i].append(clock.timing)
+            if verbose:
+                print(
+                    f"{labels[i]}: {clock.wall_s:.2f} s wall "
+                    f"(timing {round_ + 1} of {count})",
+                    flush=True,
+                )
+            if round_ == 0:
+                fields[i] = record(i, result)
+            del result  # never hold a repeat's traces beside the next
+    return [{**f, **timed_fields(t)} for f, t in zip(fields, timings, strict=True)]
+
+
+def timed_fields(timings: list[dict[str, Any]]) -> dict[str, Any]:
+    """A workload's timing fields from its Stopwatch timings: the one, or the
+    median wall time with every timing, conditions and all, under
+    ``repeats``."""
+    if len(timings) == 1:
+        return timings[0]
+    return {
+        "wall_s": statistics.median(t["wall_s"] for t in timings),
+        "repeats": timings,
+    }
+
+
+def trace_workloads(
+    cfg: dict[str, Any],
+    trace: Callable[[np.ndarray, np.ndarray, float], Any],
+    sample: Sampler,
+    backend: str,
+    verbose: bool,
+    record: Callable[[Any, int, float, bool], dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Time a benchmark's scaling ensembles and its validation ensemble, in
+    rounds (time_in_rounds, repeats).
+
+    Every trace gets fresh copies of its ensemble, as a tracer may modify
+    its inputs. record(result, nparticles, tmax, validation) gives an
+    ensemble's fields from its first trace.
+
+    Returns
+    -------
+    tuple[list[dict[str, Any]], dict[str, Any]]
+        The scaling ensembles' entries and the validation ensemble's, each
+        with ``nparticles``, ``tmax_s`` and its timing fields.
+    """
+    tmax = float(cfg["tracing"]["tmax_s"])
+    val = cfg["validation"]
+    workloads = [(int(n), tmax) for n in cfg["scaling_nparticles"]]
+    workloads.append((int(val["nparticles"]), float(val["tmax_s"])))
+    ensembles = [sample(n) for n, _ in workloads]
+    last = len(workloads) - 1
+    labels = [f"n={n}" for n, _ in workloads[:last]]
+    labels.append(f"validation n={workloads[last][0]}, tmax={workloads[last][1]:g}")
+
+    def trace_one(i: int) -> Any:
+        points, vpar = ensembles[i]
+        return trace(points.copy(), vpar.copy(), workloads[i][1])
+
+    def record_one(i: int, result: Any) -> dict[str, Any]:
+        n, t = workloads[i]
+        return {"nparticles": n, "tmax_s": t, **record(result, n, t, i == last)}
+
+    entries = time_in_rounds(
+        labels,
+        [repeats(backend, n) for n, _ in workloads],
+        trace_one,
+        record_one,
+        verbose,
+    )
+    return entries[:last], entries[last]
+
+
 def run_loss_workloads(
     cfg: dict[str, Any],
     trace: LossTracer,
     sample: Sampler,
+    backend: str,
     results: dict[str, Any],
     verbose: bool,
 ) -> np.ndarray:
     """Trace a loss benchmark's scaling and validation ensembles.
 
-    Both loss legs trace the same ensembles in the same order: the scaling
-    ensembles, timed, then the validation ensemble, whose loss-fraction curve
-    and final states are filed. Only the tracer differs between the legs.
+    Both loss legs trace the same ensembles in the same order
+    (trace_workloads): the scaling ensembles, timed, then the validation
+    ensemble, whose loss-fraction curve and final states are filed, and
+    then the repeats. Only the tracer differs between the legs.
 
     Parameters
     ----------
@@ -792,6 +929,8 @@ def run_loss_workloads(
         The leg's tracer.
     sample : Sampler
         The benchmark's ensembles.
+    backend : str
+        The leg's backend, "cpu" or "metal", which sets the repeats.
     results : dict[str, Any]
         Gains ``scaling`` (wall time and losses per ensemble) and
         ``validation`` (wall time, losses, and the loss-fraction curve).
@@ -804,49 +943,33 @@ def run_loss_workloads(
         (nparticles, ncols) final rows of the validation ensemble's
         trajectories, survivors' times snapped onto tmax.
     """
-    tmax = float(cfg["tracing"]["tmax_s"])
-    job = stopwatch_job(verbose)
-    scaling = []
-    for n in cfg["scaling_nparticles"]:
-        points, vpar = sample(int(n))
-        with mach.Stopwatch(job) as clock:
-            res_tys = trace(points, vpar, tmax)
-        snap_survivor_times_inplace(res_tys, tmax)
-        lost = n_lost(res_tys, tmax)
-        scaling.append(
-            {"nparticles": int(n), "tmax_s": tmax, **clock.timing, "n_lost": lost}
-        )
-        if verbose:
-            print(f"n={n}: {clock.wall_s:.2f} s wall, {lost} lost", flush=True)
-    results["scaling"] = scaling
+    final: list[np.ndarray] = []
 
-    val = cfg["validation"]
-    n_val, tmax_val = int(val["nparticles"]), float(val["tmax_s"])
-    points, vpar = sample(n_val)
-    with mach.Stopwatch(job) as clock:
-        res_tys = trace(points, vpar, tmax_val)
-    wall = clock.wall_s
-    snap_survivor_times_inplace(res_tys, tmax_val)
-    times, loss_frac = compute_loss_fraction(
-        res_tys, tmin=float(val["tmin_s"]), tmax=tmax_val
-    )
-    results["validation"] = {
-        "nparticles": n_val,
-        "tmax_s": tmax_val,
-        **clock.timing,
-        "n_lost": n_lost(res_tys, tmax_val),
-        "loss_times_s": times.tolist(),
-        "loss_fraction": loss_frac.tolist(),
-    }
-    if not save_options(cfg)["forget_exact_path"]:  # trajectories were saved
-        results["validation"]["saved_rows"] = int(sum(len(ty) for ty in res_tys))
-    if verbose:
-        print(
-            f"validation n={n_val}, tmax={tmax_val:g}: {wall:.2f} s wall, "
-            f"final loss fraction {loss_frac[-1]:.4f}",
-            flush=True,
+    def record(
+        res_tys: list[np.ndarray], n: int, tmax: float, validation: bool
+    ) -> dict[str, Any]:
+        snap_survivor_times_inplace(res_tys, tmax)
+        fields: dict[str, Any] = {"n_lost": n_lost(res_tys, tmax)}
+        if verbose:
+            name = f"validation n={n}" if validation else f"n={n}"
+            print(f"{name}: {fields['n_lost']} lost", flush=True)
+        if not validation:
+            return fields
+        times, loss_frac = compute_loss_fraction(
+            res_tys, tmin=float(cfg["validation"]["tmin_s"]), tmax=tmax
         )
-    return np.array([ty[-1, :] for ty in res_tys])
+        fields.update(loss_times_s=times.tolist(), loss_fraction=loss_frac.tolist())
+        if not save_options(cfg)["forget_exact_path"]:  # trajectories were saved
+            fields["saved_rows"] = int(sum(len(ty) for ty in res_tys))
+        final.append(np.array([ty[-1, :] for ty in res_tys]))
+        if verbose:
+            print(f"final loss fraction {loss_frac[-1]:.4f}", flush=True)
+        return fields
+
+    results["scaling"], results["validation"] = trace_workloads(
+        cfg, trace, sample, backend, verbose, record
+    )
+    return final[0]
 
 
 def final_states_path(results_path: Path) -> Path:

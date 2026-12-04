@@ -77,7 +77,9 @@ def main(config_path: Path, out_path: Path) -> None:
     pts, vp = sample(bc.WARMUP_PARTICLES)
     trace(pts, vp, bc.WARMUP_TMAX_S)
 
-    final = bc.run_loss_workloads(cfg, trace, sample, results, verbose=True)
+    final = bc.run_loss_workloads(
+        cfg, trace, sample, results["backend"], results, verbose=True
+    )
     bc.write_results(out_path, results, final)
 
 
