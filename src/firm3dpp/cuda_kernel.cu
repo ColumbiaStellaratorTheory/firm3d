@@ -803,6 +803,9 @@ __device__ void rhs_FO_Cartesian(T* __restrict__ derivs, const T* __restrict__ x
     T B_phi = block_interpolants[1*PARTICLES_PER_BLOCK];
     T B_z = block_interpolants[2*PARTICLES_PER_BLOCK];
 
+    T sign = symmetry_exploited[0] ? (T)-1.0 : (T)1.0;
+    B_r *= sign;
+
     fo_cartesian_xdot<T>(x1, x2, x3, v1, v2, v3, B_r, B_phi, B_z,
         &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK],
         &derivs[3*PARTICLES_PER_BLOCK], &derivs[4*PARTICLES_PER_BLOCK], &derivs[5*PARTICLES_PER_BLOCK]);
