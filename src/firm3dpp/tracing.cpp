@@ -1,4 +1,5 @@
 #include "tracing_helpers.h"
+#include "tracing_rhs.h"
 #include "boozermagneticfield.h"
 #include "shearalfvenwave.h"
 #include "tracing.h"
@@ -81,10 +82,10 @@ class GuidingCenterVacuumBoozerRHS : public BaseRHS {
             double v_perp2 = 2*mu*modB;
             double fak1 = m*v_par*v_par/modB + m*mu;
 
-            stzvdot[0] = -dmodBdtheta*fak1/(q*psi0);
-            stzvdot[1] =  dmodBds*fak1/(q*psi0) + iota*v_par*modB/G;
-            stzvdot[2] = v_par*modB/G;
-            stzvdot[3] = -(iota*dmodBdtheta + dmodBdzeta)*mu*modB/G;
+            gc_boozer_vacuum_xdot(modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota,
+                mu, v_par,
+                &stzvdot[0], &stzvdot[1], &stzvdot[2], &stzvdot[3],
+                m, 1.0 / (q*psi0));
 
             stzvtdot_to_ydot(stzvdot, stzv, dydt, axis, vnorm, tnorm);
         }
