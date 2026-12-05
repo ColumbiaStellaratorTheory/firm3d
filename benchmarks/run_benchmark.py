@@ -2,9 +2,9 @@
 
 The one command contributors run. It checks the machine is fit to benchmark,
 traces the benchmark's workloads with the MPI CPU tracer (one rank per
-physical core, capped by the memory the config says a rank needs; with too
-little memory free for half the cores, it skips the benchmark and asks to
-close apps),
+physical core, fewer on a Mac whose memory cannot hold the ranks the config
+says it needs; when the memory free cannot hold them, it skips the
+benchmark and asks to close apps),
 pauses so the machine cools, traces them again with the Metal GPU tracer, and
 files everything in a new folder results/<benchmark>/<run-id>/:
 
@@ -56,8 +56,8 @@ COOLDOWN_S = 60
 # Memory left to macOS and other apps when the CPU leg's ranks are capped by
 # the config's per-rank need [GB]
 MEMORY_RESERVE_GB = 4.0
-# Memory kept back from what macOS reports free as the CPU leg starts [GB]:
-# the free share moves while a leg runs (other apps, the file cache)
+# Memory a CPU leg needs free as it starts beyond its ranks' need [GB]: the
+# free share moves while a leg runs (other apps, the file cache)
 FREE_MEMORY_MARGIN_GB = 1.0
 # A Python process can die at random, mostly at exit, in the memory
 # allocator of macOS 26 and later, on an assertion of its deferred-reclaim
@@ -90,14 +90,15 @@ def main() -> None:
     plans = [plan(name) for name in names]  # a bad config fails before any run
     at_launch = preflight(args.allow_dirty)
     failed, skipped = [], []
+    ran_before = False  # whether a benchmark has run a leg yet
     for i, (name, cfg, kind) in enumerate(plans):
-        if i > 0:
+        if ran_before:
             # the last benchmark's GPU leg has just ended: let the machine cool,
             # as between a benchmark's two legs, and check it afresh
             print(f"\ncooling down for {COOLDOWN_S} s", flush=True)
             time.sleep(COOLDOWN_S)
         print(f"\n=== {name} ({i + 1} of {len(plans)})", flush=True)
-        launch = at_launch if i == 0 else checked_conditions()
+        launch = checked_conditions() if ran_before else at_launch
         try:
             passed = run(name, cfg, kind, args.tag, launch)
         except subprocess.CalledProcessError as e:
@@ -107,6 +108,7 @@ def main() -> None:
             print(e, flush=True)
             skipped.append(name)
             continue
+        ran_before = True
         if not passed:
             failed.append(name)
     if len(plans) > 1:
@@ -116,17 +118,18 @@ def main() -> None:
     if failed:
         problems.append(f"failed or did not pass the sanity check: {', '.join(failed)}")
     if skipped:
+        dirty = " --allow-dirty" if args.allow_dirty else ""
         problems.append(
             f"skipped, too little memory free: {', '.join(skipped)}; close other "
             "apps, then run them with: ../.venv/bin/python run_benchmark.py "
-            f"{' '.join(skipped)} --tag {args.tag}"
+            f"{' '.join(skipped)} --tag {args.tag}{dirty}"
         )
     if problems:
         sys.exit("\n".join(problems))
 
 
 class MemoryShortageError(Exception):
-    """Too little memory is free for a benchmark's CPU leg on half the cores."""
+    """Too little memory is free for a benchmark's CPU leg on its ranks."""
 
 
 def plan(name: str) -> tuple[str, dict[str, Any], kinds.Kind]:
@@ -173,8 +176,8 @@ def run(
     subprocess.CalledProcessError
         If a leg fails; its run folder is left as <run-id>.incomplete.
     MemoryShortageError
-        If the memory free holds CPU ranks for fewer than half the cores;
-        nothing has run then, and no run folder is made.
+        If the memory free cannot hold the CPU leg's ranks; nothing has run
+        then, and no run folder is made.
     """
     config_path = bc.config_path(benchmark)
     # the code and inputs the run starts from; edits made while it runs must
@@ -182,11 +185,15 @@ def run(
     prints, sw = fingerprints(cfg), software()
 
     hw = mach.machine()
+    # the ranks follow from the machine alone, so that its runs pool; free
+    # memory only decides whether they can run now
+    ranks = cpu_ranks(hw, cfg)
     free_gb = mach.free_memory_gb(hw)
-    ranks = cpu_ranks(hw, cfg, free_gb)
-    if 2 * ranks < hw["cpu_cores"]:
-        # a CPU leg on so few ranks would understate the CPU badly
-        raise MemoryShortageError(memory_shortage(benchmark, cfg, hw, free_gb, ranks))
+    needed_gb = memory_needed_gb(cfg, ranks)
+    if free_gb < needed_gb:
+        raise MemoryShortageError(
+            memory_shortage(benchmark, hw, free_gb, needed_gb, ranks)
+        )
     created = datetime.now().astimezone()
     run_id = f"{created:%Y-%m-%d-%H%M}_{mach.slug(hw)}_{tag}"
     out = RESULTS_DIR / benchmark / f"{run_id}.incomplete"
@@ -194,10 +201,7 @@ def run(
     print(f"benchmarking {mach.label(hw)}", flush=True)
 
     if ranks < hw["cpu_cores"]:
-        print(
-            f"CPU leg capped at {ranks} MPI ranks by memory ({free_gb:.1f} GB free)",
-            flush=True,
-        )
+        print(f"CPU leg capped at {ranks} MPI ranks by memory", flush=True)
     legs = {"cpu": run_leg(cpu_command(kind, ranks, config_path, out / "cpu.json"))}
     print(f"cooling down for {COOLDOWN_S} s", flush=True)
     time.sleep(COOLDOWN_S)
@@ -307,6 +311,11 @@ def preflight(allow_dirty: bool) -> dict[str, Any]:
         sys.exit(f"unset the Metal debug variables first: {', '.join(knobs)}")
     if shutil.which("mpiexec") is None:
         sys.exit(f"mpiexec not found; run {INSTALL_SCRIPT}")
+    try:
+        # each benchmark reads it before its CPU leg (run)
+        mach.free_memory_gb(mach.machine())
+    except (subprocess.CalledProcessError, ValueError) as e:
+        sys.exit(f"cannot read the memory free from macOS's memory_pressure: {e}")
 
     now = checked_conditions()
     if git("status", "--porcelain", "--untracked-files=no") and not allow_dirty:
@@ -388,36 +397,42 @@ def build_problem(
     return None
 
 
-def cpu_ranks(hw: dict[str, Any], cfg: dict[str, Any], free_gb: float) -> int:
+def cpu_ranks(hw: dict[str, Any], cfg: dict[str, Any]) -> int:
     """One MPI rank per physical core, capped by memory if the config says.
 
     A config's ``execution.cpu_rank_memory_gb`` is the peak memory one rank
-    needs. The ranks then fit both in the machine's memory less
-    MEMORY_RESERVE_GB, so a smaller Mac runs fewer ranks rather than
-    swapping, and in the memory free now (``free_gb`` [GB]) less
-    FREE_MEMORY_MARGIN_GB, so open apps do not push the leg into swap.
+    needs; the ranks then fit in the machine's memory less
+    MEMORY_RESERVE_GB, so a smaller Mac runs fewer ranks rather than swapping.
     """
     per_rank = cfg.get("execution", {}).get("cpu_rank_memory_gb")
     if per_rank is None:
         return hw["cpu_cores"]
-    room = min(hw["memory_gb"] - MEMORY_RESERVE_GB, free_gb - FREE_MEMORY_MARGIN_GB)
-    return max(1, min(hw["cpu_cores"], int(room // float(per_rank))))
+    fit = int((hw["memory_gb"] - MEMORY_RESERVE_GB) // float(per_rank))
+    return max(1, min(hw["cpu_cores"], fit))
+
+
+def memory_needed_gb(cfg: dict[str, Any], ranks: int) -> float:
+    """Memory that must be free for a CPU leg on ``ranks`` ranks to start [GB]:
+    their need (the config's ``execution.cpu_rank_memory_gb``, none if it
+    gives none) and FREE_MEMORY_MARGIN_GB."""
+    per_rank = cfg.get("execution", {}).get("cpu_rank_memory_gb")
+    if per_rank is None:
+        return 0.0
+    return ranks * float(per_rank) + FREE_MEMORY_MARGIN_GB
 
 
 def memory_shortage(
     benchmark: str,
-    cfg: dict[str, Any],
     hw: dict[str, Any],
     free_gb: float,
+    needed_gb: float,
     ranks: int,
 ) -> str:
     """Why a benchmark will not run with this little memory free, and what to do."""
-    per_rank = cfg["execution"]["cpu_rank_memory_gb"]
     return (
-        f"{benchmark}: only {free_gb:.1f} of {hw['memory_gb']} GB of memory is "
-        f"free, room for {ranks} CPU ranks of {per_rank} GB, fewer than half of "
-        f"this Mac's {hw['cpu_cores']} cores, so it is skipped. Close other apps "
-        "(browsers, chat, IDEs) and run it again."
+        f"{benchmark}: its CPU leg on {ranks} ranks needs {needed_gb:.1f} GB of "
+        f"memory free, and only {free_gb:.1f} of {hw['memory_gb']} GB is, so it "
+        "is skipped. Close other apps (browsers, chat, IDEs) and run it again."
     )
 
 

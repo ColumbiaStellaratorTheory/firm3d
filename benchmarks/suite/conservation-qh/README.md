@@ -126,5 +126,7 @@ will show as machines are added.
   equations with K = 0 are exactly the no-K equations.
 - The CPU leg caps its MPI ranks by memory (about 2 GB per rank;
   `execution` in `config.yaml`), so a 16 GB Mac runs 6 ranks rather than
-  exhausting its memory: at 10 ranks the leg took about 17 GB. The drifts
-  do not depend on the rank count; the CPU times do.
+  exhausting its memory: at 10 ranks the leg took about 17 GB. The 6 ranks
+  need about 13 GB free (81% of 16 GB) to start; with less, the benchmark is
+  skipped until other apps are closed. The drifts do not depend on the rank
+  count; the CPU times do.

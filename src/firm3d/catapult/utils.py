@@ -34,6 +34,9 @@ def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.flo
         cell_quad_pts : The interpolant data. Each row is a point in the grid,
             data is stored in columns modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota
         maximum observed J at grid points, useful for rejection sampling
+
+    The field is left evaluated at the last block of grid points; set its
+    points again before evaluating it.
     """
     srange = (0, 1.0, 3 * ns + 1)
     trange = (0, np.pi, 3 * ntheta + 1)

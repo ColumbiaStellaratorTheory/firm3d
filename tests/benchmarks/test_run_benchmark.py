@@ -17,52 +17,46 @@ def config(name: str) -> dict:
     return bc.load_config(bc.config_path(name))
 
 
-# free memory [GB] that caps nothing, for the tests of the other caps
-PLENTY_FREE_GB = 1024.0
-
-
 class TestCpuRanks(unittest.TestCase):
     def test_one_rank_per_core_without_a_memory_hint(self) -> None:
-        hw = {"cpu_cores": 10, "memory_gb": 8}
-        self.assertEqual(rb.cpu_ranks(hw, {}, PLENTY_FREE_GB), 10)
+        self.assertEqual(rb.cpu_ranks({"cpu_cores": 10, "memory_gb": 8}, {}), 10)
 
     def test_memory_caps_the_ranks(self) -> None:
         cfg = {"execution": {"cpu_rank_memory_gb": 1.0}}
         hw = {"cpu_cores": 10, "memory_gb": 8}
         expected = int((8 - rb.MEMORY_RESERVE_GB) // 1.0)
-        self.assertEqual(rb.cpu_ranks(hw, cfg, PLENTY_FREE_GB), expected)
-
-    def test_free_memory_caps_the_ranks(self) -> None:
-        # a 16 GB Mac with apps open: 6 GB free leaves room for 2 ranks of 2 GB
-        cfg = {"execution": {"cpu_rank_memory_gb": 2.0}}
-        hw = {"cpu_cores": 10, "memory_gb": 16}
-        expected = int((6.0 - rb.FREE_MEMORY_MARGIN_GB) // 2.0)
-        self.assertEqual(rb.cpu_ranks(hw, cfg, 6.0), expected)
-        # with more free than the machine's memory less the reserve, the
-        # reserve decides
-        expected = int((16 - rb.MEMORY_RESERVE_GB) // 2.0)
-        self.assertEqual(rb.cpu_ranks(hw, cfg, 15.0), expected)
+        self.assertEqual(rb.cpu_ranks(hw, cfg), expected)
 
     def test_never_more_ranks_than_cores(self) -> None:
         cfg = {"execution": {"cpu_rank_memory_gb": 0.1}}
-        hw = {"cpu_cores": 10, "memory_gb": 128}
-        self.assertEqual(rb.cpu_ranks(hw, cfg, PLENTY_FREE_GB), 10)
+        self.assertEqual(rb.cpu_ranks({"cpu_cores": 10, "memory_gb": 128}, cfg), 10)
 
     def test_always_at_least_one_rank(self) -> None:
         cfg = {"execution": {"cpu_rank_memory_gb": 64.0}}
-        hw = {"cpu_cores": 10, "memory_gb": 8}
-        self.assertEqual(rb.cpu_ranks(hw, cfg, PLENTY_FREE_GB), 1)
+        self.assertEqual(rb.cpu_ranks({"cpu_cores": 10, "memory_gb": 8}, cfg), 1)
 
     def test_every_suite_config_gives_its_rank_memory(self) -> None:
-        # the free-memory cap needs it: without it a leg runs on every core
+        # the free-memory check needs it: without it a leg starts however
+        # little memory is free
         for name in bc.suite_benchmarks():
             with self.subTest(name):
                 self.assertGreater(config(name)["execution"]["cpu_rank_memory_gb"], 0.0)
 
 
-class TestMemoryShortage(unittest.TestCase):
-    """run() skips a benchmark whose CPU leg fits on fewer than half the cores."""
+class TestMemoryNeeded(unittest.TestCase):
+    def test_ranks_need_and_margin(self) -> None:
+        cfg = {"execution": {"cpu_rank_memory_gb": 2.0}}
+        expected = 6 * 2.0 + rb.FREE_MEMORY_MARGIN_GB
+        self.assertEqual(rb.memory_needed_gb(cfg, 6), expected)
 
+    def test_nothing_without_a_memory_hint(self) -> None:
+        self.assertEqual(rb.memory_needed_gb({}, 10), 0.0)
+
+
+class TestMemoryShortage(unittest.TestCase):
+    """run() skips a benchmark whose CPU ranks the free memory cannot hold."""
+
+    # conservation-qh's need on a 16 GB M4: 6 ranks of 2 GB, 13 GB with the margin
     HW = machine_record(cpu_cores=10, memory_gb=16)
     CFG = {"execution": {"cpu_rank_memory_gb": 2.0}}
 
@@ -78,28 +72,33 @@ class TestMemoryShortage(unittest.TestCase):
         ):
             rb.run("upstream-saw", self.CFG, kind, "tester", {})
 
-    def test_skips_below_half_the_cores(self) -> None:
-        # 9 GB free: (9 - 1) // 2 = 4 ranks of 10 cores
+    def test_skips_when_the_ranks_do_not_fit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(rb.MemoryShortageError) as shortage:
-                self.run_with_free(9.0, Path(tmp))
+                self.run_with_free(12.5, Path(tmp))
+            self.assertIn("on 6 ranks needs 13.0 GB", str(shortage.exception))
             self.assertIn("Close other apps", str(shortage.exception))
-            self.assertIn("room for 4 CPU ranks", str(shortage.exception))
             self.assertEqual(list(Path(tmp).iterdir()), [])  # no run folder
 
-    def test_runs_on_half_the_cores(self) -> None:
-        # 11 GB free: (11 - 1) // 2 = 5 ranks of 10 cores, so the CPU leg starts
+    def test_runs_when_they_fit(self) -> None:
+        # the CPU leg starts, on the machine's ranks
         with (
             tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(rb, "cpu_command", return_value=[]) as command,
             self.assertRaisesRegex(RuntimeError, "leg"),
         ):
-            self.run_with_free(11.0, Path(tmp))
+            self.run_with_free(13.5, Path(tmp))
+        self.assertEqual(command.call_args.args[1], 6)
 
 
 class TestMain(unittest.TestCase):
-    def test_a_skipped_benchmark_does_not_stop_the_others(self) -> None:
+    def run_main(self, allow_dirty: bool) -> tuple[mock.Mock, mock.Mock, str]:
+        """main() on two benchmarks, the first skipped for want of memory:
+        the run, sleep, and the message it exits with."""
         names = ["conservation-qh", "upstream-saw"]
-        args = mock.Mock(all=False, benchmarks=names, tag="tester", allow_dirty=False)
+        args = mock.Mock(
+            all=False, benchmarks=names, tag="tester", allow_dirty=allow_dirty
+        )
         plans = [(name, {}, None) for name in names]
         ran = mock.Mock(side_effect=[rb.MemoryShortageError("short"), True])
         with (
@@ -107,17 +106,31 @@ class TestMain(unittest.TestCase):
             mock.patch.object(rb, "plan", side_effect=plans),
             mock.patch.object(rb, "preflight", return_value={}),
             mock.patch.object(rb, "checked_conditions", return_value={}),
-            mock.patch.object(rb.time, "sleep"),
+            mock.patch.object(rb.time, "sleep") as sleep,
             mock.patch.object(rb, "run", ran),
             mock.patch("builtins.print"),
             self.assertRaises(SystemExit) as end,
         ):
             rb.main()
-        self.assertEqual([c.args[0] for c in ran.call_args_list], names)
-        message = str(end.exception.code)
+        return ran, sleep, str(end.exception.code)
+
+    def test_a_skipped_benchmark_does_not_stop_the_others(self) -> None:
+        ran, _, message = self.run_main(allow_dirty=False)
+        self.assertEqual(
+            [c.args[0] for c in ran.call_args_list], ["conservation-qh", "upstream-saw"]
+        )
         self.assertIn("skipped, too little memory free: conservation-qh", message)
         self.assertIn("run_benchmark.py conservation-qh --tag tester", message)
+        self.assertNotIn("--allow-dirty", message)
         self.assertNotIn("failed", message)
+
+    def test_no_cooldown_after_a_skipped_benchmark(self) -> None:
+        _, sleep, _ = self.run_main(allow_dirty=False)
+        sleep.assert_not_called()
+
+    def test_rerun_command_keeps_allow_dirty(self) -> None:
+        _, _, message = self.run_main(allow_dirty=True)
+        self.assertIn("--tag tester --allow-dirty", message)
 
 
 class TestBuildProblem(unittest.TestCase):
