@@ -38,4 +38,8 @@ nparticles: 5000 # markers per (resolution, tolerance) cell, dimensionless
 seed: 42 # RNG seed for position and velocity sampling
 
 execution: # how the legs run, not what they compute: left out of the run fingerprint
-  cpu_rank_memory_gb: 0.75 # peak memory per CPU MPI rank at the top resolution [GB] (0.64 measured on an M4)
+  # peak memory per CPU MPI rank [GB]. Measured on an M4 (2026-12-04, /usr/bin/time -l,
+  # 64^3): 1.98 GB per rank on 2 ranks, 1.0-1.2 on 4 and 6; at 10 ranks (smoke size)
+  # macOS's memory report showed 1.7, about 17 GB in all, which exhausted a 16 GB Mac.
+  # Most of it is fixed (1.85 GB on 2 ranks at 16^3 alone). 2.0 runs a 16 GB Mac on 6 ranks.
+  cpu_rank_memory_gb: 2.0
