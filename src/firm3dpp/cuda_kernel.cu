@@ -237,6 +237,22 @@ template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out
     }
 }
 
+template<typename T>
+__forceinline__ __host__ __device__ void gc_cartesian_vacuum_xdot(T B_x, T B_y, T B_z, T GradAbsB_x, T GradAbsB_y, T GradAbsB_z, T AbsB, T mu, T x, T y, T z, T v_par, 
+    T* __restrict__ x_dot, T* __restrict__ y_dot, T* __restrict__ z_dot, T* __restrict__ v_par_dot, T charge=T(charge_d), T mass=T(mass_d)){
+
+    T half_v_perp2 = mu*AbsB;
+    T fak1 = (v_par/AbsB); 
+    T fak2 = (T(mass)/(T(charge)*pow(AbsB, 3)))*(half_v_perp2 + v_par*v_par);
+
+    T BcrossGradAbsB_elt = B_y*GradAbsB_z - B_z*GradAbsB_y;
+    x_dot[0] = fak1*B_x + fak2*BcrossGradAbsB_elt;
+    BcrossGradAbsB_elt = B_z*GradAbsB_x - B_x*GradAbsB_z;
+    y_dot[0] = fak1*B_y + fak2*BcrossGradAbsB_elt;
+    BcrossGradAbsB_elt = B_x*GradAbsB_y - B_y*GradAbsB_x;
+    z_dot[0] = fak1*B_z + fak2*BcrossGradAbsB_elt;
+    v_par_dot[0] = -mu*(B_x*GradAbsB_x + B_y*GradAbsB_y + B_z*GradAbsB_z)/AbsB;
+}
 
 // calc_derivs implementation for guiding center cartesian vacuum tracing
 // id selects the collisionless or the collisional instantiation, which differ
@@ -271,17 +287,8 @@ __device__ void rhs_GC_CartesianVacuum(T* __restrict__ derivs, const T* __restri
     T GradAbsB_y = sin_phi * GradAbsB_r + cos_phi * GradAbsB_phi;
 
     T AbsB = sqrt(B_x*B_x + B_y*B_y + B_z*B_z);
-    T half_v_perp2 = mu[0]*AbsB;
-    T fak1 = (v_par/AbsB);
-    T fak2 = (T(mass_d)/(T(charge_d)*pow(AbsB, 3)))*(half_v_perp2 + v_par*v_par);
-
-    T BcrossGradAbsB_elt = B_y*GradAbsB_z - B_z*GradAbsB_y;
-    derivs[0*PARTICLES_PER_BLOCK] = fak1*B_x + fak2*BcrossGradAbsB_elt;
-    BcrossGradAbsB_elt = B_z*GradAbsB_x - B_x*GradAbsB_z;
-    derivs[1*PARTICLES_PER_BLOCK] = fak1*B_y + fak2*BcrossGradAbsB_elt;
-    BcrossGradAbsB_elt = B_x*GradAbsB_y - B_y*GradAbsB_x;
-    derivs[2*PARTICLES_PER_BLOCK] = fak1*B_z + fak2*BcrossGradAbsB_elt;
-    derivs[3*PARTICLES_PER_BLOCK] = -mu[0]*(B_x*GradAbsB_x + B_y*GradAbsB_y + B_z*GradAbsB_z)/AbsB;
+    gc_cartesian_vacuum_xdot<T>(B_x, B_y, B_z, GradAbsB_x, GradAbsB_y, GradAbsB_z, AbsB, mu[0], x, y, z, v_par,
+        &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK], &derivs[3*PARTICLES_PER_BLOCK]);
     derivs[4*PARTICLES_PER_BLOCK] = block_interpolants[6*PARTICLES_PER_BLOCK]; // boundary dist fn
 
     // if collisions are turned on, write out AbsB and the flux label interpolant
@@ -290,6 +297,25 @@ __device__ void rhs_GC_CartesianVacuum(T* __restrict__ derivs, const T* __restri
         derivs[6*PARTICLES_PER_BLOCK] = block_interpolants[7*PARTICLES_PER_BLOCK]; // flux label
     }
 
+}
+
+template<typename T>
+__forceinline__ __host__ __device__ void gc_boozer_vacuum_xdot(T modB, T dmodBds, T dmodBdtheta, T dmodBdzeta, T G, T iota, T mu, T x1, T x2, T v_par,
+                                                T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
+                                                T mass=T(mass_d), T inv_psi0_charge=T(inv_psi0_charge_d)){
+    T inv_s = rhypot(x1, x2);
+
+    T modB_inv_G = modB / G;
+
+    T fak1 = mass*(v_par*v_par/modB + mu) * inv_psi0_charge_d;
+    T sdot = -dmodBdtheta*fak1;
+    T zetadot = v_par*modB_inv_G;
+    T tdot = dmodBds*fak1 + iota*zetadot;
+
+    x1_dot[0] = sdot*x1*inv_s - x2*tdot;
+    x2_dot[0] = sdot*x2*inv_s + x1*tdot;
+    zeta_dot[0] = zetadot;
+    v_par_dot[0] = -(iota*dmodBdtheta + dmodBdzeta)*mu*modB_inv_G;
 }
 
 
@@ -312,28 +338,57 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
     T iota = block_interpolants[5*PARTICLES_PER_BLOCK];
     T mu_val = mu[0];
 
-    T modB_inv_G = modB / G;
-
     T sign = symmetry_exploited[0] ? (T)-1.0 : (T)1.0;
     dmodBdtheta *= sign;
     dmodBdzeta *= sign;
 
-
-    T fak1 = T(mass_d)*(v_par*v_par/modB + mu_val) * T(inv_psi0_charge_d);
-    T sdot = -dmodBdtheta*fak1;
-    T zetadot = v_par*modB_inv_G;
-    T tdot = dmodBds*fak1 + iota*zetadot;
-
-    derivs[0*PARTICLES_PER_BLOCK] = sdot*x1*inv_s - x2*tdot;
-    derivs[1*PARTICLES_PER_BLOCK] = sdot*x2*inv_s + x1*tdot;
-    derivs[2*PARTICLES_PER_BLOCK] = zetadot;
-    derivs[3*PARTICLES_PER_BLOCK] = -(iota*dmodBdtheta + dmodBdzeta)*mu_val*modB_inv_G;
+    gc_boozer_vacuum_xdot<T>(modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota,
+        mu_val, x1, x2, v_par,
+        &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK], &derivs[3*PARTICLES_PER_BLOCK]);
 
     // if collisions are turned on, write out the magnetic field magnitude
     if constexpr (coll){
         derivs[4*PARTICLES_PER_BLOCK] = modB;
     }
 
+}
+
+template<typename T>
+__forceinline__ __host__ __device__ void gc_boozer_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota, T K, T dKdtheta, T dKdzeta,
+                                            T mu, T x1, T x2, T v_par,
+                                            T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
+                                            T mass=T(mass_d), T charge=T(charge_d), T inv_psi0=T(inv_psi0_d), T inv_psi0_charge=T(inv_psi0_charge_d)){
+
+    // General guiding center equations (mode='gc')
+    // C = - m v|| K,zeta /|B| - q iota + m v|| G' / |B|
+    // F = - m v|| K,theta /|B| + q + m v|| I' / |B|
+    // D = (F G - C I) / iota
+
+    T mass_vpar_modB = mass * v_par / modB;
+
+    T C = mass_vpar_modB * (-dKdzeta  + dGdpsi) - charge * iota;
+    T F = mass_vpar_modB * (-dKdtheta + dIdpsi) + charge ;
+    T inv_D_iota = 1 / (F * G - C * I);
+
+    T fak1 = mass_vpar_modB * v_par + mass * mu;
+
+    // sdot = (I |B|,zeta - G |B|,theta) m (v||^2/|B| + mu) / (iota D psi0)
+    T sdot = (I * dmodBdzeta - G * dmodBdtheta) * fak1 * inv_D_iota * inv_psi0_d;
+
+    // tdot = ((G |B|,psi - K |B|,zeta) m (v||^2/|B| + mu) - C v|| |B|) / (iota D)
+    T tdot = ((G * dmodBdpsi - K * dmodBdzeta) * fak1 - C * v_par * modB) * inv_D_iota;
+
+    // zetadot = (F v|| |B| - (|B|,psi I - |B|,theta K) m (v||^2/|B| + mu)) / (iota D)
+    T zetadot = (F * v_par * modB - (dmodBdpsi * I - dmodBdtheta * K) * fak1) * inv_D_iota;
+
+    // v||dot = (C |B|,theta - F |B|,zeta) mu |B| / (iota D)
+    T vpardot = (C * dmodBdtheta - F * dmodBdzeta) * mu * modB * inv_D_iota;
+
+    T inv_s = rhypot(x1, x2);
+    x1_dot[0] = sdot*x1*inv_s - x2*tdot;
+    x2_dot[0] = sdot*x2*inv_s + x1*tdot;
+    zeta_dot[0] = zetadot;
+    v_par_dot[0] = vpardot;
 }
 
 
@@ -371,41 +426,44 @@ __device__ void rhs_GC_Boozer(T* __restrict__ derivs, const T* __restrict__ x_te
     dmodBdzeta *= sign;
     K *= sign;
 
-    // General guiding center equations (mode='gc')
-    // C = - m v|| K,zeta /|B| - q iota + m v|| G' / |B|
-    // F = - m v|| K,theta /|B| + q + m v|| I' / |B|
-    // D = (F G - C I) / iota
-
-    T mass_vpar_modB = T(mass_d) * v_par / modB;
-
-    T C = mass_vpar_modB * (-dKdzeta  + dGdpsi) - T(charge_d) * iota;
-    T F = mass_vpar_modB * (-dKdtheta + dIdpsi) + T(charge_d) ;
-    T inv_D_iota = 1 / (F * G - C * I);
-
-    T fak1 = mass_vpar_modB * v_par + T(mass_d) * mu_val;
-
-    // sdot = (I |B|,zeta - G |B|,theta) m (v||^2/|B| + mu) / (iota D psi0)
-    T sdot = (I * dmodBdzeta - G * dmodBdtheta) * fak1 * inv_D_iota * T(inv_psi0_d);
-
-    // tdot = ((G |B|,psi - K |B|,zeta) m (v||^2/|B| + mu) - C v|| |B|) / (iota D)
-    T tdot = ((G * dmodBdpsi - K * dmodBdzeta) * fak1 - C * v_par * modB) * inv_D_iota;
-
-    // zetadot = (F v|| |B| - (|B|,psi I - |B|,theta K) m (v||^2/|B| + mu)) / (iota D)
-    T zetadot = (F * v_par * modB - (dmodBdpsi * I - dmodBdtheta * K) * fak1) * inv_D_iota;
-
-    // v||dot = (C |B|,theta - F |B|,zeta) mu |B| / (iota D)
-    T vpardot = (C * dmodBdtheta - F * dmodBdzeta) * mu_val * modB * inv_D_iota;
-
-    derivs[0*PARTICLES_PER_BLOCK] = sdot*x1*inv_s - x2*tdot;
-    derivs[1*PARTICLES_PER_BLOCK] = sdot*x2*inv_s + x1*tdot;
-    derivs[2*PARTICLES_PER_BLOCK] = zetadot;
-    derivs[3*PARTICLES_PER_BLOCK] = vpardot;
+    gc_boozer_xdot<T>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota, K, dKdtheta, dKdzeta,
+        mu_val, x1, x2, v_par,
+        &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK], &derivs[3*PARTICLES_PER_BLOCK]);
 
     // if collisions are turned on, write out the magnitude of the magnetic field
     if constexpr (coll){
         derivs[4*PARTICLES_PER_BLOCK] = modB;
     }
 };
+
+template<typename T>
+__forceinline__ __device__ __host__ void gc_boozer_vacuum_saw_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
+    T mu, T x1, T x2, T v_par, T saw_dphidpsi, T saw_dphidtheta, T saw_dphidzeta, T saw_alphadot_G, T saw_dalphadpsi_G, T saw_dalphadtheta_G,
+    T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
+    T mass=T(mass_d), T charge=T(charge_d), T inv_psi0=T(inv_psi0_d), T inv_psi0_charge=T(inv_psi0_charge_d)){
+
+    T s = hypot(x1, x2);
+    T inv_s = rhypot(x1, x2);
+    T cos_theta = x1 * inv_s;
+    T sin_theta = x2 * inv_s;
+    
+    T vpar_over_modB = v_par / modB;
+    T vpar_modB_over_G = v_par*modB / G;
+    T fak1_over_q = mass * (v_par*vpar_over_modB + mu) / charge;
+
+    T iota_minus_dalphadpsi_G = iota - saw_dalphadpsi_G;
+
+    T sdot = (-dmodBdtheta*fak1_over_q + saw_dalphadtheta_G*vpar_modB_over_G - saw_dphidtheta) * inv_psi0;
+    T tdot = (dmodBdpsi*fak1_over_q) + iota_minus_dalphadpsi_G*vpar_modB_over_G + saw_dphidpsi;
+
+    x1_dot[0] = sdot*cos_theta - (x2 * tdot);
+    x2_dot[0] = sdot*sin_theta + (x1 * tdot);
+    zeta_dot[0] = vpar_modB_over_G;
+    v_par_dot[0] = -modB/(G*mass) * (mass*mu*(dmodBdzeta + saw_dalphadtheta_G*dmodBdpsi \
+                + dmodBdtheta*iota_minus_dalphadpsi_G) + charge*(saw_alphadot_G \
+                + saw_dalphadtheta_G*saw_dphidpsi + iota_minus_dalphadpsi_G*saw_dphidtheta + saw_dphidzeta)) \
+                + vpar_over_modB * (dmodBdtheta*saw_dphidpsi - dmodBdpsi*saw_dphidtheta);
+}
 
 
 // calc_derivs implementation for guiding center boozer vacuum tracing with Shear Alfven Waves
@@ -514,22 +572,9 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
 
         if(tid == 0 && is_valid[p]){
 
-            T vpar_over_modB = v_par / modB;
-            T vpar_modB_over_G = v_par*modB / G;
-            T fak1_over_q = T(mass_d) * (v_par*vpar_over_modB + mu_val) / T(charge_d);
-
-            T iota_minus_dalphadpsi_G = iota - dalphadpsi_G;
-
-            T sdot = (-dmodBdtheta*fak1_over_q + dalphadtheta_G*vpar_modB_over_G - dphidtheta) * T(inv_psi0_d);
-            T tdot = (dmodBdpsi*fak1_over_q) + iota_minus_dalphadpsi_G*vpar_modB_over_G + dphidpsi;
-
-            derivs[0*PARTICLES_PER_BLOCK + p] = sdot*cos_theta - (x2 * tdot);
-            derivs[1*PARTICLES_PER_BLOCK + p] = sdot*sin_theta + (x1 * tdot);
-            derivs[2*PARTICLES_PER_BLOCK + p] = vpar_modB_over_G;
-            derivs[3*PARTICLES_PER_BLOCK + p] = -modB/(G*T(mass_d)) * (T(mass_d)*mu_val*(dmodBdzeta + dalphadtheta_G*dmodBdpsi \
-                        + dmodBdtheta*iota_minus_dalphadpsi_G) + T(charge_d)*(alphadot_G \
-                        + dalphadtheta_G*dphidpsi + iota_minus_dalphadpsi_G*dphidtheta + dphidzeta)) \
-                        + vpar_over_modB * (dmodBdtheta*dphidpsi - dmodBdpsi*dphidtheta);
+            gc_boozer_vacuum_saw_xdot<T>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota,
+                mu_val, x1, x2, v_par, dphidpsi, dphidtheta, dphidzeta, alphadot_G, dalphadpsi_G, dalphadtheta_G,
+                &derivs[0*PARTICLES_PER_BLOCK + p], &derivs[1*PARTICLES_PER_BLOCK + p], &derivs[2*PARTICLES_PER_BLOCK + p], &derivs[3*PARTICLES_PER_BLOCK + p]);
 
             // if collisions are turned on, write out the magnitude of the magnetic field
             if constexpr (coll){
@@ -539,6 +584,46 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
 
     }
 };
+
+template<typename T>
+__forceinline__ __host__ __device__ void gc_boozer_nok_saw_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
+    T mu, T x1, T x2, T v_par, T saw_dphidpsi, T saw_dphidtheta, T saw_dphidzeta, T saw_alpha, T saw_alphadot, T saw_dalphadpsi, T saw_dalphadtheta, T saw_dalphadzeta,
+    T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
+    T mass=T(mass_d), T charge=T(charge_d), T inv_psi0=T(inv_psi0_d), T inv_psi0_charge=T(inv_psi0_charge_d)){
+    T s = hypot(x1, x2);
+    T inv_s = rhypot(x1, x2);
+    T cos_theta = x1 * inv_s;
+    T sin_theta = x2 * inv_s;
+
+    T vpar_over_modB = v_par / modB;
+    T fak1 = mass*(v_par*vpar_over_modB + mu);
+    T iota_minus_alpha_dGdpsi = iota - saw_alpha*dGdpsi;
+    T alpha_dIdpsi = saw_alpha*dIdpsi;
+
+    T denom = 1 / (charge*(G + I*iota_minus_alpha_dGdpsi + saw_alpha*G*dIdpsi)
+            + mass*vpar_over_modB * (-dGdpsi*I + G*dIdpsi));
+
+    T sdot = (-G*saw_dphidtheta*charge + I*saw_dphidzeta*charge + modB*charge*v_par*(saw_dalphadtheta*G-saw_dalphadzeta*I) + (-dmodBdtheta*G + dmodBdzeta*I)*fak1)*T(inv_psi0_d)*denom;
+    T tdot = (G*charge*saw_dphidpsi + modB*charge*v_par*(-saw_dalphadpsi*G + iota_minus_alpha_dGdpsi) - dGdpsi*mass*v_par*v_par \
+                    + dmodBdpsi*G*fak1)*denom;
+
+    x1_dot[0] = sdot*cos_theta - x2*tdot;
+    x2_dot[0] = sdot*sin_theta + x1*tdot;
+
+    T one_dalphadpsiI_alphadIdpsi = 1 + saw_dalphadpsi*I + alpha_dIdpsi;
+    zeta_dot[0] = (-I*(dmodBdpsi*mass*mu + saw_dphidpsi*charge) + modB*charge*v_par*one_dalphadpsiI_alphadIdpsi \
+                    + mass*v_par*vpar_over_modB * (modB*dIdpsi - dmodBdpsi*I))*denom;
+    v_par_dot[0] = (modB*charge/mass * ( -mass*mu * (dmodBdzeta*one_dalphadpsiI_alphadIdpsi \
+                    + dmodBdpsi*(saw_dalphadtheta*G - saw_dalphadzeta*I) + dmodBdtheta*(iota_minus_alpha_dGdpsi - saw_dalphadpsi*G)) \
+                    - charge*(saw_alphadot*(G + I*iota_minus_alpha_dGdpsi + G*saw_alpha*dIdpsi) \
+                    + (saw_dalphadtheta*G - saw_dalphadzeta*I)*saw_dphidpsi \
+                    + (iota_minus_alpha_dGdpsi - saw_dalphadpsi*G)*saw_dphidtheta \
+                    + one_dalphadpsiI_alphadIdpsi*saw_dphidzeta)) \
+                    + charge*vpar_over_modB * ((dmodBdtheta*G - dmodBdzeta*I)*saw_dphidpsi \
+                    + dmodBdpsi*(I*saw_dphidzeta - G*saw_dphidtheta)) \
+                    + v_par*(mass*mu*(dmodBdtheta*dGdpsi - dmodBdzeta*dIdpsi) \
+                    + charge*(saw_alphadot*(dGdpsi*I-G*dIdpsi) + dGdpsi*saw_dphidtheta - dIdpsi*saw_dphidzeta)))*denom;
+}
 
 
 // calc_derivs implementation for guiding center boozer NoK tracing with Shear Alfven Waves
@@ -651,45 +736,20 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
         // we have now accumulated the contributions from all harmonics
         // reduce across the 4 threads working together on the same particle
         for (int offset = 2; offset > 0; offset /= 2) {
-            dphidpsi += __shfl_down_sync(FULL_MASK, dphidpsi, offset);
-            dphidtheta += __shfl_down_sync(FULL_MASK, dphidtheta, offset);
-            dphidzeta += __shfl_down_sync(FULL_MASK, dphidzeta, offset);
-            alpha += __shfl_down_sync(FULL_MASK, alpha, offset);
-            alphadot += __shfl_down_sync(FULL_MASK, alphadot, offset);
-            dalphadpsi += __shfl_down_sync(FULL_MASK, dalphadpsi, offset);
-            dalphadtheta += __shfl_down_sync(FULL_MASK, dalphadtheta, offset);
-            dalphadzeta += __shfl_down_sync(FULL_MASK, dalphadzeta, offset);
+                dphidpsi += __shfl_down_sync(FULL_MASK, dphidpsi, offset);
+                dphidtheta += __shfl_down_sync(FULL_MASK, dphidtheta, offset);
+                dphidzeta += __shfl_down_sync(FULL_MASK, dphidzeta, offset);
+                alpha += __shfl_down_sync(FULL_MASK, alpha, offset);
+                alphadot += __shfl_down_sync(FULL_MASK, alphadot, offset);
+                dalphadpsi += __shfl_down_sync(FULL_MASK, dalphadpsi, offset);
+                dalphadtheta += __shfl_down_sync(FULL_MASK, dalphadtheta, offset);
+                dalphadzeta += __shfl_down_sync(FULL_MASK, dalphadzeta, offset);
         }
 
         if(tid == 0 && is_valid[p]){
-            T vpar_over_modB = v_par / modB;
-            T fak1 = T(mass_d)*(v_par*vpar_over_modB + mu_val);
-            T iota_minus_alpha_dGdpsi = iota - alpha*dGdpsi;
-            T alpha_dIdpsi = alpha*dIdpsi;
-
-            T denom = 1 / (T(charge_d)*(G + I*iota_minus_alpha_dGdpsi + alpha*G*dIdpsi)
-                    + T(mass_d)*vpar_over_modB * (-dGdpsi*I + G*dIdpsi));
-
-            T sdot = (-G*dphidtheta*T(charge_d) + I*dphidzeta*T(charge_d) + modB*T(charge_d)*v_par*(dalphadtheta*G-dalphadzeta*I) + (-dmodBdtheta*G + dmodBdzeta*I)*fak1)*T(inv_psi0_d)*denom;
-            T tdot = (G*T(charge_d)*dphidpsi + modB*T(charge_d)*v_par*(-dalphadpsi*G + iota_minus_alpha_dGdpsi) - dGdpsi*T(mass_d)*v_par*v_par \
-                            + dmodBdpsi*G*fak1)*denom;
-
-            derivs[0*PARTICLES_PER_BLOCK+p] = sdot*cos_theta - x2*tdot;
-            derivs[1*PARTICLES_PER_BLOCK+p] = sdot*sin_theta + x1*tdot;
-
-            T one_dalphadpsiI_alphadIdpsi = 1 + dalphadpsi*I + alpha_dIdpsi;
-            derivs[2*PARTICLES_PER_BLOCK+p] = (-I*(dmodBdpsi*T(mass_d)*mu_val + dphidpsi*T(charge_d)) + modB*T(charge_d)*v_par*one_dalphadpsiI_alphadIdpsi \
-                            + T(mass_d)*v_par*vpar_over_modB * (modB*dIdpsi - dmodBdpsi*I))*denom;
-            derivs[3*PARTICLES_PER_BLOCK+p] = (modB*T(charge_d)/T(mass_d) * ( -T(mass_d)*mu_val * (dmodBdzeta*one_dalphadpsiI_alphadIdpsi \
-                            + dmodBdpsi*(dalphadtheta*G - dalphadzeta*I) + dmodBdtheta*(iota_minus_alpha_dGdpsi - dalphadpsi*G)) \
-                            - T(charge_d)*(alphadot*(G + I*iota_minus_alpha_dGdpsi + G*alpha_dIdpsi) \
-                            + (dalphadtheta*G - dalphadzeta*I)*dphidpsi \
-                            + (iota_minus_alpha_dGdpsi - dalphadpsi*G)*dphidtheta \
-                            + one_dalphadpsiI_alphadIdpsi*dphidzeta)) \
-                            + T(charge_d)*vpar_over_modB * ((dmodBdtheta*G - dmodBdzeta*I)*dphidpsi \
-                            + dmodBdpsi*(I*dphidzeta - G*dphidtheta)) \
-                            + v_par*(T(mass_d)*mu_val*(dmodBdtheta*dGdpsi - dmodBdzeta*dIdpsi) \
-                            + T(charge_d)*(alphadot*(dGdpsi*I-G*dIdpsi) + dGdpsi*dphidtheta - dIdpsi*dphidzeta)))*denom;
+            gc_boozer_nok_saw_xdot<T>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota,
+                mu_val, x1, x2, v_par, dphidpsi, dphidtheta, dphidzeta, alpha, alphadot, dalphadpsi, dalphadtheta,  dalphadzeta,
+                &derivs[0*PARTICLES_PER_BLOCK+p], &derivs[1*PARTICLES_PER_BLOCK+p], &derivs[2*PARTICLES_PER_BLOCK+p], &derivs[3*PARTICLES_PER_BLOCK+p]);
 
             // if collisions are turned on, write out the magnitude of the magnetic field
             if constexpr (coll){
@@ -698,6 +758,34 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
         }
     }
 };
+
+
+
+template<typename T>
+__forceinline__ __host__ __device__ void fo_cartesian_xdot(T x1, T x2, T x3, T v1, T v2, T v3, T B_r, T B_phi, T B_z,
+    T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ x3_dot,
+    T* __restrict__ v1_dot, T* __restrict__ v2_dot, T* __restrict__ v3_dot,
+    T mass=T(mass_d), T charge=T(charge_d)){
+
+    // copy velocity to position derivs
+    x1_dot[0] = v1;
+    x2_dot[0] = v2;
+    x3_dot[0] = v3;
+
+    // compute velocity derivs
+    T inv_r = rhypot(x1, x2);
+    T cos_phi = x1*inv_r;
+    T sin_phi = x2*inv_r;
+    T B_x = cos_phi * B_r - sin_phi * B_phi;
+    T B_y = sin_phi * B_r + cos_phi * B_phi;
+
+    T charge_over_mass = charge / mass;
+    v1_dot[0] = charge_over_mass * (v2*B_z - v3*B_y);
+    v2_dot[0] = charge_over_mass * (v3*B_x - v1*B_z);
+    v3_dot[0] = charge_over_mass * (v1*B_y - v2*B_x);
+}
+
+
 
 template <typename T, RHS id, bool coll>
 __device__ void rhs_FO_Cartesian(T* __restrict__ derivs, const T* __restrict__ x_temp, const T* __restrict__ block_interpolants, const bool* __restrict__ symmetry_exploited, const T* __restrict__ mu){
@@ -711,28 +799,17 @@ __device__ void rhs_FO_Cartesian(T* __restrict__ derivs, const T* __restrict__ x
     T v2 = x_temp[5*PARTICLES_PER_BLOCK];
     T v3 = x_temp[6*PARTICLES_PER_BLOCK];
 
-    // copy velocity to position derivs
-    derivs[0*PARTICLES_PER_BLOCK] = v1;
-    derivs[1*PARTICLES_PER_BLOCK] = v2;
-    derivs[2*PARTICLES_PER_BLOCK] = v3;
-
-    // compute velocity derivs
     T B_r = block_interpolants[0*PARTICLES_PER_BLOCK];
     T B_phi = block_interpolants[1*PARTICLES_PER_BLOCK];
     T B_z = block_interpolants[2*PARTICLES_PER_BLOCK];
 
     T sign = symmetry_exploited[0] ? (T)-1.0 : (T)1.0;
     B_r *= sign;
-    T inv_r = rhypot(x1, x2);
-    T cos_phi = x1*inv_r;
-    T sin_phi = x2*inv_r;
-    T B_x = cos_phi * B_r - sin_phi * B_phi;
-    T B_y = sin_phi * B_r + cos_phi * B_phi;
-    
-    T charge_over_mass = T(charge_d)/T(mass_d);
-    derivs[3*PARTICLES_PER_BLOCK] = charge_over_mass * (v2*B_z - v3*B_y);
-    derivs[4*PARTICLES_PER_BLOCK] = charge_over_mass * (v3*B_x - v1*B_z);
-    derivs[5*PARTICLES_PER_BLOCK] = charge_over_mass * (v1*B_y - v2*B_x);
+
+    fo_cartesian_xdot<T>(x1, x2, x3, v1, v2, v3, B_r, B_phi, B_z,
+        &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK],
+        &derivs[3*PARTICLES_PER_BLOCK], &derivs[4*PARTICLES_PER_BLOCK], &derivs[5*PARTICLES_PER_BLOCK]);
+
     derivs[6*PARTICLES_PER_BLOCK] = block_interpolants[3*PARTICLES_PER_BLOCK]; // boundary dist fn
 
 };
