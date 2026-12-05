@@ -110,10 +110,11 @@ handled for you: on macOS 26 and later, a process can die at random on an
 assertion in macOS's own memory allocator (`err == VM_RECLAIM_SUCCESS` in
 its crash report), and a leg killed that way is run once more and the
 rerun recorded; its results are unaffected. Each CPU leg runs one MPI rank
-per core, fewer if the memory free as it starts would not hold them (the
-run records how much was free); if it would not hold ranks for half the
-cores, that benchmark is skipped with a message to close apps, the others
-run, and the run ends with the command to run the skipped ones again.
+per core, fewer on a Mac whose memory cannot hold that many (so a Mac's
+runs of a benchmark always use the same ranks). If the memory free as a
+leg starts cannot hold its ranks, that benchmark is skipped with a message
+to close apps, the others run, and the run ends with the command to run
+the skipped ones again.
 
 **3. Submit** — see [Submitting a run](#submitting-a-run).
 
