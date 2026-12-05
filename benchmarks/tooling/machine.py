@@ -14,6 +14,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 from typing import Any
 
@@ -134,7 +135,10 @@ class Stopwatch:
         if self.job is not None:
             busy = others_cpu_seconds(self._cpu, cpu_seconds_by_process(), self.job)
             self.timing["others_cores"] = busy / (time.time() - self._span_start)
-            self.timing["thermal_state"] = thermal_state()
+            # macOS only: the tooling's tests also run on Linux CI, and a
+            # timing filed without its thermal state counts as nominal
+            if sys.platform == "darwin":
+                self.timing["thermal_state"] = thermal_state()
 
     @property
     def wall_s(self) -> float:
