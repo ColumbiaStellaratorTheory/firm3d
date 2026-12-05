@@ -97,9 +97,12 @@ else
 fi
 
 say "Building and installing FIRM3D (compiles the C++/Metal extension: a few minutes)"
-# --reinstall-package forces the rebuild: uv keys its build cache on the
-# packaging files only, so changed C++ or Metal sources would otherwise be
-# silently skipped.
+# --locked installs the exact versions in uv.lock, the ones the suite is
+# tested with, and stops if uv.lock is out of date with pyproject.toml: a
+# fresh resolve could bring another numpy or scipy, which can move CPU
+# results and timings. --reinstall-package forces the rebuild: uv keys its
+# build cache on the packaging files only, so changed C++ or Metal sources
+# would otherwise be silently skipped.
 #
 # OpenMP stays off, even where Homebrew's libomp is installed: booz_xform's
 # wheel bundles its own libomp, and with two OpenMP runtimes in one process
@@ -108,7 +111,7 @@ say "Building and installing FIRM3D (compiles the C++/Metal extension: a few min
 # multithreaded loop. OpenMP only threads the field setup's Fourier
 # transforms; CPU tracing is parallel over MPI ranks.
 CMAKE_ARGS="${CMAKE_ARGS:+$CMAKE_ARGS }-DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=ON" \
-    uv pip install --python .venv/bin/python --reinstall-package firm3d -e ".[dev,benchmarks]"
+    uv sync --locked --extra dev --extra benchmarks --reinstall-package firm3d
 
 say "Verifying the Metal backend"
 .venv/bin/python -c '
