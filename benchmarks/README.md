@@ -87,7 +87,8 @@ cd firm3d_metal
 bash install/macOS/install_firm3d_metal.sh
 ```
 
-**2. Run the benchmarks.** Plug in the power adapter, quit heavy apps, and
+**2. Run the benchmarks.** Plug in the power adapter, quit other apps
+(browsers, chat, IDEs: the CPU legs need most of a 16 GB Mac's memory), and
 leave the machine alone until they finish. Run the whole suite, one
 benchmark after another with a cooling pause between them (several hours),
 or any benchmarks by name ([the suite](suite/README.md) lists them):
@@ -108,7 +109,11 @@ not. A failed run must not be submitted: report it instead. One failure is
 handled for you: on macOS 26 and later, a process can die at random on an
 assertion in macOS's own memory allocator (`err == VM_RECLAIM_SUCCESS` in
 its crash report), and a leg killed that way is run once more and the
-rerun recorded; its results are unaffected.
+rerun recorded; its results are unaffected. Each CPU leg runs one MPI rank
+per core, fewer if the memory free as it starts would not hold them (the
+run records how much was free); if it would not hold ranks for half the
+cores, the run stops there and asks you to close apps, with the benchmarks
+before it filed.
 
 **3. Submit** — see [Submitting a run](#submitting-a-run).
 

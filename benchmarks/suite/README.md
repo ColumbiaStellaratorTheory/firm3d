@@ -8,7 +8,8 @@ Each folder here is one benchmark: its workload (`config.yaml`), its page
 same Mac:
 
 - **CPU:** a double-precision tracer, with MPI ranks spread over every
-  physical core (capped by memory where the config says what a rank needs).
+  physical core (capped by the memory each rank needs, as its config says,
+  and by the memory free when the leg starts).
 - **Metal:** the fork's Metal GPU tracer in single precision.
 
 Both legs trace the same particles. Each first traces the scaling

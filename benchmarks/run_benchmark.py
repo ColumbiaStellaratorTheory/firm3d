@@ -2,7 +2,8 @@
 
 The one command contributors run. It checks the machine is fit to benchmark,
 traces the benchmark's workloads with the MPI CPU tracer (one rank per
-physical core, capped by memory when the config says what a rank needs),
+physical core, capped by the memory the config says a rank needs; with too
+little memory free for half the cores, it stops and asks to close apps),
 pauses so the machine cools, traces them again with the Metal GPU tracer, and
 files everything in a new folder results/<benchmark>/<run-id>/:
 
@@ -54,6 +55,9 @@ COOLDOWN_S = 60
 # Memory left to macOS and other apps when the CPU leg's ranks are capped by
 # the config's per-rank need [GB]
 MEMORY_RESERVE_GB = 4.0
+# Memory kept back from what macOS reports free as the CPU leg starts [GB]:
+# the free share moves while a leg runs (other apps, the file cache)
+FREE_MEMORY_MARGIN_GB = 1.0
 # A Python process can die at random, mostly at exit, in the memory
 # allocator of macOS 26 and later, on an assertion of its deferred-reclaim
 # path that macOS's crash report names: one of 10 CPU ranks did in a smoke
@@ -155,15 +159,22 @@ def run(
     prints, sw = fingerprints(cfg), software()
 
     hw = mach.machine()
+    free_gb = mach.free_memory_gb(hw)
+    ranks = cpu_ranks(hw, cfg, free_gb)
+    if 2 * ranks < hw["cpu_cores"]:
+        # a CPU leg on so few ranks would understate the CPU badly
+        sys.exit(memory_shortage(benchmark, cfg, hw, free_gb, ranks))
     created = datetime.now().astimezone()
     run_id = f"{created:%Y-%m-%d-%H%M}_{mach.slug(hw)}_{tag}"
     out = RESULTS_DIR / benchmark / f"{run_id}.incomplete"
     out.mkdir(parents=True)
     print(f"benchmarking {mach.label(hw)}", flush=True)
 
-    ranks = cpu_ranks(hw, cfg)
     if ranks < hw["cpu_cores"]:
-        print(f"CPU leg capped at {ranks} MPI ranks by memory", flush=True)
+        print(
+            f"CPU leg capped at {ranks} MPI ranks by memory ({free_gb:.1f} GB free)",
+            flush=True,
+        )
     legs = {"cpu": run_leg(cpu_command(kind, ranks, config_path, out / "cpu.json"))}
     print(f"cooling down for {COOLDOWN_S} s", flush=True)
     time.sleep(COOLDOWN_S)
@@ -188,6 +199,7 @@ def run(
         "tag": tag,
         "machine": hw,
         "mpi_ranks": ranks,
+        "memory_free_gb": round(free_gb, 1),
         "conditions_at_launch": at_launch,
         "legs": legs,
         "fingerprints": prints,
@@ -353,18 +365,37 @@ def build_problem(
     return None
 
 
-def cpu_ranks(hw: dict[str, Any], cfg: dict[str, Any]) -> int:
+def cpu_ranks(hw: dict[str, Any], cfg: dict[str, Any], free_gb: float) -> int:
     """One MPI rank per physical core, capped by memory if the config says.
 
     A config's ``execution.cpu_rank_memory_gb`` is the peak memory one rank
-    needs; the ranks then fit in the machine's memory less
-    MEMORY_RESERVE_GB, so an 8 GB Mac runs fewer ranks rather than swapping.
+    needs. The ranks then fit both in the machine's memory less
+    MEMORY_RESERVE_GB, so a smaller Mac runs fewer ranks rather than
+    swapping, and in the memory free now (``free_gb`` [GB]) less
+    FREE_MEMORY_MARGIN_GB, so open apps do not push the leg into swap.
     """
     per_rank = cfg.get("execution", {}).get("cpu_rank_memory_gb")
     if per_rank is None:
         return hw["cpu_cores"]
-    fit = int((hw["memory_gb"] - MEMORY_RESERVE_GB) // float(per_rank))
-    return max(1, min(hw["cpu_cores"], fit))
+    room = min(hw["memory_gb"] - MEMORY_RESERVE_GB, free_gb - FREE_MEMORY_MARGIN_GB)
+    return max(1, min(hw["cpu_cores"], int(room // float(per_rank))))
+
+
+def memory_shortage(
+    benchmark: str,
+    cfg: dict[str, Any],
+    hw: dict[str, Any],
+    free_gb: float,
+    ranks: int,
+) -> str:
+    """Why a benchmark will not run with this little memory free, and what to do."""
+    per_rank = cfg["execution"]["cpu_rank_memory_gb"]
+    return (
+        f"{benchmark}: only {free_gb:.1f} of {hw['memory_gb']} GB of memory is "
+        f"free, room for {ranks} CPU ranks of {per_rank} GB, fewer than half of "
+        f"this Mac's {hw['cpu_cores']} cores. Close other apps (browsers, chat, "
+        "IDEs) and run it again; benchmarks that finished before it are filed."
+    )
 
 
 def cpu_command(

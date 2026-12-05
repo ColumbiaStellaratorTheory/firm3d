@@ -50,3 +50,8 @@ sampling: # as the example: numpy's global generator, seeded once
   population: 100000 # particles the example draws; an ensemble is its first n
 
 seed: 1800 # the example's global seed
+
+execution: # how the legs run, not what they compute: left out of the run fingerprint
+  # peak memory per CPU MPI rank [GB]. Measured on an M4 (2026-12-04, /usr/bin/time -l,
+  # 2 ranks, 40 particles): 0.44 GB resident, 0.41 GB footprint.
+  cpu_rank_memory_gb: 0.5

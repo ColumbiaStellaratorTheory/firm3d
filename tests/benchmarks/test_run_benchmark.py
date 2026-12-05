@@ -10,29 +10,90 @@ from tooling import common as bc
 from tooling import fingerprints as fp
 from tooling import kinds
 import run_benchmark as rb
+from tests.benchmarks.support import machine_record
 
 
 def config(name: str) -> dict:
     return bc.load_config(bc.config_path(name))
 
 
+# free memory [GB] that caps nothing, for the tests of the other caps
+PLENTY_FREE_GB = 1024.0
+
+
 class TestCpuRanks(unittest.TestCase):
     def test_one_rank_per_core_without_a_memory_hint(self) -> None:
-        self.assertEqual(rb.cpu_ranks({"cpu_cores": 10, "memory_gb": 8}, {}), 10)
+        hw = {"cpu_cores": 10, "memory_gb": 8}
+        self.assertEqual(rb.cpu_ranks(hw, {}, PLENTY_FREE_GB), 10)
 
     def test_memory_caps_the_ranks(self) -> None:
         cfg = {"execution": {"cpu_rank_memory_gb": 1.0}}
         hw = {"cpu_cores": 10, "memory_gb": 8}
         expected = int((8 - rb.MEMORY_RESERVE_GB) // 1.0)
-        self.assertEqual(rb.cpu_ranks(hw, cfg), expected)
+        self.assertEqual(rb.cpu_ranks(hw, cfg, PLENTY_FREE_GB), expected)
+
+    def test_free_memory_caps_the_ranks(self) -> None:
+        # a 16 GB Mac with apps open: 6 GB free leaves room for 2 ranks of 2 GB
+        cfg = {"execution": {"cpu_rank_memory_gb": 2.0}}
+        hw = {"cpu_cores": 10, "memory_gb": 16}
+        expected = int((6.0 - rb.FREE_MEMORY_MARGIN_GB) // 2.0)
+        self.assertEqual(rb.cpu_ranks(hw, cfg, 6.0), expected)
+        # with more free than the machine's memory less the reserve, the
+        # reserve decides
+        expected = int((16 - rb.MEMORY_RESERVE_GB) // 2.0)
+        self.assertEqual(rb.cpu_ranks(hw, cfg, 15.0), expected)
 
     def test_never_more_ranks_than_cores(self) -> None:
         cfg = {"execution": {"cpu_rank_memory_gb": 0.1}}
-        self.assertEqual(rb.cpu_ranks({"cpu_cores": 10, "memory_gb": 128}, cfg), 10)
+        hw = {"cpu_cores": 10, "memory_gb": 128}
+        self.assertEqual(rb.cpu_ranks(hw, cfg, PLENTY_FREE_GB), 10)
 
     def test_always_at_least_one_rank(self) -> None:
         cfg = {"execution": {"cpu_rank_memory_gb": 64.0}}
-        self.assertEqual(rb.cpu_ranks({"cpu_cores": 10, "memory_gb": 8}, cfg), 1)
+        hw = {"cpu_cores": 10, "memory_gb": 8}
+        self.assertEqual(rb.cpu_ranks(hw, cfg, PLENTY_FREE_GB), 1)
+
+    def test_every_suite_config_gives_its_rank_memory(self) -> None:
+        # the free-memory cap needs it: without it a leg runs on every core
+        for name in bc.suite_benchmarks():
+            with self.subTest(name):
+                self.assertGreater(config(name)["execution"]["cpu_rank_memory_gb"], 0.0)
+
+
+class TestMemoryShortage(unittest.TestCase):
+    """run() stops before a CPU leg that fits on fewer than half the cores."""
+
+    HW = machine_record(cpu_cores=10, memory_gb=16)
+    CFG = {"execution": {"cpu_rank_memory_gb": 2.0}}
+
+    def run_with_free(self, free_gb: float, results: Path) -> None:
+        kind = kinds.kind({"kind": "loss"})
+        with (
+            mock.patch.object(rb, "RESULTS_DIR", results),
+            mock.patch.object(rb, "fingerprints", return_value={}),
+            mock.patch.object(rb, "software", return_value={}),
+            mock.patch.object(rb.mach, "machine", return_value=self.HW),
+            mock.patch.object(rb.mach, "free_memory_gb", return_value=free_gb),
+            mock.patch.object(rb, "run_leg", side_effect=RuntimeError("leg")),
+        ):
+            rb.run("upstream-saw", self.CFG, kind, "tester", {})
+
+    def test_stops_below_half_the_cores(self) -> None:
+        # 9 GB free: (9 - 1) // 2 = 4 ranks of 10 cores
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit) as stop:
+                self.run_with_free(9.0, Path(tmp))
+            self.assertIn("Close other apps", str(stop.exception.code))
+            self.assertIn("room for 4 CPU ranks", str(stop.exception.code))
+            self.assertEqual(list(Path(tmp).iterdir()), [])  # no run folder
+
+    def test_runs_on_half_the_cores(self) -> None:
+        # 11 GB free: (11 - 1) // 2 = 5 ranks of 10 cores, so the CPU leg starts
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            self.assertRaisesRegex(RuntimeError, "leg"),
+        ):
+            self.run_with_free(11.0, Path(tmp))
 
 
 class TestBuildProblem(unittest.TestCase):

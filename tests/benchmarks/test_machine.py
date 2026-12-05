@@ -81,6 +81,24 @@ class TestStopwatch(unittest.TestCase):
         self.assertEqual(self.conditions("linux"), {"wall_s": 4.0, "others_cores": 0.5})
 
 
+class TestFreeMemory(unittest.TestCase):
+    def test_parses_memory_pressure(self) -> None:
+        text = (
+            "The system has 17179869184 (4194304 pages with a page size of 4096).\n"
+            "System-wide memory free percentage: 75%\n"
+        )
+        self.assertEqual(mach.parse_free_percentage(text), 75)
+
+    def test_rejects_other_output(self) -> None:
+        with self.assertRaises(ValueError):
+            mach.parse_free_percentage("memory_pressure: command failed\n")
+
+    def test_free_share_of_the_machine(self) -> None:
+        text = "System-wide memory free percentage: 25%\n"
+        with mock.patch.object(mach, "_run", return_value=text):
+            self.assertEqual(mach.free_memory_gb({"memory_gb": 16}), 4.0)
+
+
 @unittest.skipUnless(sys.platform == "darwin", "reads macOS hardware and state")
 class TestThisMac(unittest.TestCase):
     def test_process_times_include_this_process(self) -> None:
@@ -94,6 +112,10 @@ class TestThisMac(unittest.TestCase):
             record["cpu_performance_cores"] + record["cpu_efficiency_cores"],
         )
         self.assertGreater(record["gpu_cores"], 0)
+
+    def test_free_memory(self) -> None:
+        memory_gb = mach.machine()["memory_gb"]
+        self.assertTrue(0 < mach.free_memory_gb({"memory_gb": memory_gb}) <= memory_gb)
 
     def test_conditions(self) -> None:
         now = mach.conditions()
