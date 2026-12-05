@@ -112,8 +112,8 @@ its crash report), and a leg killed that way is run once more and the
 rerun recorded; its results are unaffected. Each CPU leg runs one MPI rank
 per core, fewer if the memory free as it starts would not hold them (the
 run records how much was free); if it would not hold ranks for half the
-cores, the run stops there and asks you to close apps, with the benchmarks
-before it filed.
+cores, that benchmark is skipped with a message to close apps, the others
+run, and the run ends with the command to run the skipped ones again.
 
 **3. Submit** — see [Submitting a run](#submitting-a-run).
 

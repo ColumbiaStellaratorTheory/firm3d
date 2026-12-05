@@ -3,7 +3,8 @@
 The one command contributors run. It checks the machine is fit to benchmark,
 traces the benchmark's workloads with the MPI CPU tracer (one rank per
 physical core, capped by the memory the config says a rank needs; with too
-little memory free for half the cores, it stops and asks to close apps),
+little memory free for half the cores, it skips the benchmark and asks to
+close apps),
 pauses so the machine cools, traces them again with the Metal GPU tracer, and
 files everything in a new folder results/<benchmark>/<run-id>/:
 
@@ -80,14 +81,15 @@ def main() -> None:
     """Check the machine once, then run each requested benchmark in turn.
 
     Every requested config is validated before anything runs. A benchmark
-    whose leg fails or whose sanity check fails does not stop the others;
-    they are listed at the end, and the exit status is then non-zero.
+    whose leg fails or whose sanity check fails does not stop the others,
+    nor does one skipped for too little free memory (MemoryShortageError); they
+    are listed at the end, and the exit status is then non-zero.
     """
     args = parse_args()
     names = bc.suite_benchmarks() if args.all else args.benchmarks
     plans = [plan(name) for name in names]  # a bad config fails before any run
     at_launch = preflight(args.allow_dirty)
-    failed = []
+    failed, skipped = [], []
     for i, (name, cfg, kind) in enumerate(plans):
         if i > 0:
             # the last benchmark's GPU leg has just ended: let the machine cool,
@@ -101,12 +103,30 @@ def main() -> None:
         except subprocess.CalledProcessError as e:
             print(f"{name}: a leg failed ({e}); its run folder stays .incomplete")
             passed = False
+        except MemoryShortageError as e:
+            print(e, flush=True)
+            skipped.append(name)
+            continue
         if not passed:
             failed.append(name)
     if len(plans) > 1:
-        print(f"\n{len(plans) - len(failed)} of {len(plans)} benchmarks ran and passed")
+        passed_n = len(plans) - len(failed) - len(skipped)
+        print(f"\n{passed_n} of {len(plans)} benchmarks ran and passed")
+    problems = []
     if failed:
-        sys.exit(f"failed or did not pass the sanity check: {', '.join(failed)}")
+        problems.append(f"failed or did not pass the sanity check: {', '.join(failed)}")
+    if skipped:
+        problems.append(
+            f"skipped, too little memory free: {', '.join(skipped)}; close other "
+            "apps, then run them with: ../.venv/bin/python run_benchmark.py "
+            f"{' '.join(skipped)} --tag {args.tag}"
+        )
+    if problems:
+        sys.exit("\n".join(problems))
+
+
+class MemoryShortageError(Exception):
+    """Too little memory is free for a benchmark's CPU leg on half the cores."""
 
 
 def plan(name: str) -> tuple[str, dict[str, Any], kinds.Kind]:
@@ -152,6 +172,9 @@ def run(
     ------
     subprocess.CalledProcessError
         If a leg fails; its run folder is left as <run-id>.incomplete.
+    MemoryShortageError
+        If the memory free holds CPU ranks for fewer than half the cores;
+        nothing has run then, and no run folder is made.
     """
     config_path = bc.config_path(benchmark)
     # the code and inputs the run starts from; edits made while it runs must
@@ -163,7 +186,7 @@ def run(
     ranks = cpu_ranks(hw, cfg, free_gb)
     if 2 * ranks < hw["cpu_cores"]:
         # a CPU leg on so few ranks would understate the CPU badly
-        sys.exit(memory_shortage(benchmark, cfg, hw, free_gb, ranks))
+        raise MemoryShortageError(memory_shortage(benchmark, cfg, hw, free_gb, ranks))
     created = datetime.now().astimezone()
     run_id = f"{created:%Y-%m-%d-%H%M}_{mach.slug(hw)}_{tag}"
     out = RESULTS_DIR / benchmark / f"{run_id}.incomplete"
@@ -393,8 +416,8 @@ def memory_shortage(
     return (
         f"{benchmark}: only {free_gb:.1f} of {hw['memory_gb']} GB of memory is "
         f"free, room for {ranks} CPU ranks of {per_rank} GB, fewer than half of "
-        f"this Mac's {hw['cpu_cores']} cores. Close other apps (browsers, chat, "
-        "IDEs) and run it again; benchmarks that finished before it are filed."
+        f"this Mac's {hw['cpu_cores']} cores, so it is skipped. Close other apps "
+        "(browsers, chat, IDEs) and run it again."
     )
 
 
