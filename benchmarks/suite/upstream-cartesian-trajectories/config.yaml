@@ -56,3 +56,8 @@ validation:
   tmin_s: 1.0e-6 # start of the loss-fraction curve [s]
 
 seed: 8 # numpy global seed before each ensemble's draw (upstream's example does not seed)
+
+execution: # how the legs run, not what they compute: left out of the run fingerprint
+  # peak memory per CPU MPI rank [GB]. Measured on an M4 (2026-12-04, /usr/bin/time -l,
+  # 2 ranks, 40 particles): 1.24 GB resident, 1.17 GB footprint. 1.25 runs a 16 GB Mac on 9 ranks.
+  cpu_rank_memory_gb: 1.25
