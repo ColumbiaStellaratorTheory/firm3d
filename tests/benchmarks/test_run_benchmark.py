@@ -61,7 +61,7 @@ class TestCpuRanks(unittest.TestCase):
 
 
 class TestMemoryShortage(unittest.TestCase):
-    """run() stops before a CPU leg that fits on fewer than half the cores."""
+    """run() skips a benchmark whose CPU leg fits on fewer than half the cores."""
 
     HW = machine_record(cpu_cores=10, memory_gb=16)
     CFG = {"execution": {"cpu_rank_memory_gb": 2.0}}
@@ -78,13 +78,13 @@ class TestMemoryShortage(unittest.TestCase):
         ):
             rb.run("upstream-saw", self.CFG, kind, "tester", {})
 
-    def test_stops_below_half_the_cores(self) -> None:
+    def test_skips_below_half_the_cores(self) -> None:
         # 9 GB free: (9 - 1) // 2 = 4 ranks of 10 cores
         with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(SystemExit) as stop:
+            with self.assertRaises(rb.MemoryShortageError) as shortage:
                 self.run_with_free(9.0, Path(tmp))
-            self.assertIn("Close other apps", str(stop.exception.code))
-            self.assertIn("room for 4 CPU ranks", str(stop.exception.code))
+            self.assertIn("Close other apps", str(shortage.exception))
+            self.assertIn("room for 4 CPU ranks", str(shortage.exception))
             self.assertEqual(list(Path(tmp).iterdir()), [])  # no run folder
 
     def test_runs_on_half_the_cores(self) -> None:
@@ -94,6 +94,30 @@ class TestMemoryShortage(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "leg"),
         ):
             self.run_with_free(11.0, Path(tmp))
+
+
+class TestMain(unittest.TestCase):
+    def test_a_skipped_benchmark_does_not_stop_the_others(self) -> None:
+        names = ["conservation-qh", "upstream-saw"]
+        args = mock.Mock(all=False, benchmarks=names, tag="tester", allow_dirty=False)
+        plans = [(name, {}, None) for name in names]
+        ran = mock.Mock(side_effect=[rb.MemoryShortageError("short"), True])
+        with (
+            mock.patch.object(rb, "parse_args", return_value=args),
+            mock.patch.object(rb, "plan", side_effect=plans),
+            mock.patch.object(rb, "preflight", return_value={}),
+            mock.patch.object(rb, "checked_conditions", return_value={}),
+            mock.patch.object(rb.time, "sleep"),
+            mock.patch.object(rb, "run", ran),
+            mock.patch("builtins.print"),
+            self.assertRaises(SystemExit) as end,
+        ):
+            rb.main()
+        self.assertEqual([c.args[0] for c in ran.call_args_list], names)
+        message = str(end.exception.code)
+        self.assertIn("skipped, too little memory free: conservation-qh", message)
+        self.assertIn("run_benchmark.py conservation-qh --tag tester", message)
+        self.assertNotIn("failed", message)
 
 
 class TestBuildProblem(unittest.TestCase):
