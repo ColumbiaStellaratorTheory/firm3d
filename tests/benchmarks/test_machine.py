@@ -57,19 +57,28 @@ class TestStopwatch(unittest.TestCase):
         self.assertEqual(set(clock.timing), {"wall_s"})
         self.assertGreaterEqual(clock.wall_s, 0.0)
 
-    def test_others_cores_over_the_span(self) -> None:
+    def conditions(self, platform: str) -> dict:
         snapshots = iter([{1: 0.0, 9: 0.0}, {1: 2.0, 9: 50.0}])
         with (
             mock.patch.object(mach, "cpu_seconds_by_process", lambda: next(snapshots)),
             mock.patch.object(mach, "thermal_state", lambda: "fair"),
+            mock.patch.object(mach.sys, "platform", platform),
             mock.patch.object(mach.time, "time", side_effect=[0.0, 0.0, 4.0, 4.0]),
             mach.Stopwatch({9}) as clock,
         ):
             pass
+        return clock.timing
+
+    def test_others_cores_over_the_span(self) -> None:
         # process 1 used 2 s of CPU over 4 s; 9 is the job's own
         self.assertEqual(
-            clock.timing, {"wall_s": 4.0, "others_cores": 0.5, "thermal_state": "fair"}
+            self.conditions("darwin"),
+            {"wall_s": 4.0, "others_cores": 0.5, "thermal_state": "fair"},
         )
+
+    def test_thermal_state_only_on_macos(self) -> None:
+        """The tooling's tests also run on Linux CI, which has no NSProcessInfo."""
+        self.assertEqual(self.conditions("linux"), {"wall_s": 4.0, "others_cores": 0.5})
 
 
 @unittest.skipUnless(sys.platform == "darwin", "reads macOS hardware and state")

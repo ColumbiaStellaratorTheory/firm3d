@@ -39,7 +39,15 @@ class TestSerial(unittest.TestCase):
 @unittest.skipIf(shutil.which("mpiexec") is None, "mpiexec not available")
 class TestRanks(unittest.TestCase):
     def test_under_mpiexec(self):
-        env = {**os.environ, "OMP_NUM_THREADS": "1", "VECLIB_MAXIMUM_THREADS": "1"}
+        env = {
+            **os.environ,
+            "OMP_NUM_THREADS": "1",
+            "VECLIB_MAXIMUM_THREADS": "1",
+            # let Open MPI (4: OMPI_, 5: PRTE_) start more ranks than the
+            # machine has cores, as on two-core CI runners; others ignore them
+            "OMPI_MCA_rmaps_base_oversubscribe": "1",
+            "PRTE_MCA_rmaps_default_mapping_policy": ":oversubscribe",
+        }
         run = subprocess.run(
             ["mpiexec", "-n", str(RANKS), sys.executable, "-m", "mpi4py", WORKER],
             capture_output=True,
