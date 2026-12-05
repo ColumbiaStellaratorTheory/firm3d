@@ -100,6 +100,27 @@ def conditions() -> dict[str, Any]:
     }
 
 
+def free_memory_gb(m: dict[str, Any]) -> float:
+    """Memory free for a new job on this Mac now [GB], as macOS's
+    ``memory_pressure`` reports it: unused memory and what macOS can reclaim
+    without swapping, as a share of the machine's ``memory_gb`` (machine())."""
+    return parse_free_percentage(_run("memory_pressure", "-Q")) / 100 * m["memory_gb"]
+
+
+def parse_free_percentage(text: str) -> int:
+    """The free share [%] in ``memory_pressure -Q`` output.
+
+    Raises
+    ------
+    ValueError
+        If the output has no "System-wide memory free percentage" line.
+    """
+    found = re.search(r"System-wide memory free percentage:\s*(\d+)%", text)
+    if found is None:
+        raise ValueError(f"no free percentage in memory_pressure output: {text!r}")
+    return int(found.group(1))
+
+
 def thermal_state() -> str:
     """macOS's system-wide thermal state, one of THERMAL_STATES."""
     return THERMAL_STATES[_process_info(b"thermalState", ctypes.c_long)]

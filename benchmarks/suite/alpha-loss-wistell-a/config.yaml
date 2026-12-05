@@ -33,3 +33,8 @@ validation:
   tmin_s: 1.0e-5 # start of the loss-fraction curve [s]
 
 seed: 42 # RNG seed for position and velocity sampling
+
+execution: # how the legs run, not what they compute: left out of the run fingerprint
+  # peak memory per CPU MPI rank [GB]. Measured on an M4 (2026-12-04, /usr/bin/time -l,
+  # 2 ranks, 40 particles): 0.79 GB resident, 0.75 GB footprint.
+  cpu_rank_memory_gb: 1.0
