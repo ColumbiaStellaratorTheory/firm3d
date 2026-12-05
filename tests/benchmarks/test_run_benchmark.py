@@ -1,4 +1,6 @@
 import dataclasses
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -174,6 +176,68 @@ class TestPlan(unittest.TestCase):
     def test_an_unknown_benchmark_is_refused_with_the_suite(self) -> None:
         with self.assertRaisesRegex(SystemExit, "no benchmark 'nope'.*upstream-saw"):
             rb.plan("nope")
+
+
+# a crash report's text as macOS writes it: JSON, the assertion's quotes escaped
+FAULT_REPORT = (
+    '{"asi": {"libsystem_malloc.dylib": ["BUG IN LIBMALLOC: malloc assertion '
+    '\\"err == VM_RECLAIM_SUCCESS\\" failed (xzone_segment.c:342)"]}}'
+)
+
+
+class TestAllocatorFault(unittest.TestCase):
+    """A leg killed by macOS's allocator fault is run once more; nothing else is."""
+
+    def report(self, folder: Path, name: str, text: str, mtime: float) -> None:
+        path = folder / name
+        path.write_text(text)
+        os.utime(path, (mtime, mtime))
+
+    def test_a_new_report_of_the_fault_is_found(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.report(folder, "python3.12-new.ips", FAULT_REPORT, 2000.0)
+            self.assertTrue(rb.allocator_fault_since(1000.0, folder, wait_s=0))
+
+    def test_old_reports_and_other_crashes_are_not(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.report(folder, "python3.12-old.ips", FAULT_REPORT, 500.0)
+            self.report(folder, "python3.12-other.ips", '{"asi": {}}', 2000.0)
+            self.report(folder, "Metal-new.ips", FAULT_REPORT, 2000.0)
+            self.assertFalse(rb.allocator_fault_since(1000.0, folder, wait_s=0))
+
+    def run_leg(self, outcomes: list[bool], fault: bool) -> tuple[dict, int]:
+        """run_leg with the leg's runs succeeding or failing as outcomes say."""
+        calls = iter(outcomes)
+
+        def leg(cmd: list[str], **kwargs: object) -> None:
+            if not next(calls):
+                raise subprocess.CalledProcessError(133, cmd)
+
+        with (
+            mock.patch.object(rb.subprocess, "run", side_effect=leg) as run,
+            mock.patch.object(rb, "allocator_fault_since", return_value=fault),
+            mock.patch.object(rb.mach, "conditions", return_value={}),
+        ):
+            return rb.run_leg(["leg"]), run.call_count
+
+    def test_a_leg_killed_by_the_fault_runs_again(self) -> None:
+        leg, runs = self.run_leg([False, True], fault=True)
+        self.assertEqual((leg["reruns"], runs), (1, 2))
+
+    def test_a_clean_leg_runs_once_and_records_no_rerun(self) -> None:
+        leg, runs = self.run_leg([True], fault=False)
+        self.assertEqual(runs, 1)
+        self.assertNotIn("reruns", leg)
+
+    def test_any_other_failure_is_not_rerun(self) -> None:
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_leg([False, True], fault=False)
+
+    def test_a_second_failure_is_not_rerun(self) -> None:
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_leg([False, False, True], fault=True)
 
 
 if __name__ == "__main__":

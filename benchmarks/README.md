@@ -104,7 +104,11 @@ run ends by listing any that failed. Each run refuses to start on
 battery, in Low Power Mode, on a stale build or one with OpenMP (re-run the
 install script for either), or with uncommitted changes,
 and ends by printing your numbers and either "Sanity check passed" or why
-not. A failed run must not be submitted: report it instead.
+not. A failed run must not be submitted: report it instead. One failure is
+handled for you: on macOS 26 and later, a process can die at random on an
+assertion in macOS's own memory allocator (`err == VM_RECLAIM_SUCCESS` in
+its crash report), and a leg killed that way is run once more and the
+rerun recorded; its results are unaffected.
 
 **3. Submit** — see [Submitting a run](#submitting-a-run).
 
