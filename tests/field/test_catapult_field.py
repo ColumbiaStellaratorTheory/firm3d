@@ -1,9 +1,11 @@
 import mmap
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
+from firm3d.catapult import utils
 from firm3d.catapult.field import CatapultBoozerField, CatapultPerturbedBoozerField
 from firm3d.catapult.tracing import (
     save_trajectories_boozer_gpu,
@@ -13,6 +15,7 @@ from firm3d.catapult.tracing import (
 from firm3d.catapult.utils import boozer_interpolant, boozer_saw_interpolant
 from firm3d.field.boozermagneticfield import (
     BoozerRadialInterpolant,
+    InterpolatedBoozerField,
     ShearAlfvenWavesSuperposition,
 )
 from firm3d.field.tracing import trace_particles_boozer
@@ -90,6 +93,52 @@ class TestCatapultBoozerField(unittest.TestCase):
         cfield = CatapultBoozerField(field, *RESOLUTION)
         self.assertFalse(cfield.vacuum)
         self.assertEqual(cfield.field_type, "")
+
+    def test_window_layout(self):
+        # window w, the cell (cs, ct, cz) in C order, holds the grid point
+        # (3 cs + i, 3 ct + j, 3 cz + k) in place 16 i + 4 j + k
+        for field, vacuum, ncols in (
+            (self.field, True, 6),
+            (BoozerRadialInterpolant(filename_mhd, 3), False, 12),
+        ):
+            srange, trange, zrange, table, _ = boozer_interpolant(
+                field, field.nfp, *RESOLUTION, vacuum=vacuum
+            )
+            self.assertEqual(table.shape, (int(np.prod(RESOLUTION)), ncols, 64))
+            grids = [np.linspace(*r) for r in (srange, trange, zrange)]
+            cells = np.ndindex(*RESOLUTION)
+            places = np.indices((4, 4, 4)).reshape(3, 64).T
+            for window, cell in enumerate(cells):
+                index = 3 * np.array(cell) + places
+                field.set_points(
+                    np.column_stack([g[index[:, d]] for d, g in enumerate(grids)])
+                )
+                columns = [field.modB(), field.modB_derivs(), field.G()]
+                if not vacuum:
+                    columns += [field.dGds(), field.I(), field.dIds()]
+                columns.append(field.iota())
+                if not vacuum:
+                    columns += [field.K(), field.K_derivs()]
+                # evaluated at 64 points instead of the whole grid, the field
+                # may sum its Fourier series another way: equal to rounding
+                np.testing.assert_allclose(
+                    table[window], np.hstack(columns).T, rtol=1e-12, atol=1e-12
+                )
+
+    def test_blocks(self):
+        # the field is evaluated a block of grid points at a time; a field
+        # that evaluates each point alone gives the same table in any blocks
+        field = InterpolatedBoozerField(
+            self.field, 3, ns_interp=8, ntheta_interp=8, nzeta_interp=8
+        )
+        whole = boozer_interpolant(field, field.nfp, *RESOLUTION, vacuum=True)
+        npoints = np.prod([3 * n + 1 for n in RESOLUTION])
+        with patch.object(utils, "_TABLE_BLOCK_POINTS", 100):
+            self.assertGreater(npoints, 3 * utils._TABLE_BLOCK_POINTS)
+            blocks = boozer_interpolant(field, field.nfp, *RESOLUTION, vacuum=True)
+        self.assertEqual(blocks[:3], whole[:3])
+        np.testing.assert_array_equal(blocks[3], whole[3])
+        self.assertEqual(blocks[4], whole[4])
 
     def test_rejects(self):
         with self.assertRaises(ValueError):
