@@ -311,9 +311,15 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
     dmodBdzeta *= sign;
 
     gc_boozer_vacuum_xdot<T>(modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota,
-        mu_val, x1, x2, v_par,
+        mu_val, v_par,
         &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK], &derivs[3*PARTICLES_PER_BLOCK],
         mass_d, inv_psi0_charge_d);
+    // derivs now contains [s_dot, theta_dot, zeta_dot, v_par_dot] in Boozer coordinates
+    // map back to tracing coordinates (x1, x2, zeta, v_par)
+    T s_dot = derivs[0*PARTICLES_PER_BLOCK];
+    T theta_dot = derivs[1*PARTICLES_PER_BLOCK];
+    derivs[0*PARTICLES_PER_BLOCK] = s_dot*x1*inv_s - x2*theta_dot;
+    derivs[1*PARTICLES_PER_BLOCK] = s_dot*x2*inv_s + x1*theta_dot;
 
     // if collisions are turned on, write out the magnetic field magnitude
     if constexpr (coll){

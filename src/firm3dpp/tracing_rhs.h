@@ -1,7 +1,21 @@
 # pragma once
+#include <cmath>
+#include <type_traits>
 
 #include <cuda_runtime.h>
 
+template<typename T>
+__host__ __device__ __forceinline__ T hd_rhypot(T x, T y){
+#if defined(__CUDA_ARCH__)
+    if constexpr (std::is_same<T, float>::value) {
+        return rhypotf(x, y);
+    } else {
+        return rhypot(x, y);
+    }
+#else
+    return T(1) / std::hypot(x, y);
+#endif
+}
 
 template<typename T>
 __forceinline__ __host__ __device__ void gc_cartesian_vacuum_xdot(T B_x, T B_y, T B_z, T GradAbsB_x, T GradAbsB_y, T GradAbsB_z, T AbsB, T mu, T x, T y, T z, T v_par, 
@@ -23,20 +37,17 @@ __forceinline__ __host__ __device__ void gc_cartesian_vacuum_xdot(T B_x, T B_y, 
 
 
 template<typename T>
-__forceinline__ __host__ __device__ void gc_boozer_vacuum_xdot(T modB, T dmodBds, T dmodBdtheta, T dmodBdzeta, T G, T iota, T mu, T x1, T x2, T v_par,
-                                                T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
+__forceinline__ __host__ __device__ void gc_boozer_vacuum_xdot(T modB, T dmodBds, T dmodBdtheta, T dmodBdzeta, T G, T iota, T mu, T v_par,
+                                                T* __restrict__ s_dot, T* __restrict__ theta_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
                                                 T mass, T inv_psi0_charge){
-    T inv_s = rhypot(x1, x2);
+
 
     T modB_inv_G = modB / G;
 
     T fak1 = mass*(v_par*v_par/modB + mu) * inv_psi0_charge;
-    T sdot = -dmodBdtheta*fak1;
     T zetadot = v_par*modB_inv_G;
-    T tdot = dmodBds*fak1 + iota*zetadot;
-
-    x1_dot[0] = sdot*x1*inv_s - x2*tdot;
-    x2_dot[0] = sdot*x2*inv_s + x1*tdot;
+    s_dot[0] = -dmodBdtheta*fak1;
+    theta_dot[0] = dmodBds*fak1 + iota*zetadot;
     zeta_dot[0] = zetadot;
     v_par_dot[0] = -(iota*dmodBdtheta + dmodBdzeta)*mu*modB_inv_G;
 }
@@ -75,7 +86,7 @@ __forceinline__ __host__ __device__ void gc_boozer_xdot(T modB, T dmodBdpsi, T d
     // v||dot = (C |B|,theta - F |B|,zeta) mu |B| / (iota D)
     T vpardot = (C * dmodBdtheta - F * dmodBdzeta) * mu * modB * inv_D_iota;
 
-    T inv_s = rhypot(x1, x2);
+    T inv_s = hd_rhypot(x1, x2);
     x1_dot[0] = sdot*x1*inv_s - x2*tdot;
     x2_dot[0] = sdot*x2*inv_s + x1*tdot;
     zeta_dot[0] = zetadot;
@@ -91,7 +102,7 @@ __forceinline__ __device__ __host__ void gc_boozer_vacuum_saw_xdot(T modB, T dmo
     T mass, T charge, T inv_psi0, T inv_psi0_charge){
 
     T s = hypot(x1, x2);
-    T inv_s = rhypot(x1, x2);
+    T inv_s = hd_rhypot(x1, x2);
     T cos_theta = x1 * inv_s;
     T sin_theta = x2 * inv_s;
     
@@ -121,7 +132,7 @@ __forceinline__ __host__ __device__ void gc_boozer_nok_saw_xdot(T modB, T dmodBd
     T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
     T mass, T charge, T inv_psi0, T inv_psi0_charge){
     T s = hypot(x1, x2);
-    T inv_s = rhypot(x1, x2);
+    T inv_s = hd_rhypot(x1, x2);
     T cos_theta = x1 * inv_s;
     T sin_theta = x2 * inv_s;
 
@@ -170,7 +181,7 @@ __forceinline__ __host__ __device__ void fo_cartesian_xdot(T x1, T x2, T x3, T v
     x3_dot[0] = v3;
 
     // compute velocity derivs
-    T inv_r = rhypot(x1, x2);
+    T inv_r = hd_rhypot(x1, x2);
     T cos_phi = x1*inv_r;
     T sin_phi = x2*inv_r;
     T B_x = cos_phi * B_r - sin_phi * B_phi;
