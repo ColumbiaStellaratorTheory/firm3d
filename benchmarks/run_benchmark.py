@@ -54,6 +54,17 @@ COOLDOWN_S = 60
 # Memory left to macOS and other apps when the CPU leg's ranks are capped by
 # the config's per-rank need [GB]
 MEMORY_RESERVE_GB = 4.0
+# A Python process can die at random, mostly at exit, in the memory
+# allocator of macOS 26 and later, on an assertion of its deferred-reclaim
+# path that macOS's crash report names: one of 10 CPU ranks did in a smoke
+# run of the suite (2026-12-04), and llama.cpp issue 28357 reports the same.
+# A leg so killed is run once more: its results are bit-identical, so the
+# rerun costs only time. Any other failure is reported as before.
+# the assertion as a crash report holds it (JSON, its quotes escaped)
+ALLOCATOR_FAULT = "err == VM_RECLAIM_SUCCESS"
+CRASH_REPORTS = Path.home() / "Library" / "Logs" / "DiagnosticReports"
+# how long to wait for macOS to write a crash report after a leg fails [s]
+CRASH_REPORT_WAIT_S = 10.0
 # 1-minute load average per CPU core above which the preflight warns that
 # other processes compete with the CPU leg. macOS counts load generously: a
 # base M4 with a browser open idles near 4 on 10 cores, so lower bounds would
@@ -381,19 +392,57 @@ def cpu_command(
 def run_leg(cmd: list[str]) -> dict[str, Any]:
     """Run one benchmark leg; return its run conditions and duration.
 
+    A leg killed by the macOS allocator fault (ALLOCATOR_FAULT) is run once
+    more, which the result records as ``reruns`` and its duration includes.
+
     Raises
     ------
     subprocess.CalledProcessError
-        If the leg fails; the run folder is then left as <run-id>.incomplete.
+        If the leg fails otherwise, or again; the run folder is then left as
+        <run-id>.incomplete.
     """
     before = mach.conditions()
     t0 = time.time()
-    subprocess.run(cmd, cwd=BENCH_DIR, check=True)
-    return {
+    try:
+        subprocess.run(cmd, cwd=BENCH_DIR, check=True)
+        reruns = 0
+    except subprocess.CalledProcessError:
+        if not allocator_fault_since(t0):
+            raise
+        print(
+            "a process of this leg died on a known fault of macOS's memory "
+            "allocator (not of this code); running the leg again",
+            flush=True,
+        )
+        subprocess.run(cmd, cwd=BENCH_DIR, check=True)
+        reruns = 1
+    leg = {
         "conditions_before": before,
         "conditions_after": mach.conditions(),
         "duration_s": time.time() - t0,
     }
+    if reruns:
+        leg["reruns"] = reruns
+    return leg
+
+
+def allocator_fault_since(
+    t0: float, reports: Path = CRASH_REPORTS, wait_s: float = CRASH_REPORT_WAIT_S
+) -> bool:
+    """Whether a Python process died on ALLOCATOR_FAULT since time t0, as its
+    crash report says; macOS writes the report shortly after the death, so
+    this waits up to wait_s for one."""
+    deadline = time.time() + wait_s
+    while True:
+        for path in reports.glob("python*.ips"):
+            try:
+                if path.stat().st_mtime >= t0 and ALLOCATOR_FAULT in path.read_text():
+                    return True
+            except OSError:  # a report deleted or unreadable meanwhile
+                continue
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.5)
 
 
 def fingerprints(cfg: dict[str, Any]) -> dict[str, str]:
