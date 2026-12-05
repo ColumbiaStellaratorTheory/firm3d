@@ -124,7 +124,7 @@ will show as machines are added.
 - Tracing no-K fields on the GPU needed a small library change:
   `CatapultBoozerField` now tabulates K = 0 for them, and the full
   equations with K = 0 are exactly the no-K equations.
-- The CPU leg caps its MPI ranks by memory (about 0.64 GB per rank at
-  64³; `execution` in `config.yaml`), so an 8 GB Mac runs 5
-  ranks rather than swapping. The drifts do not depend on the rank count;
+- The CPU leg caps its MPI ranks by memory (up to about 2 GB per rank;
+  `execution` in `config.yaml`), so a 16 GB Mac runs 6 ranks rather than
+  exhausting its memory: at 10 ranks the leg took about 17 GB. The drifts do not depend on the rank count;
   the CPU times do.
