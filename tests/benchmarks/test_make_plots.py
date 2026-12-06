@@ -19,6 +19,7 @@ from tests.benchmarks.support import (
     TMAX,
     collisional_final_states,
     final_states,
+    loss_results,
     machine_record,
     marker_page,
     rng,
@@ -451,6 +452,58 @@ class TestTwoLossBenchmarks(unittest.TestCase):
         self.assertEqual(glance.count("markers lost"), 2)
 
 
+class TestLossBenchmarkWithoutLosses(unittest.TestCase):
+    """With no marker lost, the survivors carry the page and the glance row."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        cpu_states = final_states(N, TMAX, 0.0)
+        gpu_states = final_states(N, TMAX, 0.0, offset=1)  # decorrelated
+        write_run(
+            root / "results" / "loss-bench",
+            "m4",
+            created="2026-11-01T10:00Z",
+            tag="neil",
+            machine=machine_record(),
+            config=LOSS_CONFIG,
+            cpu=loss_results(cpu_states, 7.0),
+            metal=loss_results(gpu_states, 1.0),
+            arrays={
+                "cpu_final_states.npz": {"final_states": cpu_states},
+                "metal_final_states.npz": {"final_states": gpu_states},
+            },
+        )
+        suite_file(root, "loss-bench", "README.md").write_text(
+            marker_page("summary", "physics", "survivors")
+        )
+        (root / "README.md").write_text(marker_page("at-a-glance"))
+        run_make_plots(root)
+        cls.root = root
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
+
+    def test_writes_the_survivors_figure(self) -> None:
+        figure = suite_file(self.root, "loss-bench", "plots/survivors.png")
+        self.assertGreater(figure.stat().st_size, 10_000)
+
+    def test_page_compares_the_survivors(self) -> None:
+        page = suite_file(self.root, "loss-bench", "README.md").read_text()
+        self.assertIn("no marker lost in either trace", page)
+        self.assertIn("| Machine | Traces | Paired | s | pitch | energy error |", page)
+        self.assertIn(f"| CPU vs GPU | {N:,} |", page)
+
+    def test_glance_row_reports_the_survivors(self) -> None:
+        glance = (self.root / "README.md").read_text()
+        self.assertIn(
+            "no marker lost on either backend; survivors at tmax: s KS p", glance
+        )
+        self.assertIn("energy error, median abs, CPU ", glance)
+
+
 class TestPlottingNamedBenchmarks(unittest.TestCase):
     """Plotting some benchmarks keeps the other benchmarks' glance rows."""
 
@@ -567,6 +620,18 @@ class TestCollisionBenchmark(unittest.TestCase):
         self.assertIn("mean speed at tmax vs CPU", m4)
         self.assertIn("; vs CUDA ", m4)  # and against the reference run
         self.assertIn("(95% CI +", m1)  # the M1's shift of 0.01 v0 is resolved
+
+    def test_a_speed_shift_flags_the_speedup(self) -> None:
+        glance = (self.root / "README.md").read_text()
+        (block,) = mp.GLANCE_BLOCK.findall(glance)
+        m4, m1 = (line for line in block.splitlines() if line.startswith("<tr>"))
+        flag = "not like for like: at tol 1e-6 the CPU and GPU mean speeds"
+        self.assertNotIn(flag, m4)  # its backends agree
+        self.assertIn(flag, m1)
+        page = suite_file(self.root, "coll-bench", "README.md").read_text()
+        summary = page[: page.index("<!-- /make_plots:summary -->")]
+        self.assertEqual(summary.count("**Speedup not like for like**"), 1)
+        self.assertIn("Apple M1", summary[summary.index("**Speedup not") :])
 
 
 if __name__ == "__main__":

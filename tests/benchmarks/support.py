@@ -17,7 +17,9 @@ import numpy as np
 from ruamel.yaml import YAML
 
 from tooling import common as bc
+from tooling import survivor_fields as sf
 from tooling.analysis import collision_stats as cs
+from tooling.analysis import survivors as sv
 
 CONFIG = YAML(typ="safe").load((Path(__file__).parent / "config.yaml").read_text())
 SEED = int(CONFIG["seed"])
@@ -354,11 +356,33 @@ def run_make_plots(root: Path, names: list[str] | None = None) -> str:
     with (
         mock.patch.object(mp, "RESULTS_DIR", root / "results"),
         mock.patch.object(mp, "BENCH_DIR", root),
+        mock.patch.object(sf, "survivors", synthetic_survivors),
         contextlib.redirect_stderr(err),
         contextlib.redirect_stdout(io.StringIO()),
     ):
         mp.main(names or [])
     return err.getvalue()
+
+
+def synthetic_survivors(
+    cfg: dict[str, Any], finals: list[np.ndarray], tmax: float
+) -> list[sv.Survivors]:
+    """Stand-in for survivor_fields.survivors, which rebuilds a benchmark's
+    real field: the synthetic final states' s as the radial label, their
+    v_par as the pitch (a birth speed of 1 m/s), and an energy error of
+    their zeta, a uniform number in [0, 1), scaled to 1e-6."""
+    return [
+        sv.Survivors(
+            confined=~bc.lost_mask(final[:, 0], tmax),
+            radial=final[:, 1],
+            pitch=final[:, 4],
+            energy_error=SYNTHETIC_ENERGY_ERROR * final[:, 3],
+        )
+        for final in finals
+    ]
+
+
+SYNTHETIC_ENERGY_ERROR = 1e-6  # scale of synthetic_survivors' energy errors
 
 
 def suite_file(root: Path, benchmark: str, name: str) -> Path:
