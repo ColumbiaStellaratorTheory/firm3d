@@ -14,8 +14,10 @@
 // a fixed GPU time (macOS kills a command buffer that runs too long while the
 // display is on), with all per-particle state in device buffers; the host
 // redispatches until every particle has reached its tmax or left the plasma.
-// A collisional trace's dispatches are planned from a prediction of their
-// cost instead (CollisionalPlanner), and may cover the blocks in groups.
+// The next launch of the same workload starts from the size the last one
+// measured (DispatchMemory). A collisional trace's dispatches are planned from
+// a prediction of their cost instead (CollisionalPlanner), and may cover the
+// blocks in groups.
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -27,6 +29,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <limits>
 #include <stdexcept>
@@ -49,6 +52,8 @@ namespace {
 constexpr int THREADS_PER_BLOCK = 32;
 constexpr int PARTICLES_PER_BLOCK = 8;
 constexpr int N_DERIV_OUTPUTS = 4;
+// A trace dispatch's slot that traces no particle; must match the kernel's.
+constexpr uint32_t NO_PARTICLE = 0xFFFFFFFFu;
 
 // rhs_id values; must match metal_kernel.metal
 constexpr int RHS_BOOZER_VACUUM = 0;
@@ -163,6 +168,84 @@ int next_dispatch_steps(int steps, double gpu_s) {
     double scaled = gpu_s > 0.0 ? steps * TARGET_DISPATCH_S / gpu_s : 2.0 * steps;
     return (int)std::clamp(std::min(scaled, 2.0 * steps), 1.0,
                            (double)MAX_DISPATCH_STEPS);
+}
+
+// A dispatch's GPU time per step is a measure of the GPU when full only
+// while at least this fraction of the launch's particles is still tracing.
+constexpr double FULL_LAUNCH_FRACTION = 0.9;
+// A launch that carries its dispatch size from an earlier one aims its first
+// dispatch at this fraction of TARGET_DISPATCH_S, against the GPU's clock
+// having fallen since; the next dispatch scales up as usual.
+constexpr double CARRIED_TARGET_FRACTION = 0.5;
+
+// Trajectory saving launches a trace once per save interval, and every launch
+// would ramp its dispatches up from FIRST_DISPATCH_STEPS again: a launch of a
+// few hundred steps then runs as dispatches of 8, 16, 32, ... steps, each
+// paying the host round trip and the GPU's drain. The last workload's GPU time
+// per step, measured while the GPU was full, sizes the first dispatch of its
+// next launch instead. Anything else ramps up afresh: another table, waves or
+// parameters (a larger table or more interpolants lengthen a step), or more
+// particles than were measured, since more blocks can take longer per step;
+// fewer cannot. The memory lives in the process, so it is always this GPU's.
+class DispatchMemory {
+public:
+    // The first dispatch's steps for a launch of nparticles.
+    int first_steps(const TraceParams& params, const py::array_t<float>& table,
+                    const vector<float>& waves, int nparticles) const {
+        if (step_s_ <= 0.0 || nparticles > nparticles_ ||
+            !same_workload(params, table, waves)) {
+            return FIRST_DISPATCH_STEPS;
+        }
+        const double steps = CARRIED_TARGET_FRACTION * TARGET_DISPATCH_S / step_s_;
+        return (int)std::clamp(steps, (double)FIRST_DISPATCH_STEPS,
+                               (double)MAX_DISPATCH_STEPS);
+    }
+
+    // Remember a launch's GPU time per step with the GPU full, measured on
+    // its dispatch of the most steps that left FULL_LAUNCH_FRACTION of its
+    // particles tracing; a launch without one leaves the memory as it was.
+    void remember(const TraceParams& params, const py::array_t<float>& table,
+                  const vector<float>& waves, int nparticles, double step_s) {
+        if (step_s <= 0.0) {
+            return;
+        }
+        params_ = launch_free(params);
+        table_ = table.data();
+        table_size_ = (size_t)table.size();
+        waves_ = waves;
+        nparticles_ = nparticles;
+        step_s_ = step_s;
+    }
+
+private:
+    // params without what changes from one launch of a workload to the next
+    static TraceParams launch_free(TraceParams params) {
+        params.nparticles = 0;
+        params.max_steps = 0;
+        params.block_offset = 0;
+        return params;
+    }
+
+    bool same_workload(const TraceParams& params, const py::array_t<float>& table,
+                       const vector<float>& waves) const {
+        const TraceParams key = launch_free(params);
+        // all of TraceParams' members are 4 bytes, so it has no padding
+        return memcmp(&key, &params_, sizeof(TraceParams)) == 0 &&
+               table.data() == table_ && (size_t)table.size() == table_size_ &&
+               waves == waves_;
+    }
+
+    TraceParams params_ = {};
+    const float* table_ = nullptr;
+    size_t table_size_ = 0;
+    vector<float> waves_;
+    int nparticles_ = 0;
+    double step_s_ = 0.0;  // GPU time per step, GPU full; 0 until measured
+};
+
+DispatchMemory& dispatch_memory() {
+    static DispatchMemory memory;
+    return memory;
 }
 
 // Safety cap on steps per particle, so a step size collapsing to zero
@@ -293,7 +376,18 @@ struct TraceState {
     const uint8_t* left;
     const float* rates;     // per particle: sub-step rate, |K| / v, at the last kick
     const uint32_t* draws;  // per particle: random draws, one per sub-step
+    const uint32_t* slots;  // per slot: its particle, or NO_PARTICLE (trace_boozer)
 };
+
+// Call f(i) for each particle i in the slots of block b.
+template <typename F>
+void for_each_in_block(const TraceState& st, int b, F f) {
+    for (int k = b * PARTICLES_PER_BLOCK; k < (b + 1) * PARTICLES_PER_BLOCK; ++k) {
+        if (st.slots[k] != NO_PARTICLE) {
+            f((int)st.slots[k]);
+        }
+    }
+}
 
 // One dispatch of a planned round: blocks [first_block, first_block + blocks)
 // for the round's steps, and the cost the plan predicted for it.
@@ -305,17 +399,18 @@ struct DispatchGroup {
 
 class CollisionalPlanner {
 public:
-    CollisionalPlanner(int nparticles, int nblocks)
-        : n_(nparticles), nblocks_(nblocks),
+    explicit CollisionalPlanner(int nparticles)
+        : n_(nparticles),
           resident_(RESIDENT_BLOCKS_PER_CORE * gpu_core_count()),
           growth_(nparticles, MAX_STEP_GROWTH), rate_growth_(nparticles, 0.0),
           dt_start_(nparticles, 0.0f), rate_start_(nparticles, 0.0f),
           draws_start_(nparticles, 0) {}
 
-    // The next round: its steps per dispatch and its groups of blocks. The
-    // first round calibrates the time per unit of cost: one step of the
-    // first wave of blocks.
-    int plan(const TraceState& st, vector<DispatchGroup>& groups) {
+    // The next round over the first nblocks blocks of slots: its steps per
+    // dispatch and its groups of blocks. The first round calibrates the time
+    // per unit of cost: one step of the first wave of blocks.
+    int plan(const TraceState& st, int nblocks, vector<DispatchGroup>& groups) {
+        nblocks_ = nblocks;
         std::copy(st.dt, st.dt + n_, dt_start_.begin());
         std::copy(st.draws, st.draws + n_, draws_start_.begin());
         for (int i = 0; i < n_; ++i) {
@@ -374,10 +469,9 @@ public:
                 continue;  // finished before the dispatch
             }
             uint32_t substeps = 0;
-            const int end = std::min(n_, (b + 1) * PARTICLES_PER_BLOCK);
-            for (int i = b * PARTICLES_PER_BLOCK; i < end; ++i) {
+            for_each_in_block(st, b, [&](int i) {
                 substeps = std::max(substeps, st.draws[i] - draws_start_[i]);
-            }
+            });
             const double c = last_steps_ + SUBSTEP_COST * substeps;
             total += c;
             most = std::max(most, c);
@@ -435,10 +529,9 @@ private:
             std::fill(most.begin(), most.end(), 0.0);
             double tail_most = 0.0;
             bool active = false;
-            const int end = std::min(n_, (b + 1) * PARTICLES_PER_BLOCK);
-            for (int i = b * PARTICLES_PER_BLOCK; i < end; ++i) {
+            for_each_in_block(st, b, [&](int i) {
                 if (st.left[i] || !(st.t[i] < st.tmax[i])) {
-                    continue;
+                    return;
                 }
                 active = true;
                 double rate = st.rates[2 * i], slowing = st.rates[2 * i + 1];
@@ -469,7 +562,7 @@ private:
                     tail_most = std::max(
                         tail_most, substeps(rate, step, slowing, window + rest * step));
                 }
-            }
+            });
             if (!active) {
                 continue;  // a finished block costs nothing
             }
@@ -525,7 +618,8 @@ private:
                            [&](const DispatchGroup& g) { return g.cost <= budget_; });
     }
 
-    const int n_, nblocks_, resident_;
+    const int n_, resident_;
+    int nblocks_ = 0;                // blocks of slots this round
     vector<double> growth_;          // per particle: step-size growth per step
     vector<double> rate_growth_;     // per particle: sub-step rate growth per step, 0 unmeasured
     vector<float> dt_start_;         // per particle: step size at the round's start
@@ -1117,6 +1211,10 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         // the clock's compensation term (trace_boozer's Kahan sum), from 0
         id<MTLBuffer> t_lo_b = make_buffer(ctx.device, n*sizeof(float), nullptr,
                                            "t_lo");
+        // and the state's, laid out as the state, from 0: each launch starts
+        // from float32 coordinates
+        id<MTLBuffer> state_lo_b = make_buffer(ctx.device, 4*n*sizeof(float), nullptr,
+                                               "state_lo");
         id<MTLBuffer> dt_b = make_buffer(ctx.device, n*sizeof(float),
                                          array_ptr(dt_in), "dt");
         id<MTLBuffer> dtmax_b = make_buffer(ctx.device, n*sizeof(float), nullptr,
@@ -1127,6 +1225,17 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
                                             waves.data(), "the waves");
         memset(t_b.contents, 0, n*sizeof(float));
         memset(t_lo_b.contents, 0, n*sizeof(float));
+        memset(state_lo_b.contents, 0, 4*n*sizeof(float));
+        // the particle each slot of the trace kernel traces, set before each
+        // dispatch (regroup), and each particle's first-same-as-last
+        // derivative between dispatches, which the kernel overwrites before
+        // first reading it
+        const size_t nslots = (size_t)nblocks*PARTICLES_PER_BLOCK;
+        id<MTLBuffer> slots_b = make_buffer(ctx.device, nslots*sizeof(uint32_t), nullptr,
+                                            "the slots");
+        id<MTLBuffer> fsal_b = make_buffer(ctx.device, 4*n*sizeof(float), nullptr,
+                                           "the stage-0 derivatives");
+        memset(fsal_b.contents, 0, 4*n*sizeof(float));
         memset(left_b.contents, 0, n*sizeof(uint8_t));
         // collisional traces: the backgrounds, then each particle's Philox
         // draw count (from 0) and speed (from v_total); collisionless ones
@@ -1160,7 +1269,8 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         // setBytes then replaces
         NSArray<id<MTLBuffer>>* trace_buffers =
             @[state_b, quad_b, derivs_b, mu_b, tmax_b, t_b, dt_b, dtmax_b, left_b,
-              waves_b, waves_b, coll_b, draws_b, v_tot_b, t_lo_b, rate_b];
+              waves_b, waves_b, coll_b, draws_b, v_tot_b, t_lo_b, rate_b, state_lo_b,
+              slots_b, fsal_b];
         id<MTLComputePipelineState> trace = collisional ? ctx.trace_coll : ctx.trace;
         const float* t_host = (const float*)t_b.contents;
         const float* dt_host = (const float*)dt_b.contents;
@@ -1170,11 +1280,25 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         const auto wall0 = std::chrono::steady_clock::now();
         long dispatches = 0;
         long steps = 0;  // per particle, at most
+        int first_steps = 0;
         int most_steps = 0;
         double longest_s = 0.0;
-        // the particles still tracing; throws on the kernel's NaN step mark
-        auto count_active = [&]() {
-            long active = 0;
+        // The particles still tracing, regrouped into the first slot_blocks
+        // blocks of slots, the rest of which trace none, so that finished
+        // particles stop holding SIMD lanes (trace_boozer); returns how many
+        // there are, and throws on the kernel's NaN step mark. While fewer
+        // blocks than the GPU holds at once would do, they are spread over
+        // that many, up to the trace's: the GPU then runs every block at
+        // once, and a block of fewer particles steps sooner (its gathers are
+        // fewer), so packing them would slow the trace's tail.
+        uint32_t* slots_host = (uint32_t*)slots_b.contents;
+        const int spread_blocks = std::min(RESIDENT_BLOCKS_PER_CORE * gpu_core_count(),
+                                           nblocks);
+        vector<uint32_t> active_ids;
+        active_ids.reserve(n);
+        int slot_blocks = 0;
+        auto regroup = [&]() {
+            active_ids.clear();
             for (int i = 0; i < nparticles; ++i) {
                 if (std::isnan(dt_host[i])) {  // the kernel's mark (trace_step)
                     throw std::runtime_error(
@@ -1184,7 +1308,17 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
                         " s (a NaN or infinite field or RHS, e.g. a start on the "
                         "magnetic axis)");
                 }
-                active += (!left_host[i] && t_host[i] < tmax_f[i]) ? 1 : 0;
+                if (!left_host[i] && t_host[i] < tmax_f[i]) {
+                    active_ids.push_back((uint32_t)i);
+                }
+            }
+            const long active = (long)active_ids.size();
+            const int packed = (int)((active + PARTICLES_PER_BLOCK - 1) / PARTICLES_PER_BLOCK);
+            slot_blocks = active > 0 ? std::max(packed, spread_blocks) : 0;
+            std::fill(slots_host, slots_host + nslots, NO_PARTICLE);
+            for (long j = 0; j < active; ++j) {  // round robin over the blocks
+                slots_host[(j % slot_blocks)*PARTICLES_PER_BLOCK + j / slot_blocks] =
+                    active_ids[j];
             }
             if (active > 0 && steps >= MAX_TRACE_STEPS) {
                 throw std::runtime_error(
@@ -1199,7 +1333,9 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         // early enough that nearly all particles are active
         auto dispatch = [&](int first, int blocks) {
             static const char* capture_path = std::getenv("FIRM3D_METAL_CAPTURE");
-            ++dispatches;
+            if (++dispatches == 1) {
+                first_steps = params.max_steps;
+            }
             params.block_offset = first;
             double gpu_s;
             if (capture_path != nullptr && dispatches == 2) {
@@ -1219,11 +1355,11 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
             const TraceState st{t_host, dt_host, (const float*)dtmax_b.contents,
                                 tmax_f.data(), left_host,
                                 (const float*)rate_b.contents,
-                                (const uint32_t*)draws_b.contents};
-            CollisionalPlanner planner(nparticles, nblocks);
+                                (const uint32_t*)draws_b.contents, slots_host};
+            CollisionalPlanner planner(nparticles);
             vector<DispatchGroup> groups;
-            while (count_active() > 0) {
-                params.max_steps = planner.plan(st, groups);
+            for (long active = regroup(); active > 0; active = regroup()) {
+                params.max_steps = planner.plan(st, slot_blocks, groups);
                 steps += params.max_steps;
                 most_steps = std::max(most_steps, params.max_steps);
                 most_groups = std::max(most_groups, (int)groups.size());
@@ -1235,14 +1371,30 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
                 planner.finish(st, params.max_steps);
             }
         } else {
-            while (count_active() > 0) {
+            DispatchMemory& memory = dispatch_memory();
+            if (fixed_steps == 0) {
+                params.max_steps = memory.first_steps(params, quad_pts, waves, nparticles);
+            }
+            // GPU time per step on the dispatch of the most steps that left
+            // the GPU full (DispatchMemory)
+            double full_step_s = 0.0;
+            int full_steps = 0;
+            const long launched = regroup();
+            for (long active = launched; active > 0;) {
                 steps += params.max_steps;
                 most_steps = std::max(most_steps, params.max_steps);
-                const double gpu_s = dispatch(0, nblocks);
+                const double gpu_s = dispatch(0, slot_blocks);
+                active = regroup();
                 if (fixed_steps == 0) {
+                    if (active >= FULL_LAUNCH_FRACTION * launched &&
+                        params.max_steps >= full_steps) {
+                        full_steps = params.max_steps;
+                        full_step_s = gpu_s / params.max_steps;
+                    }
                     params.max_steps = next_dispatch_steps(params.max_steps, gpu_s);
                 }
             }
+            memory.remember(params, quad_pts, waves, nparticles, full_step_s);
         }
         if (prof.enabled) {
             double wall = std::chrono::duration<double>(
@@ -1251,10 +1403,10 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
             double gpu = prof.gpu_s - prof_gpu0;
             fprintf(stderr,
                     "[metal-profile] trace: %d particles, %ld dispatches of up to %d "
-                    "steps in up to %d groups, longest %.1f ms, GPU busy %.3f s, "
-                    "loop wall %.3f s (GPU %.1f%%)\n",
-                    nparticles, dispatches, most_steps, most_groups, 1e3 * longest_s,
-                    gpu, wall, wall > 0.0 ? 100.0 * gpu / wall : 0.0);
+                    "steps (the first %d) in up to %d groups, longest %.1f ms, GPU "
+                    "busy %.3f s, loop wall %.3f s (GPU %.1f%%)\n",
+                    nparticles, dispatches, most_steps, first_steps, most_groups,
+                    1e3 * longest_s, gpu, wall, wall > 0.0 ? 100.0 * gpu / wall : 0.0);
         }
 
         const float* state_host = (const float*)state_b.contents;
