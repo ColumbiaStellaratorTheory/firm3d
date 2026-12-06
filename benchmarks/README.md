@@ -111,6 +111,7 @@ Boozer vacuum example's 27× about 14–16×. Quote them with that caveat.
 | [Upstream's Boozer collisional example, tight tolerance](suite/upstream-boozer-collisional-tight/README.md) | the same, with energy-conserving tolerances |
 | [Upstream's Cartesian example](suite/upstream-cartesian/README.md) | speed and loss statistics, coil field |
 | [Upstream's Cartesian collisional example](suite/upstream-cartesian-collisional/README.md) | speed and final-state distributions, coil field |
+| [Upstream's Cartesian collisional example, tight tolerance](suite/upstream-cartesian-collisional-tight/README.md) | the same, with energy-conserving tolerances |
 | [Upstream's Boozer trajectory example](suite/upstream-boozer-trajectories/README.md) | speed and loss statistics, trajectories saved |
 | [Upstream's Cartesian trajectory example](suite/upstream-cartesian-trajectories/README.md) | speed and loss statistics, trajectories saved, coil field |
 | [Upstream's Boozer trajectory example, float32 tolerance](suite/upstream-boozer-trajectories-float32-tol/README.md) | the same, Metal at 1e-7 |

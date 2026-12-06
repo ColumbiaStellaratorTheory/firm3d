@@ -138,6 +138,14 @@ in 10 ms, which is the whole CPU–GPU speed gap the comparison resolves. At
 these tolerances the comparison measures the collision operators
 themselves.
 
+**[upstream-cartesian-collisional-tight](upstream-cartesian-collisional-tight/README.md).**
+This is the Cartesian collisional workload with both legs at 1e-7, the
+loosest tolerance at which each conserves energy, instead of 1e-6. At 1e-6
+the orbit integration alone speeds the alphas up by 6e-4 v0 (CPU) and
+2e-3 v0 (Metal) in 10 ms, which is the whole CPU–GPU speed gap the
+comparison resolves. At 1e-7 the comparison measures the collision
+operators themselves, at matched tolerance.
+
 ## The fork's own benchmarks
 
 **[alpha-loss-wistell-a](alpha-loss-wistell-a/README.md).** This is the

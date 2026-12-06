@@ -1,0 +1,89 @@
+# Benchmark "upstream-cartesian-collisional-tight": upstream-cartesian-
+# collisional's workload (upstream firm3d's
+# examples/gpu_cartesian_collisional_tracing) with both tracers at tol 1e-7,
+# the loosest of 1e-6, 1e-7, 1e-8 at which each one's energy error falls well
+# below what the paired comparison resolves (about 2.5e-4 v0), so that the
+# comparison is of the collision operators, not of integration error. At
+# upstream's tol 1e-6, without collisions (1,200 alphas of upstream-cartesian
+# in the same coil field, 10 ms, 2026-12-06), the mean v / v0 - 1 at tmax is
+# +5.9e-4 on the CPU and +2.1e-3 on Metal; at 1e-7 it is +1.2e-5 and -1.8e-5,
+# and 1e-8 is no better (Metal: float32's floor). Upstream's CUDA run is at
+# 1e-6, so it is not this benchmark's reference. Results from every machine
+# live in results/upstream-cartesian-collisional-tight/; each run records
+# this file's fingerprint and the suite version, and make_plots.py plots only
+# the runs that match the file as it is now.
+
+kind: cartesian_collisions # selects the leg scripts, sanity check, and plots
+
+description: alphas with collisions, ATEN coil field, Cartesian coordinates, energy-conserving tolerance # plot subtitle
+glance_title: Upstream Cartesian collisional, tight tolerance # names this benchmark's rows in the README at-a-glance table
+
+# the equilibrium the alphas are born in and the flux label is mapped from (the
+# CPU leg traces in it), a VMEC wout file the radial interpolant runs
+# booz_xform on (default 32 x 32 modes) without writing the boozmn file
+boozmn_file: examples/inputs/wout_aten_rescaled.nc # relative to the repository root
+enforce_vacuum: true # trace the vacuum (gc_vac) equations, as the example does
+gpu_table_from: interpolated_field # the example tabulates the interpolated field for the GPU
+
+coils: # the field the Metal leg traces in; input files relative to the repository root
+  coils_file: examples/inputs/coils.curves_22_7_21 # makegrid: the stellarator-symmetric half of 40 coils
+  wout_file: examples/inputs/wout_aten_rescaled.nc # VMEC: plasma boundary (losses)
+  order: 12 # Fourier order of the coil curves, dimensionless
+  points_per_period: 20 # quadrature points per period of the curves, dimensionless
+  launch_s: 0.3 # normalised toroidal flux of the launch surface (unused: births follow the reactivity), dimensionless
+  classifier_h: 0.1 # grid spacing of the boundary's distance function [m]
+  classifier_p: 2 # interpolation degree of the distance function, dimensionless
+
+particle: # the traced species, pinned here rather than taken from firm3d.util.constants
+  mass_kg: 6.644657345e-27 # alpha particle mass, firm3d's value since 2026-10-31 [kg]
+  charge_C: 3.204353268e-19 # 2 e [C]
+  energy_J: 5.639661751679999e-13 # 3.52 MeV fusion birth energy [J]
+
+backgrounds: # thermal species the alphas collide with, as the example's
+  # profiles n_e(s) = density_m3 (1 - s^5) and T(s) = temperature_eV (1 - s),
+  # those of the birth distribution (tooling.common.reactivity)
+  density_m3: 1.0e20 # electron density on axis [m^-3]
+  temperature_eV: 1.15e4 # temperature on axis, every species [eV]
+  grid_points: 512 # uniform s points the profiles are tabulated on, as the example (ThermalBackground's default)
+  species:
+    - name: deuterium
+      mass_kg: 3.34524384738e-27 # 2 proton masses, as the example [kg]
+      charge_C: 1.602176634e-19 # e [C]
+      density_fraction: 0.5 # of n_e, dimensionless
+    - name: tritium
+      mass_kg: 5.01786577107e-27 # 3 proton masses, as the example [kg]
+      charge_C: 1.602176634e-19 # e [C]
+      density_fraction: 0.5 # of n_e, dimensionless
+    - name: electrons
+      mass_kg: 9.1093837015e-31 # [kg]
+      charge_C: -1.602176634e-19 # -e [C]
+      density_fraction: 1.0 # of n_e, dimensionless
+
+interpolation:
+  resolution: 15 # interpolation cells per dimension (ns = ntheta = nzeta), dimensionless
+  degree: 3 # degree of the 3D interpolant, dimensionless
+
+tracing:
+  tmax_s: 1.0e-2 # physical tracing time per marker [s]
+  tol: # ODE solver tolerance (abstol = reltol) by leg, dimensionless
+    cpu: 1.0e-7 # collisionless mean v / v0 - 1 of +1.2e-5 in 10 ms; +5.9e-4 at 1e-6
+    metal: 1.0e-7 # -1.8e-5; +2.1e-3 at 1e-6, and 1e-8 no better (float32's floor)
+  rng_seed: 0 # base seed of the collision kicks, as the example
+
+scaling_nparticles: [100, 500, 1000, 5000] # ensemble sizes for the scaling curve
+
+validation:
+  nparticles: 10000 # ensemble whose final states are compared, dimensionless
+  tmax_s: 1.0e-2 # physical tracing time [s]
+  tmin_s: 1.0e-5 # start of the loss-fraction curve [s]
+
+sampling: # as the example: numpy's global generator, seeded once
+  scheme: global_seed # all positions are drawn, then all parallel speeds
+  population: 100000 # particles the example draws; an ensemble is its first n
+
+seed: 8 # the example's global seed
+
+execution: # how the legs run, not what they compute: left out of the run fingerprint
+  # peak memory per CPU MPI rank [GB]. Measured on an M4 (2026-12-04, /usr/bin/time -l,
+  # 2 ranks, 40 particles): 1.43 GB resident on rank 0, 1.26 on the other. 1.5 runs a 16 GB Mac on 7 ranks.
+  cpu_rank_memory_gb: 1.5
