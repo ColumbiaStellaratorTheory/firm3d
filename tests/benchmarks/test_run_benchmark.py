@@ -56,7 +56,7 @@ class TestMemoryNeeded(unittest.TestCase):
 class TestMemoryShortage(unittest.TestCase):
     """run() skips a benchmark whose CPU ranks the free memory cannot hold."""
 
-    # conservation-qh's need on a 16 GB M4: 6 ranks of 2 GB, 13 GB with the margin
+    # conservation-qh's need on a 16 GB M4: 5 ranks of 2 GB, 11 GB with the margin
     HW = machine_record(cpu_cores=10, memory_gb=16)
     CFG = {"execution": {"cpu_rank_memory_gb": 2.0}}
 
@@ -75,8 +75,8 @@ class TestMemoryShortage(unittest.TestCase):
     def test_skips_when_the_ranks_do_not_fit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(rb.MemoryShortageError) as shortage:
-                self.run_with_free(12.5, Path(tmp))
-            self.assertIn("on 6 ranks needs 13.0 GB", str(shortage.exception))
+                self.run_with_free(10.5, Path(tmp))
+            self.assertIn("on 5 ranks needs 11.0 GB", str(shortage.exception))
             self.assertIn("Close other apps", str(shortage.exception))
             self.assertEqual(list(Path(tmp).iterdir()), [])  # no run folder
 
@@ -87,8 +87,8 @@ class TestMemoryShortage(unittest.TestCase):
             mock.patch.object(rb, "cpu_command", return_value=[]) as command,
             self.assertRaisesRegex(RuntimeError, "leg"),
         ):
-            self.run_with_free(13.5, Path(tmp))
-        self.assertEqual(command.call_args.args[1], 6)
+            self.run_with_free(11.5, Path(tmp))
+        self.assertEqual(command.call_args.args[1], 5)
 
 
 class TestMain(unittest.TestCase):

@@ -54,8 +54,10 @@ INSTALL_SCRIPT = "install/macOS/install_firm3d_metal.sh"
 # (sustained load costs the M4 ~8%).
 COOLDOWN_S = 60
 # Memory left to macOS and other apps when the CPU leg's ranks are capped by
-# the config's per-rank need [GB]
-MEMORY_RESERVE_GB = 4.0
+# the config's per-rank need [GB]: macOS alone holds about 3, and a terminal
+# with an assistant or an IDE open about 2 more, which a 16 GB Mac must keep
+# open and still start its largest legs (FREE_MEMORY_MARGIN_GB on top)
+MEMORY_RESERVE_GB = 5.0
 # Memory a CPU leg needs free as it starts beyond its ranks' need [GB]: the
 # free share moves while a leg runs (other apps, the file cache)
 FREE_MEMORY_MARGIN_GB = 1.0

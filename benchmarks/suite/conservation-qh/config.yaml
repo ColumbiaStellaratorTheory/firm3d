@@ -41,5 +41,5 @@ execution: # how the legs run, not what they compute: left out of the run finger
   # peak memory per CPU MPI rank [GB]. Measured on an M4 (2026-12-04, /usr/bin/time -l,
   # 64^3): 2.0 GB resident (2.4 GB footprint) per rank on 2 and on 4 ranks, 1.85 GB on 2
   # ranks at 16^3 alone. At 10 ranks (smoke size) the leg took about 17 GB, which
-  # exhausted a 16 GB Mac. 2.0 runs a 16 GB Mac on 6 ranks, which need 13 GB free to start.
+  # exhausted a 16 GB Mac. 2.0 runs a 16 GB Mac on 5 ranks, which need 11 GB free to start.
   cpu_rank_memory_gb: 2.0
