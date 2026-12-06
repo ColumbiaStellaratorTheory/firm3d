@@ -2,10 +2,12 @@ import contextlib
 import dataclasses
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 from tooling.plotting import common as pc
 from tests.benchmarks.support import machine_record, write_loss_run
@@ -208,6 +210,59 @@ class TestCombinedRuns(unittest.TestCase):
         self.assertEqual(series.runs, 2)
         self.assertEqual(series.run.cpu["scaling"][0]["wall_s"], 2.0)
         self.assertIn("capped", warned)
+
+    def test_runs_with_other_gpu_host_code_are_left_out(self) -> None:
+        # the same kernel, driven by other Python: its GPU timings differ
+        runs = [
+            timed("before", "2026-11-01T10:00:00+00:00", 9.0),
+            timed("after", "2026-11-02T10:00:00+00:00", 3.0),
+        ]
+        runs = [
+            dataclasses.replace(r, record={**r.record, "software": {"commit": c}})
+            for r, c in zip(runs, ("c-before", "c-after"), strict=True)
+        ]
+        trees = {"c-before": "tree-1", "c-after": "tree-2"}
+        with patch.object(pc, "gpu_host_code", trees.get):
+            (series,), warned = quietly(pc.select_series, runs)
+        self.assertEqual(series.runs, 1)
+        self.assertEqual(series.run.metal["scaling"][0]["wall_s"], 3.0)
+        self.assertIn("before", warned)
+
+
+class TestGpuHostCode(unittest.TestCase):
+    def test_tree_of_the_host_code_at_a_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def git(*args: str) -> str:
+                return subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    cwd=repo,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+
+            git("init", "-q")
+            host = repo / pc.GPU_HOST_CODE
+            host.mkdir(parents=True)
+            (host / "field.py").write_text("copy = True\n")
+            (repo / "other.py").write_text("x = 1\n")
+            git("add", ".")
+            git("commit", "-q", "-m", "a")
+            first = git("rev-parse", "HEAD")
+            (repo / "other.py").write_text("x = 2\n")  # outside the host code
+            git("commit", "-q", "-am", "b")
+            second = git("rev-parse", "HEAD")
+            (host / "field.py").write_text("copy = False\n")
+            git("commit", "-q", "-am", "c")
+            third = git("rev-parse", "HEAD")
+            trees = [pc.gpu_host_code(c, repo) for c in (first, second, third)]
+            self.assertIsNotNone(trees[0])
+            self.assertEqual(trees[0], trees[1])
+            self.assertNotEqual(trees[1], trees[2])
+            self.assertIsNone(pc.gpu_host_code("0" * 40, repo))
+            self.assertIsNone(pc.gpu_host_code(None, repo))
 
 
 class TestCheckComparable(unittest.TestCase):
