@@ -297,6 +297,48 @@ call:
   roughly 4–5 s at 64³. Watch memory: about 1.5 GB per worker at 48³.
 - Evaluating the B-spline on the GPU: under 1 s, but a new kernel.
 
+**Parallel blocks, implemented (2026-12-06).**
+
+- `boozer_interpolant` and `boozer_saw_interpolant` (now blocked too) evaluate the same 2^17-point blocks
+  in up to 8 threads. Each thread evaluates on its own copy of the field (`_evaluation_copy`), which shares
+  the field's splines but not its points, caches or `ndsplines` workspaces.
+- Threaded: `BoozerSplineField` and `BoozerRadialInterpolant` without a communicator. Every other field,
+  and every machine with one CPU, keeps the serial loop.
+- Every suite benchmark's table, built with `bc.build_field(cfg)` as the legs build it, is byte-identical
+  to master's (SHA-256 of the float64 table, and maxJ). That covers conservation-qh at all four
+  resolutions and both SAW tables.
+
+| Field | Resolution | Serial (master) | Threaded | Speedup |
+| --- | --- | --- | --- | --- |
+| conservation-qh, `BoozerSplineField` | 48³ | 9.35 s | 2.13 s | 4.4× |
+| conservation-qh, `BoozerSplineField` | 64³ | 22.06 s | 4.83 s | 4.6× |
+| upstream-boozer-vacuum, `BoozerRadialInterpolant` | 48³ | 0.84 s | 0.28 s | 3.0× |
+| upstream-boozer-vacuum, `BoozerRadialInterpolant` | 64³ | 1.97 s | 0.65 s | 3.0× |
+
+How the timings were taken:
+
+- Means of two runs each, alternated, in one process under the machine lock, from `boozer_interpolant` in
+  float64.
+- Peak RSS of a fresh process building the 64³ float64 table: 4.35 GB serial, 5.71 GB threaded. That is
+  about 0.2 GB per extra thread, for its copy's `ndsplines` workspace.
+
+**Why threads.** The evaluation is numpy and `ndsplines` work, which releases the GIL:
+
+- 8 blocks at 48³ took 3.21 s on 1 thread, 1.64 s on 2, 0.88 s on 4 and 0.66 s on 8.
+- Processes were the alternative. The Metal backend runs in the same process, which macOS cannot safely
+  fork once Metal is initialised. The fields do not pickle, so spawned workers would each rebuild the field
+  (8.2 s for the conservation spline field) and hold a copy of it.
+- `InterpolatedBoozerField` evaluates in C++ under the GIL (no binding releases it), so it stays serial. Its
+  48³ table takes 0.6 s.
+
+**The Cartesian table, re-measured (2026-12-06):** nothing to parallelise on our side.
+
+- simsopt's lazy `InterpolatedField` build takes 7.6 s in `B_cyl` and 26.9 s in `GradAbsB_cyl`.
+- It holds the GIL throughout: a ticker thread ran 148 times in those 34 s.
+- simsopt 1.11.1's macOS wheel links no OpenMP, so the build is single-threaded whatever `OMP_NUM_THREADS`
+  says.
+- Making it parallel means changing simsopt.
+
 **The Cartesian table** (upstream-cartesian-trajectories, resolution 30, 35 s filed), from a replica of
 `cartesian_interpolant` checked bitwise against the real table:
 
