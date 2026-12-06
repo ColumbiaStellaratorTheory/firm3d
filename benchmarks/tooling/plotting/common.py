@@ -247,8 +247,9 @@ def comparable_runs(runs: list[Run]) -> list[Run]:
     kept = [r for r in runs if setup(r) == setup(latest)]
     if left := [r.folder.name for r in runs if r not in kept]:
         warn(
-            f"{len(left)} run(s) with other CPU ranks, Metal sources or macOS "
-            f"than the machine's latest left out of its timings: {', '.join(left)}"
+            f"{len(left)} run(s) with other CPU ranks, Metal sources, GPU host "
+            "code or macOS than the machine's latest left out of its timings: "
+            f"{', '.join(left)}"
         )
     return kept
 

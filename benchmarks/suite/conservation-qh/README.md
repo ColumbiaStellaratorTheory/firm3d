@@ -58,7 +58,7 @@ data.
 <!-- make_plots:summary -->
 | Machine | Runs | CPU ranks | Best median drift, CPU | Best median drift, GPU | Tracing to the GPU's best, CPU / GPU | Speedup | With field builds |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 5 of 10 cores, memory-capped | 1.7e-07 (64³, tol 1e-10) | 1.9e-06 (32³, tol 1e-8) | 4.65 s (32³, tol 1e-8) / 0.34 s (32³, tol 1e-8) | 13.7× | 1.7× |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 1.7e-07 (64³, tol 1e-10) | 1.9e-06 (32³, tol 1e-8) | 3.10 s (32³, tol 1e-8) / 0.34 s (32³, tol 1e-8) | 9.1× | 1.2× |
 
 Timings are each machine's medians over its runs of this benchmark (Runs), each of which
 times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing
