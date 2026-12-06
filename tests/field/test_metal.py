@@ -1168,6 +1168,38 @@ class TestMetalFieldTable(unittest.TestCase):
         self.assertEqual(paths, ["read in place", "copied"], stderr)
         np.testing.assert_array_equal(copied, in_place)
 
+    CARTESIAN_SCRIPT = (
+        "import sys\n"
+        "import numpy as np\n"
+        "from firm3d.catapult.field import CatapultCartesianField\n"
+        "from firm3d.catapult.tracing import trace_particles_cartesian_gpu\n"
+        "from tests.field.test_gpu_collisions import rphiz_to_xyz\n"
+        "from tests.field.test_metal import (\n"
+        "    CHARGE, ENERGY, MASS, AnalyticCylindricalField, TorusClassifier)\n"
+        # 7 cells: a table of 7^3 cells x 7 columns x 64 floats is no whole
+        # number of pages, so only a page-aligned copy is read in place
+        "field = AnalyticCylindricalField(5.0, 10.0, 0.0, 5, (8.0, 12.0), "
+        "(0.0, 3.0), 7)\n"
+        "cfield = CatapultCartesianField(field, TorusClassifier(10.0, 1.5), "
+        "precision='single')\n"
+        "rng = np.random.default_rng(5)\n"
+        "rphiz = np.column_stack((10.0 + rng.uniform(-1, 1, 13), "
+        "rng.uniform(0, 2 * np.pi, 13), rng.uniform(-1, 1, 13)))\n"
+        "v = np.sqrt(2 * ENERGY / MASS)\n"
+        "res_tys, _ = trace_particles_cartesian_gpu(cfield, rphiz_to_xyz(rphiz), "
+        "rng.uniform(-v, v, 13), tmax=1e-6, mass=MASS, charge=CHARGE, "
+        "Ekin=ENERGY, tol=1e-8, forget_exact_path=True)\n"
+        "np.save(sys.argv[1], np.array([ty[-1] for ty in res_tys]))\n"
+    )
+
+    def test_cartesian_table_read_in_place(self):
+        # CatapultCartesianField's table was once copied on every launch,
+        # 100 launches per saved trace in the Cartesian trajectory benchmarks
+        env = dict(os.environ, FIRM3D_METAL_PROFILE="1")
+        _, stderr = run_fresh_interpreter(self.CARTESIAN_SCRIPT, env)
+        paths = re.findall(r"field table: \d+ bytes, ([a-z ]+)", stderr)
+        self.assertEqual(paths, ["read in place"], stderr)
+
 
 @unittest.skipUnless(HAS_METAL, "Metal backend not available")
 class TestMetalFluxFunctions(unittest.TestCase):

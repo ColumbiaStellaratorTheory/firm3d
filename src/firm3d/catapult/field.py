@@ -253,6 +253,10 @@ class CatapultCartesianField:
         rrange, phirange, zrange: ``(start, end, npoints)`` of the grid in
             each coordinate.
         quad_info: The tabulated field and distance function, in ``dtype``.
+        quad_pts: The same table, flat and padded to whole memory pages, as
+            the kernels take it. The Metal backend reads it in place; any
+            other array it would copy on every launch, and a saved trace
+            launches once per saved interval. Both are read-only.
         has_flux_label: Whether the flux label column is present.
     """
 
@@ -270,9 +274,10 @@ class CatapultCartesianField:
         self.field = field
         self.surface_classifier = surface_classifier
         self.has_flux_label = flux_label is not None
-        self.rrange, self.phirange, self.zrange, self.quad_info = cartesian_interpolant(
+        self.rrange, self.phirange, self.zrange, quad_info = cartesian_interpolant(
             field, surface_classifier, flux_label=flux_label, dtype=self.dtype
         )
+        self.quad_info, self.quad_pts = _page_aligned_table(quad_info)
 
     @property
     def precision(self):
