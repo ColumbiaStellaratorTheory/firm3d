@@ -54,6 +54,11 @@ class Comparison:
     fate_p: float  # McNemar exact p-value; 1 without discordant markers
     time_p: float  # Wilcoxon signed-rank p-value; 1 without differing times
 
+    @property
+    def lost_none(self) -> bool:
+        """Neither trace lost a marker, so there is no loss to compare."""
+        return self.only_a + self.only_b + self.n_both == 0
+
 
 @dataclass(frozen=True)
 class MachineCheck:
@@ -249,6 +254,8 @@ def describe(c: Comparison) -> str:
     """One physics-table cell: discordant fates and loss-time shift."""
     if c.identical:
         return "identical"
+    if c.lost_none:
+        return "no marker lost in either trace"
     fates = c.only_a + c.only_b
     if fates == 0:
         return f"fates agree; loss time ×{c.time_ratio:.3f}, p {c.time_p:.2g}"

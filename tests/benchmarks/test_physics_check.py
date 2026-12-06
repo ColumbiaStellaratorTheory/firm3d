@@ -135,6 +135,18 @@ class TestTable(unittest.TestCase):
             phys.describe(phys.compare(a, b, TMAX)).startswith("fates agree")
         )
 
+    def test_describe_no_losses(self) -> None:
+        # with nothing lost, a loss change or loss time means nothing
+        a = final_states(N, TMAX, 0.0)
+        b = a.copy()
+        b[:, 1] *= 1.01
+        c = phys.compare(a, b, TMAX)
+        self.assertFalse(c.identical)
+        self.assertTrue(c.lost_none)
+        self.assertEqual(phys.describe(c), "no marker lost in either trace")
+        lost = phys.compare(final_states(N, TMAX, 0.05), b, TMAX)
+        self.assertFalse(lost.lost_none)
+
 
 if __name__ == "__main__":
     unittest.main()
