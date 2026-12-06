@@ -1,0 +1,63 @@
+# Build macOS arm64 wheels of firm3d with the Metal backend, check them, and
+# keep them as a workflow artifact. Nothing is published.
+#
+# cibuildwheel builds one wheel per CPython, repairs it with delocate (its
+# default on macOS), which copies the Homebrew libraries the extension links
+# into the wheel, then installs the wheel into a fresh environment and runs
+# .github/scripts/wheel_smoke.py from outside the source tree: the Metal build,
+# its sources hash, nothing loaded from outside the wheel and macOS, and a
+# short Metal trace where the runner has a device (see metal.yml on whether
+# hosted runners do).
+#
+# The build differs from install/macOS/install_firm3d_metal.sh in two ways:
+# - MPI off: a wheel that bundled Homebrew's Open MPI would carry a second
+#   MPI next to the one mpi4py loads, and Open MPI looks for its plugins and
+#   launcher under the prefix it was built for. Without it the extension has
+#   no InterpolatedBoozerField.set_mpi_comm, so a field built with comm= fails.
+# - macOS 15 or later, set explicitly (cibuildwheel's default is 11.0): the
+#   Metal wrapper sets MTLCompileOptions.mathMode, new in macOS 15, and the
+#   Homebrew GSL it bundles is built for the runner's macOS, while delocate
+#   refuses a wheel tagged older than the libraries it bundles.
+name: Wheels
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  wheels:
+    # pinned rather than macos-latest, which moves; macos-15 is arm64 (M1)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+
+      - uses: pypa/cibuildwheel@v4.3.5
+        env:
+          # requires-python allows 3.9, but the fork's code needs 3.11+
+          CIBW_BUILD: cp311-macosx_arm64 cp312-macosx_arm64
+          CIBW_ARCHS_MACOS: arm64
+          CIBW_BEFORE_ALL_MACOS: brew install gsl
+          CIBW_ENVIRONMENT_MACOS: >-
+            MACOSX_DEPLOYMENT_TARGET=15.0
+            CMAKE_ARGS="-DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=ON -DCMAKE_DISABLE_FIND_PACKAGE_MPI=ON"
+          CIBW_TEST_COMMAND: python {project}/.github/scripts/wheel_smoke.py
+        with:
+          output-dir: wheelhouse
+
+      - name: Wheels built
+        run: |
+          ls -l wheelhouse
+          for wheel in wheelhouse/*.whl; do
+              echo "| \`$(basename "$wheel")\` | $(du -h "$wheel" | cut -f1) |"
+          done | { printf '### Wheels\n\n| Wheel | Size |\n| --- | --- |\n'; cat; } \
+              >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: firm3d-wheels-macos-arm64
+          path: wheelhouse/*.whl
+          if-no-files-found: error
