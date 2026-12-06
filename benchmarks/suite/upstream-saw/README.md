@@ -24,7 +24,18 @@ run, parallel speeds to the last bit.
 ## Results
 
 <!-- make_plots:summary -->
-*No runs of the current suite yet: see [Benchmark your Mac](../../README.md#benchmark-your-mac).*
+| Machine | Runs | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 531.4 s / 12.7 s | 41.7× | 1066.1 s / 24.0 s | 44.4× | 1220 / 1237 |
+
+Timings are each machine's medians over its runs of this benchmark (Runs), each of which
+times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing
+taken while other processes left its leg less than 90% of the cores it uses (the CPU
+leg's ranks, one for the GPU leg's host thread), or while the Mac was warm, is left out
+of a median when the machine has a timing without either; † marks a median of such
+timings alone, drawn hollow in the plots, where bars span a timing's repeats and runs.
+Repeats of the same CPU work on an M4 MacBook Pro in use varied by up to 20%
+(2026-12-03), so smaller differences between two timings are within the noise.
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/scaling.png)
@@ -42,7 +53,9 @@ run, parallel speeds to the last bit.
 ## Physics agreement, marker by marker
 
 <!-- make_plots:physics -->
-*No runs of the current suite yet: see [Benchmark your Mac](../../README.md#benchmark-your-mac).*
+| Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
+| --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 905 fates differ (444 / 461), p 0.59; losses +1% (95% CI -4% to +6%); loss time ×1.001, p 0.084 | reference | reference |
 <!-- /make_plots:physics -->
 
 The comparisons are those described on the
@@ -77,7 +90,18 @@ them. The line below the table gives upstream's own double-against-single
 disagreement, the scale to read the others against.
 
 <!-- make_plots:reference -->
-*No runs of the current suite yet: see [Benchmark your Mac](../../README.md#benchmark-your-mac).*
+| Machine | CUDA double vs CPU | CUDA double vs GPU | CUDA single vs GPU |
+| --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 928 fates differ (464 / 464), p 1; losses +0% (95% CI -5% to +5%); loss time ×1.000, p 0.48 | 947 fates differ (465 / 482), p 0.6; losses +1% (95% CI -4% to +6%); loss time ×1.000, p 0.05 | 934 fates differ (462 / 472), p 0.77; losses +1% (95% CI -4% to +6%); loss time ×1.000, p 0.45 |
+
+CUDA double vs CUDA single, the same 10,000 particles: 919 fates differ (456
+/ 463), p 0.84; losses +1% (95% CI -4% to +6%); loss time ×1.000, p 0.017.
+
+Reference: the first 10,000 particles of `gpu_saw_tracing_particle_data.csv`
+(sha256 `54fd1ee34406`), upstream firm3d's GPU examples on NERSC Perlmutter
+(NVIDIA A100 80 GB, FIRM3D_GPU_BENCHMARK=1, 100,000 alphas), firm3d branch
+full-orbit at 15b55288, each traced in double and in single precision
+(collisional examples in double only).
 <!-- /make_plots:reference -->
 
 Upstream's data are not in this repository, so only the maintainer can

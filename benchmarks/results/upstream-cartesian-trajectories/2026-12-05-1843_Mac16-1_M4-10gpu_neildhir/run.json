@@ -1,0 +1,142 @@
+{
+  "benchmark": "upstream-cartesian-trajectories",
+  "suite_version": 3,
+  "kind": "cartesian_trajectories",
+  "run_id": "2026-12-05-1843_Mac16-1_M4-10gpu_neildhir",
+  "created": "2026-12-05T18:43:19-08:00",
+  "tag": "neildhir",
+  "machine": {
+    "model_name": "MacBook Pro",
+    "model_identifier": "Mac16,1",
+    "chip": "Apple M4",
+    "cpu_cores": 10,
+    "cpu_performance_cores": 4,
+    "cpu_efficiency_cores": 6,
+    "gpu_cores": 10,
+    "memory_gb": 16,
+    "macos": "27.2.1",
+    "macos_build": "26B131"
+  },
+  "mpi_ranks": 8,
+  "memory_free_gb": 12.0,
+  "conditions_at_launch": {
+    "power_source": "AC Power",
+    "low_power_mode": false,
+    "thermal_state": "nominal",
+    "load_average": 2.32373046875
+  },
+  "legs": {
+    "cpu": {
+      "conditions_before": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 2.32373046875
+      },
+      "conditions_after": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 7.5654296875
+      },
+      "duration_s": 68.35427784919739
+    },
+    "metal": {
+      "conditions_before": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 4.310546875
+      },
+      "conditions_after": {
+        "power_source": "AC Power",
+        "low_power_mode": false,
+        "thermal_state": "nominal",
+        "load_average": 3.06591796875
+      },
+      "duration_s": 46.472567081451416
+    }
+  },
+  "fingerprints": {
+    "config": "d61868fb0372d60111f8d5c6cd8cfb087e98c21545a0de82849eb0f4b8e4d556",
+    "equilibrium": "bc26daae02f0205f1d6ba80e63c060d7801f3cee1d0fa450ede927ab8ef6e7fa",
+    "metal_sources": "bf4420e7cccf51c52e45e738837d8d47b95975ad45641a80f1c591c474d58a5b"
+  },
+  "software": {
+    "commit": "263a3abb74f4f5db7b4f09dd3924b8cbd6cbb9cd",
+    "dirty": false,
+    "python": "3.12.14",
+    "mpi": "mpiexec (Open MPI) 5.0.11"
+  },
+  "config": {
+    "kind": "cartesian_trajectories",
+    "description": "alphas with saved trajectories, ATEN coil field, Cartesian coordinates (upstream's example)",
+    "glance_title": "Upstream Cartesian trajectories",
+    "coils": {
+      "coils_file": "examples/inputs/coils.curves_22_7_21",
+      "wout_file": "examples/inputs/wout_aten_rescaled.nc",
+      "order": 12,
+      "points_per_period": 20,
+      "launch_s": 0.3,
+      "classifier_h": 0.1,
+      "classifier_p": 2
+    },
+    "particle": {
+      "mass_kg": 6.69509884346e-27,
+      "charge_C": 3.204353268e-19,
+      "energy_J": 5.639661751679999e-13
+    },
+    "interpolation": {
+      "resolution": 30,
+      "degree": 3
+    },
+    "tracing": {
+      "tmax_s": 0.0001,
+      "tol": 1e-08,
+      "dt_save_s": 1e-06
+    },
+    "scaling_nparticles": [
+      100,
+      250,
+      500
+    ],
+    "validation": {
+      "nparticles": 1000,
+      "tmax_s": 0.0001,
+      "tmin_s": 1e-06
+    },
+    "seed": 8,
+    "execution": {
+      "cpu_rank_memory_gb": 1.25
+    }
+  },
+  "sanity": {
+    "passed": true,
+    "checks": [
+      {
+        "workload": "100 x 0.0001 s",
+        "n_lost_cpu": 0,
+        "n_lost_metal": 0,
+        "passed": true
+      },
+      {
+        "workload": "250 x 0.0001 s",
+        "n_lost_cpu": 0,
+        "n_lost_metal": 0,
+        "passed": true
+      },
+      {
+        "workload": "500 x 0.0001 s",
+        "n_lost_cpu": 0,
+        "n_lost_metal": 0,
+        "passed": true
+      },
+      {
+        "workload": "1000 x 0.0001 s (validation)",
+        "n_lost_cpu": 0,
+        "n_lost_metal": 0,
+        "passed": true
+      }
+    ]
+  }
+}

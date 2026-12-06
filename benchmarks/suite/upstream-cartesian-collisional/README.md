@@ -50,7 +50,18 @@ Two differences remain, both small:
 ## Results
 
 <!-- make_plots:summary -->
-*No runs of the current suite yet: see [Benchmark your Mac](../../README.md#benchmark-your-mac).*
+| Machine | Runs | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 7 | 78.2 s / 13.1 s | 5.9× | 156.2 s / 25.6 s | 6.1× | 3 / 2 |
+
+Timings are each machine's medians over its runs of this benchmark (Runs), each of which
+times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing
+taken while other processes left its leg less than 90% of the cores it uses (the CPU
+leg's ranks, one for the GPU leg's host thread), or while the Mac was warm, is left out
+of a median when the machine has a timing without either; † marks a median of such
+timings alone, drawn hollow in the plots, where bars span a timing's repeats and runs.
+Repeats of the same CPU work on an M4 MacBook Pro in use varied by up to 20%
+(2026-12-03), so smaller differences between two timings are within the noise.
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/scaling.png)
@@ -75,7 +86,9 @@ the flux label at the end point from the nearest of 48 surfaces 0.02 apart,
 so s compares in steps of 0.02, never below 0.02.
 
 <!-- make_plots:distributions -->
-*No runs of the current suite yet: see [Benchmark your Mac](../../README.md#benchmark-your-mac).*
+| Machine | Traces | Paired | v / v0 | pitch | s |
+| --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 9,996 | shift +1.3e-03 (+1.1e-03 to +1.6e-03); spread ×1.019; KS D 0.050, p 1.8e-11; AD p ≤ 0.001 | shift -6.0e-04 (-3.5e-03 to +2.3e-03); spread ×1.002; KS D 0.007, p 0.98; AD p ≥ 0.25 | shift +1.2e-03 (+1.4e-04 to +2.3e-03); spread ×1.006; KS D 0.007, p 0.97; AD p ≥ 0.25 |
 <!-- /make_plots:distributions -->
 
 ## Upstream's CUDA run, for reference
@@ -93,7 +106,17 @@ with the same flux label, so each machine's GPU trace compares with it like
 for like.
 
 <!-- make_plots:reference -->
-*No runs of the current suite yet: see [Benchmark your Mac](../../README.md#benchmark-your-mac).*
+| Machine | Traces | Paired | v / v0 | pitch | s |
+| --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CUDA double vs CPU | 9,994 | shift -1.1e-03 (-1.4e-03 to -8.9e-04); spread ×0.988; KS D 0.047, p 7.3e-10; AD p ≤ 0.001 | shift +2.4e-03 (-4.8e-04 to +5.4e-03); spread ×0.998; KS D 0.007, p 0.95; AD p ≥ 0.25 | shift -2.2e-03 (-3.3e-03 to -1.2e-03); spread ×0.993; KS D 0.011, p 0.6; AD p ≥ 0.25 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CUDA double vs GPU | 9,995 | shift +1.8e-04 (-7.4e-05 to +4.3e-04); spread ×1.007; KS D 0.016, p 0.18; AD p 0.24 | shift +1.9e-03 (-1.0e-03 to +4.9e-03); spread ×1.000; KS D 0.006, p 1; AD p ≥ 0.25 | shift -9.8e-04 (-2.0e-03 to +7.8e-05); spread ×1.000; KS D 0.006, p 1; AD p ≥ 0.25 |
+
+Reference: the first 10,000 particles of
+`gpu_cartesian_collisional_tracing_particle_data.csv` (sha256
+`648d7f799255`), upstream firm3d's GPU examples on NERSC Perlmutter (NVIDIA
+A100 80 GB, FIRM3D_GPU_BENCHMARK=1, 100,000 alphas), firm3d branch
+full-orbit at 15b55288, each traced in double and in single precision
+(collisional examples in double only).
 <!-- /make_plots:reference -->
 
 Upstream's data are not in this repository, so only the maintainer can

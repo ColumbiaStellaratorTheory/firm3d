@@ -240,12 +240,14 @@ GLANCE_COLUMNS = (
     "Speedup, GPU over CPU",
     "Physics, GPU against CPU",
 )
+# HTML for its row spans; its rows, like a Markdown table's (exempt from the
+# line limit in .markdownlint-cli2.jsonc), cannot be wrapped
 GLANCE_OPEN = (
-    "<!-- markdownlint-disable MD033 -->\n<table>\n<thead><tr>"
+    "<!-- markdownlint-disable MD033 MD013 -->\n<table>\n<thead><tr>"
     + "".join(f"<th>{c}</th>" for c in GLANCE_COLUMNS)
     + "</tr></thead>"
 )
-GLANCE_CLOSE = "</table>\n<!-- markdownlint-enable MD033 -->"
+GLANCE_CLOSE = "</table>\n<!-- markdownlint-enable MD033 MD013 -->"
 GLANCE_BLOCK = re.compile(r"<tbody>.*?</tbody>", re.S)
 # the table before any benchmark of the current suite has been run: a block
 # with no benchmark link, which merge_glance drops once one has
@@ -368,10 +370,13 @@ def loss_glance_cells(
 
     The speedup is the validation ensemble's, which the cell names; the
     physics is the GPU's change in markers lost against the CPU, with its
-    95% interval. The row's title is the config's ``glance_title`` ("Alpha
-    losses" for configs written before the key existed).
+    95% interval, or that neither backend lost any. The row's title is the
+    config's ``glance_title`` ("Alpha losses" for configs written before
+    the key existed).
     """
     b = check.backends
+    if b.lost_none:
+        return validation_speedup(s), "no marker lost on either backend"
     lo, hi = b.loss_change_ci
     return (
         validation_speedup(s),
@@ -681,6 +686,25 @@ def validation_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> 
             v = leg["validation"]
             ax.loglog(v["loss_times_s"], v["loss_fraction"], color=color, **line)
     val = cfg["validation"]
+    if not any(
+        max(leg["validation"]["loss_fraction"], default=0.0) > 0.0
+        for s in series
+        for leg in (s.run.cpu, s.run.metal)
+    ):
+        # a log axis has nothing to draw: say so rather than show empty axes
+        ax.set_yscale("linear")
+        ax.set_ylim(-0.05, 1.0)
+        ax.text(
+            0.5,
+            0.5,
+            f"no marker lost before tmax ({val['tmax_s'] * 1e3:g} ms)\n"
+            "on any machine or backend",
+            transform=ax.transAxes,
+            ha="center",
+            va="center",
+            color=TEXT_2,
+            fontsize=11,
+        )
     ax.set_xlabel("time [s]", color=TEXT, fontsize=10)
     ax.set_ylabel("fraction of lost particles", color=TEXT, fontsize=10)
     ax.set_title(

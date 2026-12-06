@@ -12,6 +12,7 @@ never mixed.
 import json
 import statistics
 import sys
+import textwrap
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -59,8 +60,9 @@ METAL_HOST_CORES = 1
 # the timings of a timed entry (one holding a wall_s) that are combined
 # across a machine's runs
 TIMING_KEYS = ("wall_s", "field_build_s")
-# what every page says of its timings, below its summary table
-TIMING_NOTE = (
+# what every page says of its timings, below its summary table, wrapped as
+# the Markdown linter's line limit asks
+TIMING_NOTE = textwrap.fill(
     "Timings are each machine's medians over its runs of this benchmark "
     f"(Runs), each of which times the GPU's ensembles {TIMING_REPEATS} times, "
     f"and the CPU's of up to {CPU_REPEAT_MAX_PARTICLES:,} particles. "
@@ -72,7 +74,8 @@ TIMING_NOTE = (
     "where bars span a timing's repeats and runs. "
     "Repeats of the same CPU work on an M4 MacBook Pro in use varied by up "
     "to 20% (2026-12-03), so smaller differences between two timings are "
-    "within the noise."
+    "within the noise.",
+    width=88,
 )
 
 
