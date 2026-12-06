@@ -11,6 +11,8 @@ parsed by them, with their checks.
 The parsed mapping itself is kept, as ``raw``: run fingerprints are hashes
 of it (tooling/fingerprints.py) and runs file it, so both stay exactly what
 they were before configs were typed, and every filed run stays current.
+Nothing else reads it: the legs, and the helpers they share, take the
+BenchmarkConfig.
 """
 
 from dataclasses import dataclass
