@@ -1117,6 +1117,10 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         // the clock's compensation term (trace_boozer's Kahan sum), from 0
         id<MTLBuffer> t_lo_b = make_buffer(ctx.device, n*sizeof(float), nullptr,
                                            "t_lo");
+        // and the state's, laid out as the state, from 0: each launch starts
+        // from float32 coordinates
+        id<MTLBuffer> state_lo_b = make_buffer(ctx.device, 4*n*sizeof(float), nullptr,
+                                               "state_lo");
         id<MTLBuffer> dt_b = make_buffer(ctx.device, n*sizeof(float),
                                          array_ptr(dt_in), "dt");
         id<MTLBuffer> dtmax_b = make_buffer(ctx.device, n*sizeof(float), nullptr,
@@ -1127,6 +1131,7 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
                                             waves.data(), "the waves");
         memset(t_b.contents, 0, n*sizeof(float));
         memset(t_lo_b.contents, 0, n*sizeof(float));
+        memset(state_lo_b.contents, 0, 4*n*sizeof(float));
         memset(left_b.contents, 0, n*sizeof(uint8_t));
         // collisional traces: the backgrounds, then each particle's Philox
         // draw count (from 0) and speed (from v_total); collisionless ones
@@ -1160,7 +1165,7 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         // setBytes then replaces
         NSArray<id<MTLBuffer>>* trace_buffers =
             @[state_b, quad_b, derivs_b, mu_b, tmax_b, t_b, dt_b, dtmax_b, left_b,
-              waves_b, waves_b, coll_b, draws_b, v_tot_b, t_lo_b, rate_b];
+              waves_b, waves_b, coll_b, draws_b, v_tot_b, t_lo_b, rate_b, state_lo_b];
         id<MTLComputePipelineState> trace = collisional ? ctx.trace_coll : ctx.trace;
         const float* t_host = (const float*)t_b.contents;
         const float* dt_host = (const float*)dt_b.contents;
