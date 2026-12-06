@@ -97,9 +97,11 @@ and each machine's traces against the first machine's. Per comparison:
   test asks whether they split evenly, i.e. whether one trace
   systematically loses more.
 - **losses ±x% (95% CI):** the relative change in the number of markers
-  lost, with an exact interval. In the archived M4 runs the GPU lost 5%
-  fewer than the CPU, and the data allowed anything from 15% fewer to 9%
-  more.
+  lost, with a paired bootstrap interval over the markers, which lets both
+  the number of discordant markers and the number lost vary as they would
+  in another ensemble. (An exact interval conditional on the number of
+  discordant markers, used until 2026-12-05, could not reach past that
+  number over the markers lost, and so understated the uncertainty.)
 - **loss time ×r:** the median loss-time ratio of markers lost in both,
   with a Wilcoxon signed-rank test for one trace losing them
   systematically sooner.

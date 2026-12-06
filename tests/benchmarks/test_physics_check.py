@@ -40,7 +40,8 @@ class TestCompare(unittest.TestCase):
         self.assertEqual(c.fate_p, 1.0)
         self.assertEqual(c.loss_change, 0.0)
         lo, hi = c.loss_change_ci
-        self.assertAlmostEqual(lo, -hi)  # symmetric interval about zero
+        self.assertLess(lo, 0.0)  # an interval about zero
+        self.assertGreater(hi, 0.0)
 
     def test_systematic_extra_losses_are_caught(self) -> None:
         b = self.a.copy()
@@ -49,8 +50,9 @@ class TestCompare(unittest.TestCase):
         self.assertEqual((c.only_a, c.only_b), (0, 25))
         self.assertLess(c.fate_p, 1e-6, f"seed {SEED}")
         self.assertAlmostEqual(c.loss_change, 25 / 100)
-        # with every discordant marker on b's side, the upper bound is exact
-        self.assertAlmostEqual(c.loss_change_ci[1], 25 / 100)
+        # every discordant marker on b's side: another ensemble could have
+        # more of them, so the upper bound lies past the observed change
+        self.assertGreater(c.loss_change_ci[1], 25 / 100)
         self.assertGreater(c.loss_change_ci[0], 0.0)
 
     def test_systematically_earlier_losses_are_caught(self) -> None:
@@ -70,25 +72,50 @@ class TestLossChange(unittest.TestCase):
     def test_no_discordant_markers(self) -> None:
         # seeing none bounds the discordant count by the Poisson limit for
         # zero counts, 3.69 at 95%, not by zero
-        change, (lo, hi) = phys.loss_change(0, 0, 40)
+        change, (lo, hi) = phys.loss_change(0, 0, 40, N)
         self.assertEqual(change, 0.0)
         self.assertAlmostEqual(hi, 3.6889 / 40, places=4)
         self.assertAlmostEqual(lo, -hi)
 
     def test_nothing_lost_anywhere_has_no_interval(self) -> None:
-        change, (lo, hi) = phys.loss_change(0, 0, 0)
+        change, (lo, hi) = phys.loss_change(0, 0, 0, N)
         self.assertEqual(change, 0.0)
         self.assertTrue(math.isnan(lo) and math.isnan(hi))
 
     def test_nothing_lost_in_reference_is_undefined(self) -> None:
-        change, (lo, hi) = phys.loss_change(0, 3, 0)
+        change, (lo, hi) = phys.loss_change(0, 3, 0, N)
         self.assertTrue(math.isnan(change) and math.isnan(lo) and math.isnan(hi))
 
     def test_interval_contains_estimate(self) -> None:
-        change, (lo, hi) = phys.loss_change(5, 3, 44)
+        change, (lo, hi) = phys.loss_change(5, 3, 39, N)
         self.assertAlmostEqual(change, -2 / 44)
         self.assertLess(lo, change)
         self.assertGreater(hi, change)
+
+    def test_interval_is_not_pinned_to_the_discordant_count(self) -> None:
+        # alpha-loss-wistell-a's first full run: 1 / 6 discordant, 43 lost by
+        # the CPU, of 5,000. Conditional on the 7 discordant markers the
+        # change could not exceed 7 / 43, so +5 / 43 sat near the upper edge
+        # (+12%, CI -3% to +16%); another ensemble could discord more.
+        change, (lo, hi) = phys.loss_change(1, 6, 42, 5000)
+        self.assertAlmostEqual(change, 5 / 43)
+        self.assertGreater(hi, 7 / 43)
+        self.assertLess(lo, change)
+        self.assertGreater(hi - change, change - lo)  # a ratio's skew
+
+    def test_interval_is_reproducible(self) -> None:
+        self.assertEqual(
+            phys.loss_change(1, 6, 42, 5000), phys.loss_change(1, 6, 42, 5000)
+        )
+
+    def test_resamples_without_losses_in_a_widen_the_interval(self) -> None:
+        # one marker lost by a, none by b: some resamples lose none in a
+        change, (lo, hi) = phys.loss_change(1, 0, 0, 5000)
+        self.assertEqual(change, -1.0)
+        self.assertEqual(lo, -1.0)
+        self.assertEqual(hi, 0.0)
+        _, (_, hi) = phys.loss_change(1, 2, 0, 5000)
+        self.assertEqual(hi, math.inf)
 
 
 class TestMachineChecks(unittest.TestCase):
