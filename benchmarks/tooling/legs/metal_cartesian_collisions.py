@@ -57,7 +57,7 @@ def main(config_path: Path, out_path: Path) -> None:
     }
     t0 = time.time()
     bri, bfield = bc.build_field(typed)  # the equilibrium: births and flux label
-    coils, classifier, _ = cart.build_field(cfg)
+    coils, classifier, _ = cart.build_field(typed)
     results["field_build_s"] = time.time() - t0
     print(f"equilibrium and coil field build: {results['field_build_s']:.1f} s")
 

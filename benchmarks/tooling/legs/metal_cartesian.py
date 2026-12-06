@@ -36,16 +36,15 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    typed = config.load(config_path)  # a misspelt key fails here
-    cfg = typed.raw
-    species = bc.particle(cfg)
-    tol = bc.tracing_tol(cfg, "metal")
-    seed = int(cfg["seed"])
-    save = bc.save_options(typed)
+    cfg = config.load(config_path)  # a misspelt key fails here
+    species = cfg.particle
+    tol = cfg.tracing.tol("metal")
+    seed = cfg.seed
+    save = bc.save_options(cfg)
 
     results: dict = {
         "backend": "metal",
-        "resolution": int(cfg["interpolation"]["resolution"]),
+        "resolution": cfg.resolution(),
         "tol": tol,
     }
     t0 = time.time()
@@ -80,7 +79,7 @@ def main(config_path: Path, out_path: Path) -> None:
     trace(pts, vp, bc.WARMUP_TMAX_S)
 
     final = bc.run_loss_workloads(
-        typed, trace, sample, results["backend"], results, verbose=True
+        cfg, trace, sample, results["backend"], results, verbose=True
     )
     bc.write_results(out_path, results, final)
 

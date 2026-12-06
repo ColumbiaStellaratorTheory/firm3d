@@ -67,7 +67,7 @@ def main(config_path: Path, out_path: Path) -> None:
     }
     t0 = time.time()
     bri, bfield = bc.build_field(typed, comm=comm_world)  # births and flux label
-    coil_field, classifier, launch = cart.build_field(cfg)
+    coil_field, classifier, launch = cart.build_field(typed)
     label = cart.flux_label(bfield, bri.nfp)
     field = cartesian_collision_field(
         coil_field, int(cfg["interpolation"]["degree"]), launch.nfp, True, label

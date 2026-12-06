@@ -46,24 +46,23 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    typed = config.load(config_path)  # a misspelt key fails here
-    cfg = typed.raw
-    species = bc.particle(cfg)
-    tol = bc.tracing_tol(cfg, "cpu")
-    seed = int(cfg["seed"])
-    save = bc.save_options(typed)
-    coils = cart.Coils.from_config(cfg)
+    cfg = config.load(config_path)  # a misspelt key fails here
+    species = cfg.particle
+    tol = cfg.tracing.tol("cpu")
+    seed = cfg.seed
+    save = bc.save_options(cfg)
+    coils = cfg.coil_set()
 
     results: dict = {
         "backend": "cpu",
         "ranks": comm_world.size if comm_world is not None else 1,
-        "resolution": int(cfg["interpolation"]["resolution"]),
+        "resolution": cfg.resolution(),
         "tol": tol,
     }
     t0 = time.time()
     coil_field, classifier, launch = cart.build_field(cfg)
     field = cartesian_collision_field(
-        coil_field, int(cfg["interpolation"]["degree"]), launch.nfp, True
+        coil_field, cfg.interpolation.degree, launch.nfp, True
     )
     stop = classifier_stopping_criterion(
         classifier, coils.classifier_h, coils.classifier_p
@@ -90,7 +89,7 @@ def main(config_path: Path, out_path: Path) -> None:
         return [ty[:, :5] for ty in res_tys]  # rows (t, x, y, z, vpar)
 
     final = bc.run_loss_workloads(
-        typed,
+        cfg,
         trace,
         lambda n: cart.sample(launch, n, seed, species.velocity),
         results["backend"],

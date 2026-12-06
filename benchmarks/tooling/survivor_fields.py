@@ -101,7 +101,7 @@ def cartesian_fields(cfg: BenchmarkConfig, v0: float) -> tuple[np.ndarray, EndPo
     """
     from tooling import cartesian as cart  # simsopt: Cartesian kinds only
 
-    field, classifier, launch = cart.build_field(cfg.raw)
+    field, classifier, launch = cart.build_field(cfg)
     n = cfg.ensemble().nparticles
     xyz, vpar = cart.sample(launch, n, cfg.seed, v0)
     field.set_points(xyz)
