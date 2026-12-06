@@ -198,3 +198,52 @@ wall time and peak memory, the git commit and dirty flag) and
 end state). `report` writes `summary.md`, `summary.json` and `plots/`.
 CI runs only the unit tests (`tests/benchmarks/test_outside_code.py`),
 which need neither SIMPLE nor ASCOT5.
+
+### The coil-wout case
+
+[`coil-wout.yaml`](coil-wout.yaml) is the coil equilibrium as a loss
+benchmark (alpha-loss-wistell-a's particle, sampling, 48³ field,
+tolerance and 5,000 markers for 10 ms). FIRM3D traces it with the
+suite's own legs, by hand, under the machine lock:
+
+```sh
+OUTB="$OUT/coil-wout"; mkdir -p "$OUTB"
+$HEAVY crosscheck ../.venv/bin/python -m tooling.legs.metal_loss \
+    studies/outside-code/coil-wout.yaml "$OUTB/metal.json"
+$HEAVY crosscheck mpiexec -n 10 ../.venv/bin/python -m mpi4py \
+    -m tooling.legs.cpu_loss studies/outside-code/coil-wout.yaml "$OUTB/cpu.json"
+```
+
+Their final states then become the case's `firm3d` traces in
+`config.yaml`, with `simple_field: wout`: SIMPLE reads the `wout` file
+itself, and each marker starts at the VMEC (s, θ_V) of FIRM3D's
+(R, φ, Z) of its start, found by Newton's method on VMEC's own Fourier
+series (`tooling/outside/vmec.py`; the run folder's
+`start_inversion.json` gives the residual and the shift in s between
+booz_xform's and VMEC's radial labels).
+
+## ASCOT5 (planned, coil-wout case only)
+
+ASCOT5's VMEC route (a5py's `vmec_sts`) needs a `wout` file, so it can
+check FIRM3D only on the coil equilibrium. Prepared, not yet built:
+
+- Source: ascot4fusion/ascot5 `main` at 24be846a (tag 5.6.4), built in
+  a copy of the clone (the build writes into the source tree) with
+  `make ascot5_main libascot CC=gcc-16 MPI=0` and Homebrew HDF5 2.3.0's
+  include and library folders in `FLAGS`. ASCOT5 calls only HDF5's
+  long-standing API (H5LT, `H5Gcreate2`/`H5Dcreate2`, and the
+  deprecated `H5Gget_objinfo`, which HDF5 2.3 still exports), so the
+  2.x headers are not expected to break it; unverified until built.
+- a5py: an editable install of the same copy in a scratch uv project
+  (numpy, scipy, h5py, unyt, wurlitzer, xmlschema, netCDF4 1.7.2). At
+  this commit `import a5py` fails until `libascot.so` is built
+  (`_get_struct_class` is defined only inside the `try` that loads
+  it), so nothing can be checked in Python before the C build.
+- Field: `create_input("vmec_sts", wout, phimin=0, phimax=90, ...)`,
+  one field period, ψ = VMEC's `phi` (negative here, decreasing
+  outward). `psifill_factor` 1.02 puts ρ > 1 outside the last closed
+  surface (it works for a negative flux too, as ρ² is a ratio);
+  `psipad` slightly positive keeps the cubic ψ from overshooting the
+  axis value (ascot5#248), and aborted markers are counted apart.
+- Loss at ρ = 1: `ENDCOND_RHOLIM` 1, `ENDCOND_MAX_RHO` 1.0, no wall
+  hits on a distant dummy wall, guiding centre, collisions off, 10 ms.
