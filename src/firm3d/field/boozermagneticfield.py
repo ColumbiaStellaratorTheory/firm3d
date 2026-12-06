@@ -418,6 +418,17 @@ class BoozerMagneticField(sopp.BoozerMagneticField):
             )
         return sopp.BoozerMagneticField.set_points(self, points)
 
+    def _shallow_copy(self):
+        """
+        A new field of this type holding the same attributes, with its own
+        points and cached quantities, which the compiled base class keeps:
+        the attributes themselves are shared, not copied.
+        """
+        copy = type(self).__new__(type(self))
+        sopp.BoozerMagneticField.__init__(copy, self.psi0, self.field_type)
+        copy.__dict__.update(self.__dict__)
+        return copy
+
     def _modB_derivs_impl(self, modB_derivs):
         self._dmodBds_impl(modB_derivs[:, 0:1])
         self._dmodBdtheta_impl(modB_derivs[:, 1:2])
@@ -1554,6 +1565,35 @@ class BoozerSplineField(BoozerMagneticField):
         return nds.make_interp_spline(
             [s_grid, self.theta_grid, self.zeta_grid], field_grid, degrees=3
         )
+
+    def _evaluation_copy(self):
+        """
+        A copy of this field that another thread can evaluate while this one
+        is evaluated: it shares the splines' knots and coefficients, which
+        evaluation only reads, and has its own points, cached quantities and
+        spline workspaces. Evaluated at the same points, the two give the
+        same values bit for bit.
+        """
+        import ndsplines as nds
+
+        copy = self._shallow_copy()
+        # An NDSpline evaluates in workspace arrays it keeps; a new spline on
+        # the same knots and coefficients has its own. NDSpline.copy() would
+        # do, but copies the coefficients and gives a spline of scalars an
+        # output axis of length 1; this keeps the output shape (yshape).
+        for name, value in vars(self).items():
+            if isinstance(value, nds.NDSpline):
+                coefficients = value.coefficients.reshape(
+                    value.coefficients.shape[: value.xdim] + value.yshape
+                )
+                # per-dimension arrays, as NDSpline documents them
+                flags = {"periodic": value.periodic, "extrapolate": value.extrapolate}
+                setattr(
+                    copy,
+                    name,
+                    nds.NDSpline(value.knots, coefficients, value.degrees, **flags),
+                )
+        return copy
 
     def _eval_3d_spline(self, spline, points):
         return spline(points)
@@ -2813,6 +2853,21 @@ class BoozerRadialInterpolant(BoozerMagneticField):
 
         if self.asym:
             self._compute_impl(dmodBds[:, 0], self.dbmnsds_splines, "odd")
+
+    def _evaluation_copy(self):
+        """
+        A copy of this field that another thread can evaluate while this one
+        is evaluated: it shares the radial splines, which evaluation only
+        reads, and has its own points, cached quantities and summation
+        buffers. Evaluated at the same points, the two give the same values
+        bit for bit. Not for a field with a communicator, whose evaluation is
+        collective.
+        """
+        copy = self._shallow_copy()
+        # made again on first use
+        for name in ("_compute_buffers", "_mode_rect_cache"):
+            copy.__dict__.pop(name, None)
+        return copy
 
     def _compute_impl(self, output, coeffs, parity):
         r"""
