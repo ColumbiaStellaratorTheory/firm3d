@@ -55,7 +55,7 @@ Repeats of the same CPU work on an M4 MacBook Pro in use varied by up to 20%
 <!-- make_plots:physics -->
 | Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
 | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 905 fates differ (444 / 461), p 0.59; losses +1% (95% CI -4% to +6%); loss time ×1.001, p 0.084 | reference | reference |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 905 fates differ (444 / 461), p 0.59; losses +1% (95% CI -3% to +6%); loss time ×1.001, p 0.084 | reference | reference |
 <!-- /make_plots:physics -->
 
 The comparisons are those described on the
@@ -65,6 +65,23 @@ orbits are chaotic, so roundoff decides many fates. Upstream's own run shows
 the scale: on one A100, its double- and single-precision traces of the same
 100,000 alphas end differently for 8,730 of them, split almost evenly
 (4,369 / 4,361). What matters is whether the split stays even.
+
+## Markers at tmax
+
+<!-- make_plots:survivors -->
+| Machine | Traces | Paired | s | pitch | energy error |
+| --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 8,319 | shift -8.5e-04 (-3.3e-03 to +1.6e-03); spread ×0.996; KS D 0.013, p 0.46; AD p ≥ 0.25 | shift -4.2e-03 (-8.1e-03 to -3.0e-04); spread ×1.004; KS D 0.011, p 0.72; AD p ≥ 0.25 | not conserved (waves) |
+<!-- /make_plots:survivors -->
+
+![Radial label, pitch, and energy error at tmax](plots/survivors.png)
+
+*Markers confined at tmax on both backends: flux label and pitch, CPU against GPU.*
+
+The markers both backends keep to tmax are compared as described on the
+[first benchmark's page](../alpha-loss-wistell-a/README.md#markers-at-tmax).
+The waves exchange energy with the markers, so the energy error is not
+compared.
 
 ## Upstream's CUDA run, for reference
 

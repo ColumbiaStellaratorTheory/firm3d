@@ -33,7 +33,23 @@ of a median when the machine has a timing without either; † marks a median of 
 timings alone, drawn hollow in the plots, where bars span a timing's repeats and runs.
 Repeats of the same CPU work on an M4 MacBook Pro in use varied by up to 20%
 (2026-12-03), so smaller differences between two timings are within the noise.
+
+**Speedup not like for like** on MacBook Pro (Mac16,1) · Apple M4 · CPU 10
+(4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1: at tol 1e-6, the GPU's mean
+speed at tmax differs from the CPU's by -5.8e-04 v0 (95% CI -8.4e-04 to
+-3.2e-04), beyond the sampling noise, so at this setting the two backends do
+not trace the same physics. The text below says why, where it is known.
 <!-- /make_plots:summary -->
+
+**This speedup is at upstream's tolerance, 1e-6, which biases the
+physics.** At 1e-6 the orbit integration does not conserve energy, and the
+CPU's and GPU's integrators err differently: in the first full run
+(2026-12-05), the GPU's alphas end 5.8e-4 v0 slower than the CPU's, 95%
+interval −8.4e-4 to −3.2e-4, an integration gap, not a collisional one
+(below). Metal agrees with upstream's CUDA run within its interval. The
+[tight-tolerance variant](../upstream-boozer-collisional-tight/README.md)
+removes the bias (−6.4e-5 v0, interval straddling zero); its speedup is the
+one at matched physics.
 
 ![Wall time vs ensemble size](plots/scaling.png)
 

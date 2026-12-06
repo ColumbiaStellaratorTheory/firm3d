@@ -68,6 +68,23 @@ the scale: on one A100, its double- and single-precision traces of the same
 100,000 alphas end differently for 9,987 of them, split almost evenly
 (5,018 / 4,969). What matters is whether the split stays even.
 
+## Markers at tmax
+
+<!-- make_plots:survivors -->
+| Machine | Traces | Paired | s | pitch | energy error |
+| --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 7,806 | shift +3.9e-04 (-1.3e-03 to +2.1e-03); spread ×0.992; KS D 0.011, p 0.77; AD p ≥ 0.25 | shift +8.6e-04 (-9.7e-04 to +2.7e-03); spread ×1.001; KS D 0.007, p 0.98; AD p ≥ 0.25 | not conserved (waves) |
+<!-- /make_plots:survivors -->
+
+![Radial label, pitch, and energy error at tmax](plots/survivors.png)
+
+*Markers confined at tmax on both backends: flux label and pitch, CPU against GPU.*
+
+The markers both backends keep to tmax are compared as described on the
+[first benchmark's page](../alpha-loss-wistell-a/README.md#markers-at-tmax).
+The waves exchange energy with the markers, so the energy error is not
+compared.
+
 ## Upstream's CUDA run, for reference
 
 One run of the example on NERSC Perlmutter (NVIDIA A100 80 GB,
@@ -94,7 +111,7 @@ disagreement, the scale to read the others against.
 <!-- make_plots:reference -->
 | Machine | CUDA double vs CPU | CUDA double vs GPU | CUDA single vs GPU |
 | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 978 fates differ (457 / 521), p 0.044; losses +4% (95% CI +0% to +8%); loss time ×0.998, p 0.16 | 1003 fates differ (481 / 522), p 0.21; losses +2% (95% CI -1% to +6%); loss time ×1.000, p 0.57 | 969 fates differ (458 / 511), p 0.095; losses +3% (95% CI -1% to +7%); loss time ×1.000, p 0.8 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 978 fates differ (457 / 521), p 0.044; losses +4% (95% CI +0% to +8%); loss time ×0.998, p 0.16 | 1003 fates differ (481 / 522), p 0.21; losses +2% (95% CI -1% to +6%); loss time ×1.000, p 0.57 | 969 fates differ (458 / 511), p 0.095; losses +3% (95% CI -0% to +7%); loss time ×1.000, p 0.8 |
 
 CUDA double vs CUDA single, the same 10,000 particles: 972 fates differ (492
 / 480), p 0.72; losses -1% (95% CI -4% to +3%); loss time ×1.001, p 0.12.

@@ -72,6 +72,25 @@ Upstream's own run lost none of its 100,000 alphas in 10 ms, in double or
 single precision, so expect few or no losses here: agreement then shows
 mostly as both legs losing none.
 
+## Markers at tmax
+
+<!-- make_plots:survivors -->
+| Machine | Traces | Paired | depth inside boundary [m] | pitch | energy error |
+| --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 10,000 | shift -2.7e-03 (-5.7e-03 to +2.2e-04); spread ×0.985; KS D 0.014, p 0.31; AD p 0.2 | shift +1.5e-04 (-3.2e-03 to +3.5e-03); spread ×1.005; KS D 0.006, p 0.99; AD p ≥ 0.25 | median abs 5.1e-04 (CPU) / 1.7e-03 (GPU); shift +3.1e-03 (+3.0e-03 to +3.2e-03) |
+<!-- /make_plots:survivors -->
+
+![Radial label, pitch, and energy error at tmax](plots/survivors.png)
+
+*Markers confined at tmax on both backends: depth inside the boundary, pitch, and energy error, CPU against GPU.*
+
+The markers both backends keep to tmax are compared as described on the
+[first benchmark's page](../alpha-loss-wistell-a/README.md#markers-at-tmax).
+No marker is lost here, so this comparison is the physics check, and
+the at-a-glance table reports it. The radial label is the depth inside
+the plasma boundary: the final states are Cartesian and hold no flux
+label.
+
 ## Upstream's CUDA run, for reference
 
 One run of the example on NERSC Perlmutter (NVIDIA A100 80 GB,
