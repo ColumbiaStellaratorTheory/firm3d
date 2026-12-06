@@ -9,8 +9,10 @@ go to machines in order of their first run. Runs of different workloads are
 never mixed.
 """
 
+import functools
 import json
 import statistics
+import subprocess
 import sys
 import textwrap
 from dataclasses import dataclass
@@ -28,7 +30,7 @@ from matplotlib.lines import Line2D
 from matplotlib.typing import LineStyleType
 
 from tooling import machine as mach
-from tooling.common import CPU_REPEAT_MAX_PARTICLES, TIMING_REPEATS
+from tooling.common import CPU_REPEAT_MAX_PARTICLES, REPO_ROOT, TIMING_REPEATS
 
 # dataviz reference palette (validated): slot 1 blue = CPU, slot 2 orange = GPU,
 # slot 3 aqua = a reference run's trace (the first three validate all-pairs)
@@ -228,15 +230,17 @@ def select_series(runs: list[Run]) -> list[Series]:
 
 def comparable_runs(runs: list[Run]) -> list[Run]:
     """A machine's runs (oldest first) whose timings combine with its
-    latest's: the same number of CPU ranks, the same Metal sources and the
-    same macOS (each release brings a new Metal shader compiler), which the
-    workload's fingerprint leaves free. The others are named in a warning."""
+    latest's: the same number of CPU ranks, the same Metal sources, the same
+    GPU host code (gpu_host_code) and the same macOS (each release brings a
+    new Metal shader compiler), which the workload's fingerprint leaves free.
+    The others are named in a warning."""
     latest = runs[-1]
 
-    def setup(r: Run) -> tuple[Any, str, str]:
+    def setup(r: Run) -> tuple[Any, str, str | None, str]:
         return (
             r.record["mpi_ranks"],
             r.record["fingerprints"]["metal_sources"],
+            gpu_host_code(r.record.get("software", {}).get("commit")),
             r.record["machine"]["macos"],
         )
 
@@ -247,6 +251,28 @@ def comparable_runs(runs: list[Run]) -> list[Run]:
             f"than the machine's latest left out of its timings: {', '.join(left)}"
         )
     return kept
+
+
+# the Python that drives the GPU: how it lays out, hands over and launches
+# a trace moves GPU timings as much as the kernel does, without changing the
+# Metal sources (until 33a354cd every Cartesian launch copied its table)
+GPU_HOST_CODE = "src/firm3d/catapult"
+
+
+@functools.cache
+def gpu_host_code(commit: str | None, repo: Path = REPO_ROOT) -> str | None:
+    """Git's tree id of GPU_HOST_CODE at a run's commit, or None when the run
+    names no commit or this checkout lacks it (as a shallow clone does), in
+    which case runs pool as before."""
+    if commit is None:
+        return None
+    found = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{commit}:{GPU_HOST_CODE}"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    return found.stdout.strip() if found.returncode == 0 else None
 
 
 def combined_run(runs: list[Run]) -> Run:
