@@ -154,7 +154,7 @@ def _launch_cartesian(
     if np.any(mu < 0):
         _validate_parallel_speeds(parallel_speeds, vtotal)
     out = firm3dpp.cartesian_gpu_tracing(
-        quad_pts=cfield.quad_info,
+        quad_pts=cfield.quad_pts,
         rrange=cfield.rrange,
         phirange=cfield.phirange,
         zrange=cfield.zrange,
@@ -825,7 +825,7 @@ def _launch_cartesian_collision(
     _check_per_particle(nparticles, parallel_speeds=parallel_speeds, tmax=tmax, dt=dt)
     _validate_parallel_speeds(parallel_speeds, vtotal)
     out = firm3dpp.cartesian_collision_gpu_tracing(
-        quad_pts=cfield.quad_info,
+        quad_pts=cfield.quad_pts,
         rrange=cfield.rrange,
         phirange=cfield.phirange,
         zrange=cfield.zrange,
