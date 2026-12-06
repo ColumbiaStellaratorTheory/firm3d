@@ -1,0 +1,79 @@
+# Study "outside-code": FIRM3D's alpha losses against codes that share none
+# of its tracing code. Each case traces one suite benchmark's markers (its
+# field, particle, seeded sampling and tracing time, read from
+# benchmarks/suite/<benchmark>/config.yaml) with the outside code, losing a
+# marker when its guiding centre crosses s = 1, as FIRM3D does, and compares
+# it with FIRM3D's filed traces of the same markers. Not part of
+# run_benchmark.py --all: run it as the README says. Each filed run records
+# this whole file, the outside code's commit and binary, and the git state.
+
+description: FIRM3D's alpha losses against SIMPLE, same markers, field and loss
+
+simple: # SIMPLE, https://github.com/itpplasma/SIMPLE, built as the README says
+  repository: https://github.com/itpplasma/SIMPLE
+  commit: c88ba9e2fdcd510477cf755258c057ad269466af # main, 2026-11-26
+  threads: 10 # OpenMP threads (execution only: markers are independent)
+  namelist: # &config settings of every run (docs/input-reference.rst)
+    integ_coords: 2 # integrate in Boozer coordinates, from the chartmap
+    startmode: 2 # read start.dat, positions in the chartmap's (rho, theta_B, zeta_B)
+    chart_boundary_kind: lcfs # the chartmap's outer boundary (rho = 1) is the loss surface
+    contr_pp: -1.0e+10 # trace every marker: no passing marker counted confined untraced
+    notrace_passing: 0 # trace passing markers
+    tcut: -1.0 # no regular/chaotic classification [s]
+    fast_class: false # no early stop of orbits classified regular
+    class_plot: false
+    swcoll: false # collisionless, as the benchmark
+    ntimstep: 1000 # macrosteps over trace_time: confined_fraction.dat rows, dimensionless
+    ns_s: 5 # spline order over rho of the chartmap, dimensionless
+    ns_tp: 5 # spline order over the angles, dimensionless
+    vmec_B_scale: 1.0 # no rescaling of the field, dimensionless
+    vmec_RZ_scale: 1.0 # nor of the geometry, dimensionless
+    deterministic: true # seeds SIMPLE's generator (unused without collisions or sampling)
+    output_results_netcdf: true # also results.nc, with Cartesian starts (read outside the repo)
+
+cases:
+  wistell-a:
+    benchmark: alpha-loss-wistell-a # field (its boozmn), particle, markers: the suite's config
+    nparticles: 5000 # markers, the benchmark's validation ensemble, dimensionless
+    tmax_s: 1.0e-2 # tracing time [s], as its validation leg
+    prompt_s: 1.0e-3 # losses before this are compared marker by marker [s]
+    # SHA-256 of the 5,000 markers (tooling.convergence.study.ensemble_digest),
+    # as the loss-convergence study filed it for its runs of this benchmark
+    ensemble_sha256: dd007f431dc751d3fb57544e8eb4b550bc2e9ad8f3d1baf909c954609bb63048
+    firm3d: # filed FIRM3D traces of these markers (relative to benchmarks/): 48^3, tol 1e-6
+      firm3d-cpu: results/alpha-loss-wistell-a/2026-12-05-1649_Mac16-1_M4-10gpu_neildhir/cpu_final_states.npz
+      firm3d-gpu: results/alpha-loss-wistell-a/2026-12-05-1649_Mac16-1_M4-10gpu_neildhir/metal_final_states.npz
+    chartmap: # SIMPLE's booz_xform converter grid (its defaults)
+      nrho: 50 # uniform rho = sqrt(s) points on [1e-3, 1], dimensionless
+      ntheta: 48 # poloidal points, dimensionless
+      nzeta: 96 # toroidal points per field period, dimensionless
+    simple_runs: # each: namelist over the shared one; nparticles, tmax_s, chartmap default to the case's
+      # pilots: time and peak memory on the first 100 markers, before sizing up
+      symplectic-pilot:
+        nparticles: 100 # markers, dimensionless
+        namelist:
+          integmode: 1 # symplectic Euler (SIMPLE's default)
+          npoiper2: 256 # microsteps per 2 pi R0 of path at v0, dimensionless (default)
+          relerr: 1.0e-13 # Newton tolerance of the implicit step, dimensionless (default)
+      rk45-pilot:
+        nparticles: 100 # markers, dimensionless
+        namelist:
+          integmode: 0 # adaptive RK45 in Boozer coordinates (non-canonical)
+          npoiper2: 256 # macro step subdivision, dimensionless
+          relerr: 1.0e-8 # RK45 relative tolerance, dimensionless
+      symplectic:
+        namelist:
+          integmode: 1
+          npoiper2: 256
+          relerr: 1.0e-13
+      rk45:
+        namelist:
+          integmode: 0
+          npoiper2: 256
+          relerr: 1.0e-8
+    comparisons: # b against a, marker by marker
+      - {a: firm3d-cpu, b: firm3d-gpu}
+      - {a: firm3d-cpu, b: symplectic}
+      - {a: firm3d-gpu, b: symplectic}
+      - {a: firm3d-cpu, b: rk45}
+      - {a: symplectic, b: rk45}
