@@ -1144,6 +1144,60 @@ class TestMetalDispatchChunking(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_METAL, "Metal backend not available")
+class TestMetalDispatchCarry(unittest.TestCase):
+    """
+    Trajectory saving launches a trace once per save interval; a launch of the
+    workload last traced starts at the dispatch size its GPU time per step
+    implies, instead of ramping up from 8 steps again. A launch of more
+    particles, or of another workload, ramps up afresh. Results stay bitwise
+    those of any other split into dispatches.
+    """
+
+    # three saves of 4 launches each: 8 particles; then 13 (more than were
+    # measured); then 13 at another tolerance (another workload)
+    SCRIPT = FRESH_TRACE_SETUP + (
+        "from firm3d.catapult.tracing import save_trajectories_boozer_gpu\n"
+        "def save(n, tol):\n"
+        "    return save_trajectories_boozer_gpu(cfield, stz[:n], vpar[:n], 4e-6, "
+        "1e-6, m, q, v, tol)\n"
+        "rows = save(8, 1e-8) + save(13, 1e-8) + save(13, 1e-9)\n"
+        "np.save(sys.argv[1], np.concatenate(rows))\n"
+    )
+    SAVES = 3
+    LAUNCHES_PER_SAVE = 4
+    # FIRST_DISPATCH_STEPS in metal_wrapper.mm
+    RAMP_START_STEPS = 8
+
+    def run_script(self, max_steps: str | None) -> tuple[np.ndarray, list[int], float]:
+        """The saved rows; each launch's first dispatch steps; the longest [s]."""
+        env = dict(os.environ, FIRM3D_METAL_PROFILE="1")
+        env.pop("FIRM3D_METAL_MAX_STEPS", None)
+        if max_steps is not None:
+            env["FIRM3D_METAL_MAX_STEPS"] = max_steps
+        rows, stderr = run_fresh_interpreter(self.SCRIPT, env)
+        launches = re.findall(
+            r"trace: \d+ particles, \d+ dispatches of up to \d+ steps "
+            r"\(the first (\d+)\).*, longest ([\d.]+) ms",
+            stderr,
+        )
+        self.assertEqual(len(launches), self.SAVES * self.LAUNCHES_PER_SAVE, stderr)
+        longest = max(float(ms) for _, ms in launches) / 1e3
+        return rows, [int(first) for first, _ in launches], longest
+
+    def test_carried_size_ramps_afresh_on_change_and_stays_bitwise(self):
+        rows, firsts, longest = self.run_script(None)
+        for s in range(self.SAVES):
+            save = firsts[s * self.LAUNCHES_PER_SAVE : (s + 1) * self.LAUNCHES_PER_SAVE]
+            self.assertEqual(save[0], self.RAMP_START_STEPS, f"save {s}: {firsts}")
+            self.assertGreater(
+                max(save[1:]), self.RAMP_START_STEPS, f"save {s}: {firsts}"
+            )
+        self.assertLess(longest, TestMetalDispatchChunking.LONGEST_DISPATCH_S)
+        fixed, _, _ = self.run_script("7")
+        np.testing.assert_array_equal(rows, fixed)
+
+
+@unittest.skipUnless(HAS_METAL, "Metal backend not available")
 class TestMetalFieldTable(unittest.TestCase):
     """
     The GPU reads a CatapultBoozerField's table in place, and copies any

@@ -14,8 +14,10 @@
 // a fixed GPU time (macOS kills a command buffer that runs too long while the
 // display is on), with all per-particle state in device buffers; the host
 // redispatches until every particle has reached its tmax or left the plasma.
-// A collisional trace's dispatches are planned from a prediction of their
-// cost instead (CollisionalPlanner), and may cover the blocks in groups.
+// The next launch of the same workload starts from the size the last one
+// measured (DispatchMemory). A collisional trace's dispatches are planned from
+// a prediction of their cost instead (CollisionalPlanner), and may cover the
+// blocks in groups.
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -27,6 +29,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <limits>
 #include <stdexcept>
@@ -163,6 +166,84 @@ int next_dispatch_steps(int steps, double gpu_s) {
     double scaled = gpu_s > 0.0 ? steps * TARGET_DISPATCH_S / gpu_s : 2.0 * steps;
     return (int)std::clamp(std::min(scaled, 2.0 * steps), 1.0,
                            (double)MAX_DISPATCH_STEPS);
+}
+
+// A dispatch's GPU time per step is a measure of the GPU when full only
+// while at least this fraction of the launch's particles is still tracing.
+constexpr double FULL_LAUNCH_FRACTION = 0.9;
+// A launch that carries its dispatch size from an earlier one aims its first
+// dispatch at this fraction of TARGET_DISPATCH_S, against the GPU's clock
+// having fallen since; the next dispatch scales up as usual.
+constexpr double CARRIED_TARGET_FRACTION = 0.5;
+
+// Trajectory saving launches a trace once per save interval, and every launch
+// would ramp its dispatches up from FIRST_DISPATCH_STEPS again: a launch of a
+// few hundred steps then runs as dispatches of 8, 16, 32, ... steps, each
+// paying the host round trip and the GPU's drain. The last workload's GPU time
+// per step, measured while the GPU was full, sizes the first dispatch of its
+// next launch instead. Anything else ramps up afresh: another table, waves or
+// parameters (a larger table or more interpolants lengthen a step), or more
+// particles than were measured, since more blocks can take longer per step;
+// fewer cannot. The memory lives in the process, so it is always this GPU's.
+class DispatchMemory {
+public:
+    // The first dispatch's steps for a launch of nparticles.
+    int first_steps(const TraceParams& params, const py::array_t<float>& table,
+                    const vector<float>& waves, int nparticles) const {
+        if (step_s_ <= 0.0 || nparticles > nparticles_ ||
+            !same_workload(params, table, waves)) {
+            return FIRST_DISPATCH_STEPS;
+        }
+        const double steps = CARRIED_TARGET_FRACTION * TARGET_DISPATCH_S / step_s_;
+        return (int)std::clamp(steps, (double)FIRST_DISPATCH_STEPS,
+                               (double)MAX_DISPATCH_STEPS);
+    }
+
+    // Remember a launch's GPU time per step with the GPU full, measured on
+    // its dispatch of the most steps that left FULL_LAUNCH_FRACTION of its
+    // particles tracing; a launch without one leaves the memory as it was.
+    void remember(const TraceParams& params, const py::array_t<float>& table,
+                  const vector<float>& waves, int nparticles, double step_s) {
+        if (step_s <= 0.0) {
+            return;
+        }
+        params_ = launch_free(params);
+        table_ = table.data();
+        table_size_ = (size_t)table.size();
+        waves_ = waves;
+        nparticles_ = nparticles;
+        step_s_ = step_s;
+    }
+
+private:
+    // params without what changes from one launch of a workload to the next
+    static TraceParams launch_free(TraceParams params) {
+        params.nparticles = 0;
+        params.max_steps = 0;
+        params.block_offset = 0;
+        return params;
+    }
+
+    bool same_workload(const TraceParams& params, const py::array_t<float>& table,
+                       const vector<float>& waves) const {
+        const TraceParams key = launch_free(params);
+        // all of TraceParams' members are 4 bytes, so it has no padding
+        return memcmp(&key, &params_, sizeof(TraceParams)) == 0 &&
+               table.data() == table_ && (size_t)table.size() == table_size_ &&
+               waves == waves_;
+    }
+
+    TraceParams params_ = {};
+    const float* table_ = nullptr;
+    size_t table_size_ = 0;
+    vector<float> waves_;
+    int nparticles_ = 0;
+    double step_s_ = 0.0;  // GPU time per step, GPU full; 0 until measured
+};
+
+DispatchMemory& dispatch_memory() {
+    static DispatchMemory memory;
+    return memory;
 }
 
 // Safety cap on steps per particle, so a step size collapsing to zero
@@ -1175,6 +1256,7 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         const auto wall0 = std::chrono::steady_clock::now();
         long dispatches = 0;
         long steps = 0;  // per particle, at most
+        int first_steps = 0;
         int most_steps = 0;
         double longest_s = 0.0;
         // the particles still tracing; throws on the kernel's NaN step mark
@@ -1204,7 +1286,9 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
         // early enough that nearly all particles are active
         auto dispatch = [&](int first, int blocks) {
             static const char* capture_path = std::getenv("FIRM3D_METAL_CAPTURE");
-            ++dispatches;
+            if (++dispatches == 1) {
+                first_steps = params.max_steps;
+            }
             params.block_offset = first;
             double gpu_s;
             if (capture_path != nullptr && dispatches == 2) {
@@ -1240,14 +1324,30 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
                 planner.finish(st, params.max_steps);
             }
         } else {
-            while (count_active() > 0) {
+            DispatchMemory& memory = dispatch_memory();
+            if (fixed_steps == 0) {
+                params.max_steps = memory.first_steps(params, quad_pts, waves, nparticles);
+            }
+            // GPU time per step on the dispatch of the most steps that left
+            // the GPU full (DispatchMemory)
+            double full_step_s = 0.0;
+            int full_steps = 0;
+            const long launched = count_active();
+            for (long active = launched; active > 0;) {
                 steps += params.max_steps;
                 most_steps = std::max(most_steps, params.max_steps);
                 const double gpu_s = dispatch(0, nblocks);
+                active = count_active();
                 if (fixed_steps == 0) {
+                    if (active >= FULL_LAUNCH_FRACTION * launched &&
+                        params.max_steps >= full_steps) {
+                        full_steps = params.max_steps;
+                        full_step_s = gpu_s / params.max_steps;
+                    }
                     params.max_steps = next_dispatch_steps(params.max_steps, gpu_s);
                 }
             }
+            memory.remember(params, quad_pts, waves, nparticles, full_step_s);
         }
         if (prof.enabled) {
             double wall = std::chrono::duration<double>(
@@ -1256,10 +1356,10 @@ static vector<float> trace_on_gpu(py::array_t<float>& quad_pts, TraceParams para
             double gpu = prof.gpu_s - prof_gpu0;
             fprintf(stderr,
                     "[metal-profile] trace: %d particles, %ld dispatches of up to %d "
-                    "steps in up to %d groups, longest %.1f ms, GPU busy %.3f s, "
-                    "loop wall %.3f s (GPU %.1f%%)\n",
-                    nparticles, dispatches, most_steps, most_groups, 1e3 * longest_s,
-                    gpu, wall, wall > 0.0 ? 100.0 * gpu / wall : 0.0);
+                    "steps (the first %d) in up to %d groups, longest %.1f ms, GPU "
+                    "busy %.3f s, loop wall %.3f s (GPU %.1f%%)\n",
+                    nparticles, dispatches, most_steps, first_steps, most_groups,
+                    1e3 * longest_s, gpu, wall, wall > 0.0 ? 100.0 * gpu / wall : 0.0);
         }
 
         const float* state_host = (const float*)state_b.contents;
