@@ -103,6 +103,13 @@ save trajectories.
 All of them pin the traced particle in their config, rather than take it
 from firm3d, whose alpha mass changed on 2026-10-31.
 
+Studies go deeper on one question than a benchmark, outside
+`run_benchmark.py --all`:
+
+| Study | Question |
+| --- | --- |
+| [Loss convergence](studies/loss-convergence/README.md) | which error source (field resolution, tolerance, float32) sets the CPU-vs-GPU loss difference |
+
 The machine label in every table and legend reads: model (identifier) ·
 chip · CPU cores (performance + efficiency) · GPU cores · memory · macOS.
 In the figures, colour is the backend (blue CPU, orange GPU) and line
@@ -277,6 +284,7 @@ benchmarks/
 │       └── plots/       its figures, written by make_plots.py
 ├── results/             filed runs: results/<benchmark>/<run>/, and archive/
 ├── references/          runs of other codes (upstream's CUDA) that pages compare with
+├── studies/             deeper questions, run by hand: studies/<study>/{config.yaml,README.md,results/}
 └── tooling/             the Python package behind the two commands
     ├── legs/            the CPU and Metal leg of each kind, run as modules
     ├── common.py        configs, fields, sampling, the loss driver, results files
@@ -285,6 +293,7 @@ benchmarks/
     ├── machine.py       hardware fingerprint and run conditions
     ├── fingerprints.py  hashes of a run's workload and Metal code
     ├── analysis/        marker-by-marker and distribution comparisons, reference runs
+    ├── convergence/     the loss-convergence study: config, one run, report
     └── plotting/        shared figure style; the conservation kind's figures
 ```
 
