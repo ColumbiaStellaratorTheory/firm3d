@@ -1,0 +1,106 @@
+# Metal probe: does a GitHub-hosted Apple-silicon runner expose a Metal GPU,
+# and if it does, do the Metal tests pass on it?
+#
+# Build firm3d as install/macOS/install_firm3d_metal.sh does (Homebrew GSL and
+# Open MPI, uv's own Python 3.12, uv.lock, OpenMP off), ask Metal for its
+# default device (.github/scripts/probe_metal.py), and run the Metal tests
+# only when there is one. The job summary says which happened. A build
+# failure, or a test failure on a runner that has a device, fails the job;
+# no device does not.
+#
+# The hosted arm64 runners are virtual machines on M1 hosts (Apple's
+# Virtualization framework), whose guest GPU is a paravirtualized one, if any.
+# GitHub's docs promise no GPU access there: earlier versions of them said
+# Metal Performance Shaders were unsupported. So expect either no device, or
+# an "Apple Paravirtual device" that may compile and run the kernels more
+# slowly, and with less memory, than real hardware. The first run will tell.
+#
+# Separate from check.yml and ci.yml, so its result never changes theirs.
+name: Metal
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  metal:
+    # pinned rather than macos-latest, which moves; macos-15 is arm64 (M1)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Runner
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n machdep.cpu.brand_string hw.memsize
+          system_profiler SPDisplaysDataType
+
+      - name: Probe for a Metal device
+        id: probe
+        run: python3 .github/scripts/probe_metal.py
+
+      - name: Install Homebrew packages (as the install script)
+        run: brew install gsl open-mpi
+
+      - uses: astral-sh/setup-uv@v10.4.1
+        with:
+          version: "0.13.12"
+          enable-cache: true
+
+      # One difference from a Mac: CMakeLists.txt sees CI set and compiles the
+      # C++ with plain -O3, not -march=native -ffp-contract=fast, so CPU
+      # reference traces round differently. The Metal kernels are unaffected.
+      - name: Build and install firm3d (as the install script)
+        run: |
+          uv venv --managed-python --python 3.12 .venv
+          uv sync --locked --extra dev --extra benchmarks --reinstall-package firm3d
+        env:
+          # see the install script: two OpenMP runtimes in one process crash
+          CMAKE_ARGS: -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=ON
+
+      - name: Check the build is the Metal backend
+        run: |
+          .venv/bin/python -c '
+          import firm3dpp
+          backend = getattr(firm3dpp, "gpu_backend", None)
+          assert backend == "metal", f"built without Metal (gpu_backend = {backend!r})"
+          print("gpu_backend:", backend)
+          print("metal_sources_sha256:", firm3dpp.metal_sources_sha256)
+          '
+          extension="$(.venv/bin/python -c 'import firm3dpp; print(firm3dpp.__file__)')"
+          otool -L "$extension"
+          if otool -L "$extension" | grep -q 'libomp\.dylib'; then
+              echo "::error::the extension links libomp although the build turns OpenMP off"
+              exit 1
+          fi
+
+      - name: Metal tests
+        id: tests
+        if: steps.probe.outputs.available == 'true'
+        run: >-
+          .venv/bin/python -m pytest -v --durations=10
+          tests/field/test_metal.py
+          tests/field/test_metal_collisions.py
+          tests/benchmarks/test_metal_cuda_reference.py
+
+      - name: Summary
+        if: always()
+        env:
+          AVAILABLE: ${{ steps.probe.outputs.available }}
+          DEVICE: ${{ steps.probe.outputs.name }}
+          # success or failure; skipped when an earlier step failed
+          TESTS: ${{ steps.tests.outcome }}
+        run: |
+          if [[ $AVAILABLE == true ]]; then
+              line="Metal available ($DEVICE). Metal tests: ${TESTS:-not reached}."
+          elif [[ $AVAILABLE == false ]]; then
+              line="Metal NOT available on this runner. The Metal tests were not run."
+          else
+              line="The Metal probe did not finish; see its step."
+          fi
+          echo "$line"
+          echo "**$line**" >> "$GITHUB_STEP_SUMMARY"
