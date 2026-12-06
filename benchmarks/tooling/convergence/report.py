@@ -45,7 +45,7 @@ class RunResult:
     wall_s: float
     ensemble_sha256: str
     field_error: dict[str, Any] | None
-    final_states: np.ndarray
+    final_states: np.ndarray | None  # None when the per-marker file is not filed
 
 
 def main(argv: list[str]) -> None:
@@ -63,7 +63,7 @@ def main(argv: list[str]) -> None:
     results = {name: load_case(out_dir, case) for name, case in study.cases.items()}
     checks = {
         name: st.compare_runs(
-            {k: r.final_states for k, r in results[name].items()},
+            filed_final_states(results[name]),
             case.comparisons,
             case.tmax_s,
         )
@@ -84,6 +84,10 @@ def main(argv: list[str]) -> None:
 def load_case(out_dir: Path, case: st.Case) -> dict[str, RunResult]:
     """The case's runs filed under out_dir, in the config's order.
 
+    A run whose per-marker file is missing (too large for the repository,
+    say) keeps its losses, from its record, and drops out of the
+    comparisons.
+
     Raises
     ------
     ValueError
@@ -101,10 +105,22 @@ def load_case(out_dir: Path, case: st.Case) -> dict[str, RunResult]:
             raise ValueError(f"{path}: traced another workload than the config's")
         if st.RunSpec.from_entry(name, filed_entry(record["spec"])) != spec:
             raise ValueError(f"{path}: its run spec differs from the config's")
-        final = np.load(bc.final_states_path(path))["final_states"]
+        final_path = bc.final_states_path(path)
+        final = None
+        if final_path.exists():
+            final = np.load(final_path)["final_states"]
+            loss = st.loss_fraction(final, case.tmax_s)
+        else:
+            pc.warn(f"{case.name}/{name}: no per-marker file, left out of comparisons")
+            n_lost = int(record["n_lost"])
+            loss = st.LossFraction(
+                n_lost,
+                case.nparticles,
+                *st.clopper_pearson(n_lost, case.nparticles, st.CONFIDENCE),
+            )
         results[name] = RunResult(
             spec=spec,
-            loss=st.loss_fraction(final, case.tmax_s),
+            loss=loss,
             wall_s=float(record["trace"]["wall_s"]),
             ensemble_sha256=record["ensemble_sha256"],
             field_error=record.get("field_error"),
@@ -112,6 +128,11 @@ def load_case(out_dir: Path, case: st.Case) -> dict[str, RunResult]:
         )
     st.check_same_markers({k: r.ensemble_sha256 for k, r in results.items()})
     return results
+
+
+def filed_final_states(runs: dict[str, RunResult]) -> dict[str, np.ndarray]:
+    """Run name -> final states, of the runs whose per-marker file is filed."""
+    return {k: r.final_states for k, r in runs.items() if r.final_states is not None}
 
 
 def filed_entry(spec: dict[str, Any]) -> dict[str, Any]:
@@ -442,12 +463,16 @@ def plot_field_error(
     study: st.Study, results: dict[str, dict[str, RunResult]]
 ) -> Figure:
     """Each GPU table's largest scaled error against the exact field, |B|
-    and its gradient, against resolution; one line per case."""
+    and its gradient, against resolution; one line per benchmark (cases of
+    one benchmark share its field, and the first case with a scan draws it)."""
     fig = Figure(figsize=(6.0, 4.5), layout="constrained")
     ax = fig.subplots()
     pc.style_axis(ax)
     entries = []
-    for (name, runs), linestyle in zip(results.items(), pc.LINESTYLES, strict=False):
+    drawn: set[str] = set()
+    resolutions: set[int] = set()
+    for name, runs in results.items():
+        benchmark = study.cases[name].benchmark
         scan_tol = study.cases[name].scan_tol
         scan = sorted(
             (
@@ -457,9 +482,12 @@ def plot_field_error(
             ),
             key=lambda r: r.spec.resolution,
         )
-        if not scan:
+        if not scan or benchmark in drawn:
             continue
+        linestyle = pc.LINESTYLES[len(drawn) % len(pc.LINESTYLES)]
+        drawn.add(benchmark)
         x = [r.spec.resolution for r in scan]
+        resolutions.update(x)
         errs = [r.field_error["vs_radial_interpolant"] for r in scan if r.field_error]
         for values, color in (
             ([e["max"][0] for e in errs], pc.C_GPU),
@@ -468,8 +496,12 @@ def plot_field_error(
             ax.plot(
                 x, values, color=color, linestyle=linestyle, marker="s", alpha=pc.ALPHA
             )
-        entries.append((Line2D([], [], color=pc.TEXT_2, linestyle=linestyle), name))
+        entries.append(
+            (Line2D([], [], color=pc.TEXT_2, linestyle=linestyle), benchmark)
+        )
     ax.set_xscale("log", base=2)
+    ax.set_xticks(sorted(resolutions), [str(n) for n in sorted(resolutions)])
+    ax.minorticks_off()
     ax.set_yscale("log")
     ax.set_xlabel("GPU table cells per dimension", color=pc.TEXT_2)
     ax.set_ylabel("largest error / largest value", color=pc.TEXT_2)

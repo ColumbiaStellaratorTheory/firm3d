@@ -303,7 +303,7 @@ class TestReport(unittest.TestCase):
         case = st.Study.from_config(self.cfg).cases["toy"]
         results = report.load_case(self.out, case)
         checks = st.compare_runs(
-            {k: r.final_states for k, r in results.items()}, case.comparisons, TMAX
+            report.filed_final_states(results), case.comparisons, TMAX
         )
         by_name = {spec.isolates: c for spec, c in checks}
         # gpu-16 is run 0 and loses none extra; gpu-32 (run 1) loses one more
@@ -319,6 +319,21 @@ class TestReport(unittest.TestCase):
             results = report.load_case(self.out, case)
         self.assertNotIn("gpu-32", results)
         self.assertIn("gpu-32", err.getvalue())
+
+    def test_run_without_per_marker_file_keeps_its_losses(self) -> None:
+        write_synthetic_runs(self.out, self.cfg)
+        bc.final_states_path(self.out / "toy" / "gpu-32.json").unlink()
+        case = st.Study.from_config(self.cfg).cases["toy"]
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            results = report.load_case(self.out, case)
+        self.assertIn("gpu-32", err.getvalue())
+        self.assertIsNone(results["gpu-32"].final_states)
+        self.assertEqual(results["gpu-32"].loss.n_lost, int(LOST_FRACTION * N) + 1)
+        self.assertNotIn("gpu-32", report.filed_final_states(results))
+        checks = st.compare_runs(
+            report.filed_final_states(results), case.comparisons, TMAX
+        )
+        self.assertNotIn("(b) GPU table", [s.isolates for s, _ in checks])
 
     def test_runs_of_other_markers_fail(self) -> None:
         write_synthetic_runs(self.out, self.cfg)
