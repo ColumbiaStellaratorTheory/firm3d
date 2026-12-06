@@ -1136,6 +1136,20 @@ class TestMetalDispatchChunking(unittest.TestCase):
                 split, whole, err_msg=f"FIRM3D_METAL_MAX_STEPS={max_steps}"
             )
 
+    def test_regrouped_particles_trace_bitwise_alike(self):
+        # tmax rising with the index: the first block's particles finish
+        # first, and between dispatches the host moves the second block's into
+        # their slots, which must change nothing (one dispatch never regroups)
+        script = self.SCRIPT.replace(
+            "tmax=1e-6", "tmax=np.linspace(1e-7, 1e-6, len(stz))"
+        )
+        self.assertNotEqual(script, self.SCRIPT)
+        whole, n_whole, _ = self.trace("100000", script)
+        self.assertEqual(n_whole, 1, "the reference must trace in one dispatch")
+        split, n_split, _ = self.trace("3", script)
+        self.assertGreater(n_split, 1)
+        np.testing.assert_array_equal(split, whole)
+
     def test_dispatches_stay_short(self):
         n, dispatches, longest = self.trace(None, self.LONG_SCRIPT)
         self.assertEqual(n, 20000)

@@ -12,10 +12,10 @@
 //    ballots map onto simd_shuffle_down / simd_ballot.
 //  - macOS bounds how long a command buffer may run, so the persistent CUDA
 //    trace loop becomes a bounded loop (params.max_steps per dispatch) with
-//    the particle state held in device buffers between dispatches. Particles
-//    keep a fixed threadgroup slot instead of workstealing, which also keeps
-//    each particle's first-same-as-last derivative slot valid across
-//    dispatches.
+//    the particle state held in device buffers between dispatches. Instead
+//    of workstealing, the host regroups the particles still tracing into
+//    full threadgroups between dispatches, and each particle's
+//    first-same-as-last derivative moves with it.
 //  - CUDA __constant__ symbols become the TraceParams argument buffer, and
 //    the vacuum/finite-beta RHS choice is a uniform runtime switch
 //    (params.rhs_id) instead of a template parameter.
@@ -45,6 +45,9 @@ constant int MAX_INTERPOLANTS = 12;
 // the guiding-center state is (x1, x2, zeta, vpar) in Boozer coordinates,
 // (x, y, z, vpar) in Cartesian ones
 constant int N_DERIV_OUTPUTS = 4;
+// a trace dispatch's slot that traces no particle; must match NO_PARTICLE in
+// metal_wrapper.mm
+constant uint NO_PARTICLE = 0xFFFFFFFFu;
 // build_state and adjust_time give each thread one state variable of one
 // particle
 static_assert(THREADS_PER_BLOCK == N_DERIV_OUTPUTS*PARTICLES_PER_BLOCK,
@@ -1304,7 +1307,8 @@ inline void collision_kick(thread float& v, thread float& xi, float s, float h,
 
 // Error estimation, step acceptance and step-size control; a port of
 // cuda_kernel.cu::adjust_time. step is the last stage's build_state step, and
-// state_lo the thread's compensation term, which an accepted step updates.
+// state_lo the thread's compensation term, which an accepted step updates;
+// particle is the thread's slot's (its Philox stream) where tid < 8.
 inline void adjust_time(threadgroup float* t,
                         threadgroup float* t_lo,
                         threadgroup float* dt,
@@ -1321,7 +1325,7 @@ inline void adjust_time(threadgroup float* t,
                         threadgroup float* v_tot,
                         threadgroup float2* coll_rate,
                         device const float* coll,
-                        uint first_particle,
+                        uint particle,
                         float step,
                         thread float& state_lo,
                         constant TraceParams& P,
@@ -1438,7 +1442,7 @@ inline void adjust_time(threadgroup float* t,
                                   : sqrt(x1*x1 + x2*x2);
         uint draw = rng_draws[p];
         float2 rates;
-        collision_kick(v, xi, s, dt_p, draw, first_particle + p, coll, P, rates);
+        collision_kick(v, xi, s, dt_p, draw, particle, coll, P, rates);
         rng_draws[p] = draw;
         coll_rate[p] = rates;
         state[3*PARTICLES_PER_BLOCK + p] = v*xi;
@@ -1543,6 +1547,12 @@ kernel void setup_boozer(device const float* state_g [[buffer(0)]],
 // speed in rng_draws_g and v_tot_g. A collisionless one never touches them.
 // state_lo_g holds the state's compensation terms (adjust_time), laid out as
 // state_g.
+//
+// The host regroups the particles still tracing into the first slots between
+// dispatches (slots_g, NO_PARTICLE-padded), so that finished ones stop
+// holding SIMD lanes; a particle's trajectory depends on nothing of its
+// slot's. Its first-same-as-last derivative therefore moves with it, through
+// fsal_g, laid out as state_g; derivs_g is scratch of the slots.
 kernel void trace_boozer(device float* state_g [[buffer(0)]],
                          device const float* quadpts_arr [[buffer(1)]],
                          device float* derivs_g [[buffer(2)]],
@@ -1560,12 +1570,17 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
                          device float* t_lo_g [[buffer(14)]],
                          device float2* coll_rate_g [[buffer(15)]],
                          device float* state_lo_g [[buffer(16)]],
+                         device const uint* slots_g [[buffer(17)]],
+                         device float* fsal_g [[buffer(18)]],
                          uint tid [[thread_index_in_threadgroup]],
                          uint group_bid [[threadgroup_position_in_grid]]) {
     // the block among all the trace's, whichever group of them this dispatch
-    // covers: its particles, derivative slots and Philox streams follow it
+    // covers: its slots and derivative scratch follow it
     const uint bid = group_bid + (uint)P.block_offset;
-    uint idx = tid + bid*PARTICLES_PER_BLOCK;
+    // the particle in the slot of this thread's particle index tid % 8, which
+    // also holds the state variable tid / 8 of it (build_state)
+    const uint particle = slots_g[bid*PARTICLES_PER_BLOCK + tid % PARTICLES_PER_BLOCK];
+    const uint idx = particle;
     const bool collisional = COLLISIONAL;
 
     threadgroup float x_temp[5*PARTICLES_PER_BLOCK];
@@ -1591,7 +1606,7 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
 
     device float* block_derivs = derivs_g + bid*PARTICLES_PER_BLOCK*7*N_DERIV_OUTPUTS;
 
-    bool is_valid = idx < (uint)P.nparticles && tid < (uint)PARTICLES_PER_BLOCK;
+    const bool is_valid = particle != NO_PARTICLE && tid < (uint)PARTICLES_PER_BLOCK;
     if (tid < (uint)PARTICLES_PER_BLOCK) {
         is_valid_arr[tid] = is_valid;
     }
@@ -1607,6 +1622,9 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         has_left[tid] = has_left_g[idx] != 0;
         block_t_lo[tid] = t_lo_g[idx];
         symmetry_exploited[tid] = false;
+        for (int i = 0; i < 4; ++i) {
+            block_derivs[i*PARTICLES_PER_BLOCK + tid] = fsal_g[4*idx + i];
+        }
         if (collisional) {
             rng_draws[tid] = rng_draws_g[idx];
             v_tot[tid] = v_tot_g[idx];
@@ -1619,11 +1637,11 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         }
     }
     // each thread's state variable (build_state) and its compensation term
-    const uint lo_particle = bid*PARTICLES_PER_BLOCK + tid % PARTICLES_PER_BLOCK;
-    const uint lo_idx = 4*lo_particle + tid / PARTICLES_PER_BLOCK;
-    const bool lo_valid = lo_particle < (uint)P.nparticles;
+    const uint lo_idx = 4*particle + tid / PARTICLES_PER_BLOCK;
+    const bool lo_valid = particle != NO_PARTICLE;
     float state_lo = lo_valid ? state_lo_g[lo_idx] : 0.0f;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
+    // the stage-0 derivatives just loaded are read by other threads
+    threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
 
     int step = 0;
     while (step < P.max_steps &&
@@ -1636,8 +1654,8 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         // so they stop loading the table while the rest of their block steps
         // on (CUDA instead hands their slot a new particle). Particles at
         // t = 0 have no stage-0 derivative yet; afterwards the
-        // first-same-as-last slot written by adjust_time persists, including
-        // across dispatches, because derivs_g is indexed by the fixed slot
+        // first-same-as-last slot written by adjust_time persists, and across
+        // dispatches through fsal_g
         if (tid < (uint)PARTICLES_PER_BLOCK) {
             is_active[tid] = is_valid_arr[tid] &&
                              !(block_t[tid] >= block_tmax[tid] || has_left[tid]);
@@ -1664,8 +1682,8 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         }
         adjust_time(block_t, block_t_lo, block_dt, block_tmax, state, block_derivs, x_temp,
                     has_left, block_dtmax, is_valid_arr, block_interpolants, block_mu,
-                    rng_draws, v_tot, coll_rate, coll, bid*PARTICLES_PER_BLOCK,
-                    solution_step, state_lo, P, tid);
+                    rng_draws, v_tot, coll_rate, coll, particle, solution_step,
+                    state_lo, P, tid);
         // orders adjust_time's reads of derivs, and its first-same-as-last
         // copy, before the next step's writes by other threads
         threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
@@ -1680,6 +1698,9 @@ kernel void trace_boozer(device float* state_g [[buffer(0)]],
         }
         t_g[idx] = block_t[tid];
         t_lo_g[idx] = block_t_lo[tid];
+        for (int i = 0; i < 4; ++i) {
+            fsal_g[4*idx + i] = block_derivs[i*PARTICLES_PER_BLOCK + tid];
+        }
         dt_g[idx] = block_dt[tid];
         has_left_g[idx] = has_left[tid] ? 1 : 0;
         if (collisional) {

@@ -241,10 +241,12 @@ cannot be met, and dispatches may take up to twice that, at most 0.25 s, so
 that fewer dispatches each wait on their slowest block. Collisionless traces
 keep the old sizing, unchanged.
 
-Every particle traces exactly as before, bit for bit: a block's particles,
-random streams and derivative slots follow its index whichever dispatch
-covers it, and a particle's trajectory depends only on its own state and
-stream, however its steps are batched
+Every particle traces exactly as before, bit for bit: a block's particles
+follow its index whichever dispatch covers it (the host regroups the
+particles still tracing into blocks between rounds), each particle's random
+stream and first-same-as-last derivative follow the particle, and its
+trajectory depends only on its own state and stream, however its steps are
+batched
 (`tests/field/test_metal_collisions.py` checks a grouped trace against one
 whose every dispatch covers all blocks). Measured on the M4 (2026-12-03),
 the Metal leg of shrunk benchmark workloads, the same outputs bit for bit
