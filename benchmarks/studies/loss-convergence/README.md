@@ -119,12 +119,11 @@ The study's runs took about 40 minutes of machine time in all.
 
 Notes on the run:
 
-- **Per-marker files of the 50,000-marker case are not in the
-  repository:** each is 0.93 MB, above the repository's 500 KB file
-  limit (`check-added-large-files`). Their records (losses, timing,
-  field error, provenance) are; `summary.md` and the plots were made
-  with them present. Rerunning `report` without them keeps those
-  runs' losses and leaves their comparisons out.
+- **Per-marker files of the 50,000-marker case** are 0.93 MB each,
+  above the repository's usual 500 KB file limit
+  (`check-added-large-files`), which `.pre-commit-config.yaml` raises
+  to 2 MB for this study's results alone. Each file's lost count
+  matches its record's.
 - Two runs (`wistell-a/cpu-48`, `wistell-a/gpu-48-nudged`) file
   `dirty: true`: the only uncommitted tracked change then was the
   link to this study in `benchmarks/README.md`, committed during the
