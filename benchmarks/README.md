@@ -13,13 +13,13 @@ from every contributor's Mac are filed here and plotted together.
 <table>
 <thead><tr><th>Benchmark</th><th>Machine</th><th>Speedup, GPU over CPU</th><th>Physics, GPU against CPU</th></tr></thead>
 <tbody>
-<tr><td rowspan="1"><a href="suite/alpha-loss-wistell-a/README.md">Alpha losses</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>12.7× (5,000 × 10 ms, 1 CPU timing)</td><td>markers lost +12% (95% CI -3% to +16%)</td></tr>
+<tr><td rowspan="1"><a href="suite/alpha-loss-wistell-a/README.md">Alpha losses</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>12.7× (5,000 × 10 ms, 1 CPU timing)</td><td>markers lost +12% (95% CI +0% to +27%)</td></tr>
 </tbody>
 <tbody>
 <tr><td rowspan="1"><a href="suite/conservation-qh/README.md">Conservation</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>13.7× at the GPU&#x27;s best (1.7× with builds), 1 CPU timing, CPU on 5 of 10 cores, memory-capped</td><td>best median drift 1.7e-07 CPU, 1.9e-06 GPU</td></tr>
 </tbody>
 <tbody>
-<tr><td rowspan="1"><a href="suite/upstream-boozer-collisional/README.md">Upstream Boozer collisional</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>19.2× (10,000 × 10 ms, 1 CPU timing)</td><td>mean speed at tmax vs CPU -5.8e-04 v0 (95% CI -8.4e-04 to -3.2e-04); vs CUDA +2.0e-04 v0 (95% CI -5.9e-05 to +4.5e-04)</td></tr>
+<tr><td rowspan="1"><a href="suite/upstream-boozer-collisional/README.md">Upstream Boozer collisional</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>19.2× (10,000 × 10 ms, 1 CPU timing); not like for like: at tol 1e-6 the CPU and GPU mean speeds at tmax differ (see page)</td><td>mean speed at tmax vs CPU -5.8e-04 v0 (95% CI -8.4e-04 to -3.2e-04); vs CUDA +2.0e-04 v0 (95% CI -5.9e-05 to +4.5e-04)</td></tr>
 </tbody>
 <tbody>
 <tr><td rowspan="1"><a href="suite/upstream-boozer-collisional-tight/README.md">Upstream Boozer collisional, tight tolerance</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>35.5× (10,000 × 10 ms, 1 CPU timing)</td><td>mean speed at tmax vs CPU -6.4e-05 v0 (95% CI -3.1e-04 to +1.9e-04)</td></tr>
@@ -28,28 +28,28 @@ from every contributor's Mac are filed here and plotted together.
 <tr><td rowspan="1"><a href="suite/upstream-boozer-finitebeta/README.md">Upstream Boozer finite-beta</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>39.8× (10,000 × 10 ms, 1 CPU timing)</td><td>markers lost +2% (95% CI -3% to +7%)</td></tr>
 </tbody>
 <tbody>
-<tr><td rowspan="1"><a href="suite/upstream-boozer-trajectories/README.md">Upstream Boozer trajectories</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>8.3× (10,000 × 1 ms, 1 CPU timing)</td><td>markers lost +2% (95% CI -7% to +11%)</td></tr>
+<tr><td rowspan="1"><a href="suite/upstream-boozer-trajectories/README.md">Upstream Boozer trajectories</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>8.3× (10,000 × 1 ms, 1 CPU timing)</td><td>markers lost +2% (95% CI -6% to +12%)</td></tr>
 </tbody>
 <tbody>
-<tr><td rowspan="1"><a href="suite/upstream-boozer-trajectories-float32-tol/README.md">Upstream Boozer trajectories, float32 tolerance</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>10.4× (10,000 × 1 ms, 1 CPU timing)</td><td>markers lost -1% (95% CI -13% to +11%)</td></tr>
+<tr><td rowspan="1"><a href="suite/upstream-boozer-trajectories-float32-tol/README.md">Upstream Boozer trajectories, float32 tolerance</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>10.4× (10,000 × 1 ms, 1 CPU timing)</td><td>markers lost -1% (95% CI -12% to +11%)</td></tr>
 </tbody>
 <tbody>
 <tr><td rowspan="1"><a href="suite/upstream-boozer-vacuum/README.md">Upstream Boozer vacuum</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>27.1× (10,000 × 10 ms, 1 CPU timing)</td><td>markers lost -0% (95% CI -5% to +5%)</td></tr>
 </tbody>
 <tbody>
-<tr><td rowspan="1"><a href="suite/upstream-cartesian/README.md">Upstream Cartesian</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>7.7× (10,000 × 10 ms, 1 CPU timing)</td><td>no marker lost on either backend</td></tr>
+<tr><td rowspan="1"><a href="suite/upstream-cartesian/README.md">Upstream Cartesian</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>7.7× (10,000 × 10 ms, 1 CPU timing)</td><td>no marker lost on either backend; survivors at tmax: depth KS p 0.31, pitch KS p 0.99; energy error, median abs, CPU 5.1e-04, GPU 1.7e-03</td></tr>
 </tbody>
 <tbody>
-<tr><td rowspan="1"><a href="suite/upstream-cartesian-collisional/README.md">Upstream Cartesian collisional</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>6.1× (10,000 × 10 ms, 1 CPU timing)</td><td>mean speed at tmax vs CPU +1.3e-03 v0 (95% CI +1.1e-03 to +1.6e-03); vs CUDA +1.8e-04 v0 (95% CI -7.4e-05 to +4.3e-04)</td></tr>
+<tr><td rowspan="1"><a href="suite/upstream-cartesian-collisional/README.md">Upstream Cartesian collisional</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>6.1× (10,000 × 10 ms, 1 CPU timing); not like for like: at tol 1e-6 the CPU and GPU mean speeds at tmax differ (see page)</td><td>mean speed at tmax vs CPU +1.3e-03 v0 (95% CI +1.1e-03 to +1.6e-03); vs CUDA +1.8e-04 v0 (95% CI -7.4e-05 to +4.3e-04)</td></tr>
 </tbody>
 <tbody>
-<tr><td rowspan="1"><a href="suite/upstream-cartesian-trajectories/README.md">Upstream Cartesian trajectories</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>0.8× (1,000 × 0.1 ms)</td><td>no marker lost on either backend</td></tr>
+<tr><td rowspan="1"><a href="suite/upstream-cartesian-trajectories/README.md">Upstream Cartesian trajectories</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>0.8× (1,000 × 0.1 ms)</td><td>no marker lost on either backend; survivors at tmax: depth KS p 1, pitch KS p 1; energy error, median abs, CPU 3.1e-07, GPU 2.3e-06</td></tr>
 </tbody>
 <tbody>
-<tr><td rowspan="1"><a href="suite/upstream-cartesian-trajectories-float32-tol/README.md">Upstream Cartesian trajectories, float32 tolerance</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>0.9× (1,000 × 0.1 ms)</td><td>no marker lost on either backend</td></tr>
+<tr><td rowspan="1"><a href="suite/upstream-cartesian-trajectories-float32-tol/README.md">Upstream Cartesian trajectories, float32 tolerance</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>0.9× (1,000 × 0.1 ms)</td><td>no marker lost on either backend; survivors at tmax: depth KS p 1, pitch KS p 1; energy error, median abs, CPU 3.1e-07, GPU 2.2e-06</td></tr>
 </tbody>
 <tbody>
-<tr><td rowspan="1"><a href="suite/upstream-saw/README.md">Upstream SAW</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>44.4× (10,000 × 10 ms, 1 CPU timing)</td><td>markers lost +1% (95% CI -4% to +6%)</td></tr>
+<tr><td rowspan="1"><a href="suite/upstream-saw/README.md">Upstream SAW</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>44.4× (10,000 × 10 ms, 1 CPU timing)</td><td>markers lost +1% (95% CI -3% to +6%)</td></tr>
 </tbody>
 <tbody>
 <tr><td rowspan="1"><a href="suite/upstream-saw-nok/README.md">Upstream SAW no-K</a></td><td>MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1</td><td>53.1× (10,000 × 10 ms, 1 CPU timing)</td><td>markers lost -1% (95% CI -5% to +2%)</td></tr>
@@ -67,11 +67,19 @@ one rank per physical core) over GPU, for the workload in brackets; a CPU
 leg capped below that by memory is marked, since fewer ranks flatter the
 GPU. For the loss benchmarks, the physics is the GPU's change in markers
 lost relative to the CPU, with its 95% interval; their pages compare the
-markers one by one. For conservation, it is each backend's best median
-drift of a conserved momentum, normalised as on the
+markers one by one. Where neither backend lost a marker, it is the
+comparison of the markers at tmax instead: the two-sample KS p of their
+radial label and pitch, and each backend's median energy error. For
+conservation, it is each backend's best median drift of a conserved
+momentum, normalised as on the
 [conservation page](suite/conservation-qh/README.md); "with builds" charges each
 backend's one-off field build to a single trace, the worst case. For the
-collisional benchmarks, it is the paired shift in mean speed at tmax.
+collisional benchmarks, it is the paired shift in mean speed at tmax;
+where the CPU's and GPU's mean speeds differ, the speedup is marked "not
+like for like", since the backends then do not trace the same physics. At
+upstream's tolerance, 1e-6, they do not: the integrators' energy errors
+differ between the backends. The Boozer example's tight-tolerance variant
+removes that error, and its speedup compares like with like.
 "1 CPU timing" marks a speedup whose CPU time was measured once: each run
 times the CPU's large ensembles once, and single CPU timings varied by up
 to 20% between repeats, so a further run on that Mac firms it up.

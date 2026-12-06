@@ -85,7 +85,7 @@ comparison, free of each machine's CPU baseline.*
 <!-- make_plots:physics -->
 | Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
 | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 7 fates differ (1 / 6), p 0.12; losses +12% (95% CI -3% to +16%); loss time ×1.001, p 0.38 | reference | reference |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 7 fates differ (1 / 6), p 0.12; losses +12% (95% CI +0% to +27%); loss time ×1.001, p 0.38 | reference | reference |
 <!-- /make_plots:physics -->
 
 Every trace follows the same seeded markers, so `make_plots.py` compares
@@ -97,9 +97,11 @@ and each machine's traces against the first machine's. Per comparison:
   test asks whether they split evenly, i.e. whether one trace
   systematically loses more.
 - **losses ±x% (95% CI):** the relative change in the number of markers
-  lost, with an exact interval. In the archived M4 runs the GPU lost 5%
-  fewer than the CPU, and the data allowed anything from 15% fewer to 9%
-  more.
+  lost, with a paired bootstrap interval over the markers, which lets both
+  the number of discordant markers and the number lost vary as they would
+  in another ensemble. (An exact interval conditional on the number of
+  discordant markers, used until 2026-12-05, could not reach past that
+  number over the markers lost, and so understated the uncertainty.)
 - **loss time ×r:** the median loss-time ratio of markers lost in both,
   with a Wilcoxon signed-rank test for one trace losing them
   systematically sooner.
@@ -115,6 +117,43 @@ The statistical uncertainty dwarfs the run-to-run one: with ~44 losses the
 Poisson error is ±15%, so a different seed would move both backends' loss
 fractions together by about that much. Conclusions rest on the agreement
 between backends, not on the absolute loss fraction.
+
+## Markers at tmax
+
+<!-- make_plots:survivors -->
+| Machine | Traces | Paired | s | pitch | energy error |
+| --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 4,951 | shift +4.5e-04 (-8.3e-04 to +1.7e-03); spread ×1.000; KS D 0.012, p 0.89; AD p ≥ 0.25 | shift +4.2e-04 (-3.4e-03 to +4.3e-03); spread ×1.001; KS D 0.009, p 0.99; AD p ≥ 0.25 | median abs 2.5e-03 (CPU) / 2.3e-03 (GPU); shift +9.0e-05 (-2.2e-04 to +4.0e-04) |
+<!-- /make_plots:survivors -->
+
+![Radial label, pitch, and energy error at tmax](plots/survivors.png)
+
+*Markers confined at tmax on both backends: flux label, pitch, and energy
+error, CPU against GPU.*
+
+The loss comparison above sees only the markers that are lost: a few dozen
+here, none at all in some benchmarks. The markers both backends keep to
+tmax are compared too (`tooling/analysis/survivors.py`), with no re-run:
+`make_plots.py` rebuilds the field and redraws the seeded ensemble as the
+legs do, which gives each marker's magnetic moment at its start and the
+field strength at its end. Per comparison:
+
+- **s**, the radial label. The Cartesian benchmarks' final states hold no
+  flux label, so there the depth inside the plasma boundary stands in (the
+  signed distance whose crossing is a loss). The paired mean shift with its
+  95% interval, the spread ratio, and the Kolmogorov-Smirnov and
+  Anderson-Darling tests. After 10 ms the orbits are chaotic and a marker's
+  position on one backend says nothing about its position on the other, so
+  read the two-sample tests, which compare distributions; the paired
+  interval stays valid, but is no sharper than an unpaired one.
+- **pitch** v_par / v0: the same.
+- **energy error** (v_par² + 2 μ |B|) / v0² − 1: zero for exact
+  guiding-centre motion in a static field, so it measures the integrator.
+  Given are each backend's median magnitude and the paired shift of the
+  signed error. Errors of the order of the tracing tolerance also confirm
+  that the redrawn ensemble is the traced one: any other draw would show
+  errors of order one. The SAW benchmarks' waves exchange energy with the
+  markers, and there it is not compared.
 
 ## Numerical notes
 

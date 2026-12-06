@@ -40,6 +40,7 @@ from typing import Any
 import firm3dpp
 
 from tooling import common as bc
+from tooling import config
 from tooling import fingerprints as fp
 from tooling import kinds
 from tooling import machine as mach
@@ -155,7 +156,7 @@ def plan(name: str) -> tuple[str, dict[str, Any], kinds.Kind]:
             f"{name} needs {', '.join(missing)}, which is not installed; "
             f"run {INSTALL_SCRIPT} again (it installs the benchmarks extra)"
         )
-    bc.validate_workload(cfg)
+    config.parse(cfg)  # every key checked, the workload validated
     return name, cfg, kind
 
 

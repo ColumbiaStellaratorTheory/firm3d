@@ -24,10 +24,11 @@ Power is limited by how few markers are lost. In the alpha-loss-wistell-a
 benchmark about 44 of 5,000 are, and a handful end differently between
 CPU and GPU, so a GPU must lose some 35-40% more markers before the fate
 test notices. What the data do support is given by a CONFIDENCE interval
-on the relative change in the number of markers lost (b against a): exact
-(Clopper-Pearson) on how the discordant markers split, conditional on
-their number. Tighter claims need more lost markers: a larger ensemble or
-a longer tmax.
+on the relative change in the number of markers lost (b against a), from a
+paired bootstrap over the markers (loss_change), which lets both the
+number of discordant markers and the number lost vary as they would in
+another ensemble. Tighter claims need more lost markers: a larger ensemble
+or a longer tmax.
 """
 
 from dataclasses import dataclass
@@ -38,6 +39,10 @@ from scipy.stats import binomtest, chi2, wilcoxon
 from tooling.common import lost_mask
 
 CONFIDENCE = 0.95  # of the interval on the relative change in losses
+# the paired bootstrap of loss_change: resamples, and its generator's seed, so
+# that a page regenerated from the same runs prints the same interval
+BOOTSTRAP_RESAMPLES = 20_000
+BOOTSTRAP_SEED = 20261205
 
 
 @dataclass(frozen=True)
@@ -139,7 +144,7 @@ def compare(a: np.ndarray, b: np.ndarray, tmax: float) -> Comparison:
     only_b = int(np.sum(~lost_a & lost_b))
     both = lost_a & lost_b
     time_ratio, time_p = median_ratio(a[both, 0], b[both, 0])
-    change, change_ci = loss_change(only_a, only_b, only_a + int(both.sum()))
+    change, change_ci = loss_change(only_a, only_b, int(both.sum()), len(a))
     return Comparison(
         identical=bool(np.array_equal(a, b)),
         only_a=only_a,
@@ -180,38 +185,51 @@ def median_ratio(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
 
 
 def loss_change(
-    only_a: int, only_b: int, lost_a: int
+    only_a: int, only_b: int, n_both: int, n_markers: int
 ) -> tuple[float, tuple[float, float]]:
     """Relative change in markers lost, b against a, with its interval.
 
-    Only discordant markers change the count: b loses
-    (only_b - only_a) / lost_a more, relatively. Conditional on there being
-    n = only_a + only_b of them, only_b is binomial with an unknown share
-    pi, and the change is n (2 pi - 1) / lost_a, so an exact interval on pi
-    maps to one on the change.
+    b loses (only_b - only_a) / lost_a more, relatively, lost_a = only_a +
+    n_both. Its interval is a paired bootstrap over the markers, the
+    percentile interval of BOOTSTRAP_RESAMPLES resamples. A marker enters
+    the change only through its pair of fates (lost in a only, in b only,
+    in both, or in neither), so resampling the markers with replacement is
+    drawing these four counts from a multinomial with the observed shares,
+    which is what is done. Both the number of discordant markers and lost_a
+    then vary as they would in another ensemble of the same size.
+
+    The exact interval this replaces (Clopper-Pearson on how the discordant
+    markers split) was conditional on their number n, so it could never
+    reach past n / lost_a: with 7 discordant markers of 43 lost, a change
+    of +12% had an upper bound of +16%, however few markers backed it. A
+    percentile interval keeps the ratio's skew and needs no variance
+    formula; with a handful of discordant markers its coverage is
+    approximate, but it is no longer pinned to the observed n.
 
     Parameters
     ----------
     only_a, only_b : int
         Markers lost in trace a only, and in trace b only.
-    lost_a : int
-        Markers lost in trace a.
-
-    With no discordant markers that conditional interval collapses to a
-    point, which the data do not support: discordant markers are rare
-    events, and seeing none bounds their expected number only by the
-    Poisson upper limit for zero counts (3.7 at 95%). The change, at most
-    that many markers either way, is then bounded by it unconditionally.
+    n_both : int
+        Markers lost in both traces.
+    n_markers : int
+        Markers in the ensemble.
 
     Returns
     -------
     tuple[float, tuple[float, float]]
-        The relative change and its CONFIDENCE interval; zero, with the
-        Poisson bound, when no marker's fate differs; NaN when trace a lost
-        none.
+        The relative change and its CONFIDENCE interval. With no discordant
+        marker every resample has none either, and the interval would
+        collapse to a point the data do not support: discordant markers
+        are rare events, and seeing none bounds their expected number only
+        by the Poisson upper limit for zero counts (3.7 at 95%), so the
+        change is zero with that bound either way. NaN when trace a lost
+        none (and no interval when neither did). A resample in which a
+        loses none counts as no change if b loses none too, else as an
+        unbounded increase.
     """
-    discordant = only_a + only_b
-    if discordant == 0:
+    lost_a = only_a + n_both
+    if only_a + only_b == 0:
         if lost_a == 0:
             return 0.0, (float("nan"), float("nan"))
         # Poisson upper limit on the mean for zero observed counts
@@ -219,12 +237,22 @@ def loss_change(
         return 0.0, (-bound, bound)
     if lost_a == 0:
         return float("nan"), (float("nan"), float("nan"))
-    share = binomtest(only_b, discordant).proportion_ci(CONFIDENCE, method="exact")
-    scale = discordant / lost_a
-    return (only_b - only_a) / lost_a, (
-        scale * (2 * share.low - 1),
-        scale * (2 * share.high - 1),
+    shares = np.array([only_a, only_b, n_both, n_markers - only_a - only_b - n_both])
+    counts = np.random.default_rng(BOOTSTRAP_SEED).multinomial(
+        n_markers, shares / n_markers, size=BOOTSTRAP_RESAMPLES
     )
+    resampled_a = counts[:, 0] + counts[:, 2]
+    resampled_b = counts[:, 1] + counts[:, 2]
+    changes = np.where(
+        resampled_a > 0,
+        (resampled_b - resampled_a) / np.maximum(resampled_a, 1),
+        np.where(resampled_b > 0, np.inf, 0.0),
+    )
+    # an empirical quantile: interpolating would turn inf - inf into NaN
+    low, high = np.quantile(
+        changes, [0.5 - CONFIDENCE / 2, 0.5 + CONFIDENCE / 2], method="inverted_cdf"
+    )
+    return (only_b - only_a) / lost_a, (float(low), float(high))
 
 
 def table(labels: list[str], checks: list[MachineCheck]) -> str:

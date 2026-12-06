@@ -28,8 +28,8 @@ guiding-centre tracer in a vacuum field, its C++ ported under simsopt's MIT
 licence, with the collision kick of firm3d's Boozer CPU tracer after every
 accepted step and the profiles read at the same flux label as the Metal
 leg's. Both legs trace the same alphas in the same coil field with the same
-collision model, so the speedup is like for like, as for the other
-benchmarks.
+collision model, so the speedup compares like with like, but for the
+integration error of upstream's tolerance (below the results).
 
 Two differences remain, both small:
 
@@ -62,7 +62,26 @@ of a median when the machine has a timing without either; † marks a median of 
 timings alone, drawn hollow in the plots, where bars span a timing's repeats and runs.
 Repeats of the same CPU work on an M4 MacBook Pro in use varied by up to 20%
 (2026-12-03), so smaller differences between two timings are within the noise.
+
+**Speedup not like for like** on MacBook Pro (Mac16,1) · Apple M4 · CPU 10
+(4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1: at tol 1e-6, the GPU's mean
+speed at tmax differs from the CPU's by +1.3e-03 v0 (95% CI +1.1e-03 to
++1.6e-03), beyond the sampling noise, so at this setting the two backends do
+not trace the same physics. The text below says why, where it is known.
 <!-- /make_plots:summary -->
+
+**This speedup is at upstream's tolerance, 1e-6, which biases the
+physics.** In the first full run (2026-12-05) the GPU's alphas end 1.3e-3
+v0 faster than the CPU's, 95% interval +1.1e-3 to +1.6e-3, while Metal
+agrees with upstream's CUDA run within its interval. The cause is the orbit
+integration at 1e-6, which conserves energy differently on the two
+backends: in the
+[collisionless Cartesian benchmark](../upstream-cartesian/README.md#markers-at-tmax)
+(the same coils, tolerance and 10 ms, a 16³ rather than 15³ table, no
+collisions), the GPU's markers end with 3.1e-3 more energy than the CPU's
+on average, 1.5e-3 in speed, about the gap here. A tight-tolerance
+variant, as for [the Boozer example](../upstream-boozer-collisional-tight/README.md),
+should remove it; none has been run yet.
 
 ![Wall time vs ensemble size](plots/scaling.png)
 

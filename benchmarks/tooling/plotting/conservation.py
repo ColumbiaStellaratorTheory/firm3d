@@ -23,6 +23,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from tooling import conservation as cc
+from tooling.config import BenchmarkConfig
 from tooling.analysis import physics_check as phys
 from tooling.plotting.common import (
     ONE_CPU_TIMING,
@@ -81,7 +82,7 @@ class AtGpuBest:
         return total / (self.gpu["field_build_s"] + self.gpu["wall_s"])
 
 
-def plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> Tables:
+def plot(series: list[Series], cfg: BenchmarkConfig, outdir: Path) -> Tables:
     """Both figures, the page's tables, and the at-a-glance rows."""
     drift_vs_tolerance_plot(series, cfg, outdir)
     work_precision_plot(series, cfg, outdir)
@@ -91,7 +92,7 @@ def plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> Tables:
             headline(s, *glance_cells(at_gpu_best(s.run), cpu_ranks(s.run)))
             for s in series
         ),
-        glance_title=cfg.get("glance_title", "Conservation"),
+        glance_title=cfg.title("Conservation"),
     )
 
 
@@ -135,10 +136,10 @@ def glance_cells(cmp: AtGpuBest, ranks: str) -> tuple[str, str]:
 
 
 def drift_vs_tolerance_plot(
-    series: list[Series], cfg: dict[str, Any], outdir: Path
+    series: list[Series], cfg: BenchmarkConfig, outdir: Path
 ) -> None:
     """Median drift against tolerance, one panel per resolution."""
-    resolutions = [int(r) for r in cfg["resolutions"]]
+    resolutions = cfg.sweep().resolutions
     fig, axes = plt.subplots(
         1,
         len(resolutions),
@@ -180,7 +181,7 @@ def drift_vs_tolerance_plot(
 
 
 def work_precision_plot(
-    series: list[Series], cfg: dict[str, Any], outdir: Path
+    series: list[Series], cfg: BenchmarkConfig, outdir: Path
 ) -> None:
     """Median drift against tracing time: all cells, and each backend's front."""
     fig, ax = plt.subplots(figsize=(7.2, 6.0), layout="constrained", facecolor=SURFACE)
@@ -325,11 +326,11 @@ def cell_name(cell: dict[str, Any]) -> str:
     return f"{cell['resolution']}³, tol {tol_text(cell['tol'])}"
 
 
-def workload(cfg: dict[str, Any]) -> str:
+def workload(cfg: BenchmarkConfig) -> str:
     """Two-line description of the workload, for plot titles."""
-    tracing = cfg["tracing"]
+    sweep = cfg.sweep()
     return (
-        f"{cfg['description']}\n"
-        f"{int(cfg['nparticles']):,} markers · tmax = {tracing['tmax_s'] * 1e3:g} ms "
-        f"· p$_\\eta$ checked every {tracing['dt_save_s'] * 1e6:g} µs"
+        f"{cfg.description}\n"
+        f"{sweep.nparticles:,} markers · tmax = {cfg.tracing.tmax_s * 1e3:g} ms "
+        f"· p$_\\eta$ checked every {sweep.dt_save_s * 1e6:g} µs"
     )

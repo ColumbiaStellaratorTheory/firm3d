@@ -4,8 +4,9 @@ Reads every run filed by run_benchmark.py under results/<benchmark>/ and
 writes figures per benchmark to plots/<benchmark>/, by kind (tooling/kinds.py):
 
 - loss (this module): scaling.png (wall time vs ensemble size, with a
-  speedup panel), validation.png (loss-fraction curves), and
-  gpu_machines.png (GPU wall time, machine by machine)
+  speedup panel), validation.png (loss-fraction curves),
+  gpu_machines.png (GPU wall time, machine by machine), and survivors.png
+  (radial label, pitch, and energy error of the markers confined at tmax)
 - conservation (tooling/plotting/conservation.py): p_eta drift against tolerance
   and resolution, and accuracy against tracing time
 - collisions (this module): scaling.png and gpu_machines.png as for loss,
@@ -17,8 +18,10 @@ The shared encoding, run selection, and comparability rules are in
 tooling/plotting/common.py. For loss benchmarks each plotted machine also
 gets a marker-by-marker physics check (tooling/analysis/physics_check.py):
 its CPU against its GPU, and its traces against the first machine's,
-reported as numbers rather than a verdict. Prints Markdown tables per
-benchmark for the README.
+reported as numbers rather than a verdict, and a comparison of the markers
+confined in both of its traces at tmax (tooling/analysis/survivors.py),
+which carries the glance row when no marker is lost. Prints Markdown
+tables per benchmark for the README.
 
 Usage
 -----
@@ -28,6 +31,7 @@ python make_plots.py [benchmark ...]    (default: every benchmark in results/)
 import re
 import sys
 from html import escape
+from textwrap import wrap
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -38,10 +42,12 @@ from matplotlib.axes import Axes
 from matplotlib.lines import Line2D
 
 from tooling import common as bc
+from tooling import config
 from tooling.analysis import collision_stats as cs
-from tooling import kinds
 from tooling import fingerprints as fp
+from tooling import survivor_fields as sf
 from tooling.analysis import physics_check as phys
+from tooling.analysis import survivors as sv
 from tooling.analysis import reference_runs as refs
 from tooling.plotting import conservation as plots_conservation
 from tooling.plotting.common import (
@@ -110,10 +116,10 @@ def main(names: list[str]) -> None:
         if not series:
             warn(f"{bench_dir.name}: no run passed its sanity check")
             continue
-        cfg = series[0].run.record["config"]
+        cfg = config.parse(series[0].run.record["config"])
         outdir = benchmark_dir(bench_dir.name) / "plots"
         outdir.mkdir(parents=True, exist_ok=True)
-        tables = PLOTTERS[kinds.kind_of(cfg)](series, cfg, outdir, bench_dir.name)
+        tables = PLOTTERS[cfg.kind](series, cfg, outdir, bench_dir.name)
         headlines.append((bench_dir.name, tables.glance_title, tables.headline))
         plotted.add(bench_dir.name)
         print(f"{bench_dir.name}: {len(series)} machine(s) -> {outdir}\n")
@@ -327,9 +333,9 @@ def glance_benchmark(block: str) -> str | None:
 
 
 def plot_loss(
-    series: list[Series], cfg: dict[str, Any], outdir: Path, benchmark: str
+    series: list[Series], cfg: config.BenchmarkConfig, outdir: Path, benchmark: str
 ) -> Tables:
-    """Loss benchmark: physics check, three figures, tables, and headline.
+    """Loss benchmark: physics checks, four figures, tables, and headline.
 
     A benchmark with a reference run (references/) whose data are on this
     machine also gets its "reference" table.
@@ -337,13 +343,25 @@ def plot_loss(
     traces = [
         (final_states(s.run, "cpu", 5), final_states(s.run, "metal", 5)) for s in series
     ]
-    checks = phys.check_machines(traces, cfg["validation"]["tmax_s"])
+    tmax = cfg.ensemble().tmax_s
+    checks = phys.check_machines(traces, tmax)
+    ends = sf.survivors(cfg, [x for pair in traces for x in pair], tmax)
+    ends_by_machine = list(zip(ends[::2], ends[1::2], strict=True))
+    survivors = [sv.compare(cpu, gpu) for cpu, gpu in ends_by_machine]
     scaling_plot(series, cfg, outdir)
     validation_plot(series, cfg, outdir)
     gpu_machines_plot(series, cfg, outdir)
+    survivors_plot(series, ends_by_machine, cfg, outdir)
     page = {
         "summary": summary_table(series),
         "physics": phys.table([s.label for s in series], checks),
+        "survivors": sv.table(
+            [
+                (s.label, "CPU", "GPU", c)
+                for s, c in zip(series, survivors, strict=True)
+            ],
+            sf.radial_name(cfg),
+        ),
     }
     reference = reference_data(cfg, benchmark)
     if reference is not None:
@@ -351,32 +369,40 @@ def plot_loss(
             *reference,
             [s.label for s in series],
             traces,
-            float(cfg["validation"]["tmax_s"]),
+            cfg.ensemble().tmax_s,
         )
     return Tables(
         page=page,
         headline=dict(
-            headline(s, *loss_glance_cells(s, check, cfg))
-            for s, check in zip(series, checks, strict=True)
+            headline(s, *loss_glance_cells(s, check, survivor, cfg))
+            for s, check, survivor in zip(series, checks, survivors, strict=True)
         ),
-        glance_title=cfg.get("glance_title", "Alpha losses"),
+        glance_title=cfg.title("Alpha losses"),
     )
 
 
 def loss_glance_cells(
-    s: Series, check: phys.MachineCheck, cfg: dict[str, Any]
+    s: Series,
+    check: phys.MachineCheck,
+    survivor: sv.SurvivorComparison,
+    cfg: config.BenchmarkConfig,
 ) -> tuple[str, str]:
     """A machine's speedup and physics cells of a loss benchmark's glance row.
 
     The speedup is the validation ensemble's, which the cell names; the
     physics is the GPU's change in markers lost against the CPU, with its
-    95% interval, or that neither backend lost any. The row's title is the
-    config's ``glance_title`` ("Alpha losses" for configs written before
-    the key existed).
+    95% interval, or, when neither backend lost any, the comparison of
+    their markers at tmax (``survivor``). The row's title is the config's
+    ``glance_title`` ("Alpha losses" for configs written before the key
+    existed).
     """
     b = check.backends
     if b.lost_none:
-        return validation_speedup(s), "no marker lost on either backend"
+        return (
+            validation_speedup(s),
+            "no marker lost on either backend; "
+            + sv.glance(survivor, sf.radial_name(cfg, short=True)),
+        )
     lo, hi = b.loss_change_ci
     return (
         validation_speedup(s),
@@ -418,7 +444,7 @@ def final_states(run: Run, leg: str, ncols: int | None = None) -> np.ndarray:
 
 
 def reference_data(
-    cfg: dict[str, Any], benchmark: str
+    cfg: config.BenchmarkConfig, benchmark: str
 ) -> tuple[refs.Reference, refs.ReferenceTraces] | None:
     """The benchmark's reference run and its validation particles, if here.
 
@@ -429,7 +455,7 @@ def reference_data(
     ref = refs.reference_for(benchmark, refs.load_references(BENCH_DIR / "references"))
     if ref is None:
         return None
-    data = refs.load_traces(ref, benchmark, int(cfg["validation"]["nparticles"]))
+    data = refs.load_traces(ref, benchmark, cfg.ensemble().nparticles)
     if data is None:
         warn(
             f"{benchmark}: {ref.name}'s data are not in {ref.data_dir}; "
@@ -450,7 +476,7 @@ DISTRIBUTION_AXES = {
 
 
 def plot_collisions(
-    series: list[Series], cfg: dict[str, Any], outdir: Path, benchmark: str
+    series: list[Series], cfg: config.BenchmarkConfig, outdir: Path, benchmark: str
 ) -> Tables:
     """Collisional benchmark: three figures, tables, and headline.
 
@@ -458,8 +484,8 @@ def plot_collisions(
     machine's CPU against its GPU, and, where the benchmark's reference run
     has data on this machine, the reference against each.
     """
-    tmax = float(cfg["validation"]["tmax_s"])
-    v0 = bc.particle(cfg).velocity
+    tmax = cfg.ensemble().tmax_s
+    v0 = cfg.particle.velocity
     traces = [
         (final_states(s.run, "cpu"), final_states(s.run, "metal")) for s in series
     ]
@@ -472,8 +498,13 @@ def plot_collisions(
     gpu_machines_plot(series, cfg, outdir)
     distributions_plot(series, traces, reference, ref_states, cfg, outdir)
     backends = [cs.compare(cpu, gpu, tmax, v0) for cpu, gpu in traces]
+    biased = [
+        biased_speedup_note(s, c, cfg)
+        for s, c in zip(series, backends, strict=True)
+        if speeds_differ(c)
+    ]
     page = {
-        "summary": summary_table(series),
+        "summary": "\n\n".join([summary_table(series), *biased]),
         "distributions": comparison_table(
             [(s.label, "CPU vs GPU", c) for s, c in zip(series, backends, strict=True)]
         ),
@@ -500,12 +531,12 @@ def plot_collisions(
             headline(s, *collision_glance_cells(s, c, r, cfg))
             for s, c, r in zip(series, backends, against_reference, strict=True)
         ),
-        glance_title=cfg.get("glance_title", "Collisional alphas"),
+        glance_title=cfg.title("Collisional alphas"),
     )
 
 
 def reference_final_states(
-    data: refs.ReferenceTraces, cfg: dict[str, Any]
+    data: refs.ReferenceTraces, cfg: config.BenchmarkConfig
 ) -> np.ndarray:
     """A collisional reference's (n, 6) final states, as the legs file them.
 
@@ -517,7 +548,7 @@ def reference_final_states(
         return data.collisional_final_states()
     from tooling import cartesian as cart  # simsopt and scipy, Cartesian only
 
-    bri, bfield = bc.build_field(cfg)
+    bri, bfield = bc.build_field(cfg.raw)
     return data.collisional_final_states(cart.flux_label(bfield, bri.nfp))
 
 
@@ -543,16 +574,17 @@ def collision_glance_cells(
     s: Series,
     c: cs.FinalStateComparison,
     against_reference: tuple[str, cs.FinalStateComparison] | None,
-    cfg: dict[str, Any],
+    cfg: config.BenchmarkConfig,
 ) -> tuple[str, str]:
     """A machine's speedup and physics cells of a collisional glance row.
 
-    The speedup is the validation ensemble's; the physics is the GPU's
-    paired shift in mean speed at tmax against the CPU, with its interval,
-    and against the reference run's trace (``against_reference``: its
-    label and the comparison) where its data are here. The second shift
-    tells a GPU fault (off from both) from a CPU that differs from both
-    GPUs.
+    The speedup is the validation ensemble's, flagged as not like for
+    like when the CPU and GPU mean speeds at tmax differ (speeds_differ);
+    the physics is the GPU's paired shift in mean speed at tmax against the
+    CPU, with its interval, and against the reference run's trace
+    (``against_reference``: its label and the comparison) where its data
+    are here. The second shift tells a GPU fault (off from both) from a CPU
+    that differs from both GPUs.
     """
     shifts = [("CPU", c)]
     if against_reference is not None:
@@ -560,7 +592,36 @@ def collision_glance_cells(
     physics = "; ".join(
         f"vs {label} {speed_shift(comparison)}" for label, comparison in shifts
     )
-    return validation_speedup(s), f"mean speed at tmax {physics}"
+    speedup = validation_speedup(s)
+    if speeds_differ(c):
+        speedup += (
+            f"; not like for like: at tol {tolerance_text(cfg)} the CPU and GPU "
+            "mean speeds at tmax differ (see page)"
+        )
+    return speedup, f"mean speed at tmax {physics}"
+
+
+def speeds_differ(c: cs.FinalStateComparison) -> bool:
+    """Whether two traces' mean speeds at tmax differ: the paired shift's
+    interval excludes zero."""
+    lo, hi = c.variables["v"].mean_shift_ci
+    return lo > 0.0 or hi < 0.0
+
+
+def biased_speedup_note(
+    s: Series, c: cs.FinalStateComparison, cfg: config.BenchmarkConfig
+) -> str:
+    """The note under a collisional summary table for a machine whose CPU
+    and GPU mean speeds at tmax differ: its speedups compare tracers that,
+    at this setting, do not trace the same physics."""
+    note = (
+        f"**Speedup not like for like** on {s.label}: at tol "
+        f"{tolerance_text(cfg)}, the GPU's mean speed at tmax differs from the "
+        f"CPU's by {speed_shift(c)}, beyond the sampling noise, so at this "
+        "setting the two backends do not trace the same physics. The text "
+        "below says why, where it is known."
+    )
+    return "\n".join(wrap(note, refs.PROSE_WIDTH, break_on_hyphens=False))
 
 
 def speed_shift(c: cs.FinalStateComparison) -> str:
@@ -575,7 +636,7 @@ def distributions_plot(
     traces: list[tuple[np.ndarray, np.ndarray]],
     reference: tuple[refs.Reference, refs.ReferenceTraces] | None,
     ref_states: np.ndarray | None,
-    cfg: dict[str, Any],
+    cfg: config.BenchmarkConfig,
     outdir: Path,
 ) -> None:
     """Histograms of speed, pitch, and flux label at tmax, confined particles.
@@ -583,8 +644,8 @@ def distributions_plot(
     One panel per variable; CPU and GPU per machine, and the reference
     run's trace (its final states, ref_states) where its data are here.
     """
-    tmax = float(cfg["validation"]["tmax_s"])
-    v0 = bc.particle(cfg).velocity
+    tmax = cfg.ensemble().tmax_s
+    v0 = cfg.particle.velocity
     curves = []  # (final states, colour, line style)
     for s, (cpu, gpu) in zip(series, traces, strict=True):
         curves += [(cpu, C_CPU, s.linestyle), (gpu, C_GPU, s.linestyle)]
@@ -602,13 +663,79 @@ def distributions_plot(
         cs.final_variables(states[~bc.lost_mask(states[:, 0], tmax)], v0)
         for states, _, _ in curves
     ]
-    fig, axes = plt.subplots(
-        1, 3, figsize=(10.8, 4.6), layout="constrained", facecolor=SURFACE
+    histogram_figure(
+        series,
+        [(v, color, style) for v, (_, color, style) in zip(variables, curves)],
+        DISTRIBUTION_AXES,
+        f"Final states of {cfg.ensemble().nparticles:,} markers, "
+        f"confined at tmax\n{workload(cfg, tmax)}",
+        outdir / "distributions.png",
+        extra,
     )
-    for ax, (key, xlabel) in zip(axes, DISTRIBUTION_AXES.items(), strict=True):
-        pooled = np.concatenate([v[key] for v in variables])
+
+
+# |energy error| below this is drawn at it in survivors.png: far below any
+# tracer's error, and keeps an exact zero off a log axis
+ENERGY_ERROR_FLOOR = 1e-12
+
+
+def survivors_plot(
+    series: list[Series],
+    ends: list[tuple[sv.Survivors, sv.Survivors]],
+    cfg: config.BenchmarkConfig,
+    outdir: Path,
+) -> None:
+    """Histograms of radial label, pitch, and energy error at tmax, of the
+    markers confined in both of a machine's traces; no energy panel where
+    the energy is not conserved (waves)."""
+    axes = {
+        "radial": f"radial label at tmax, {sf.radial_name(cfg)}",
+        "pitch": "pitch at tmax, v_par / v0",
+    }
+    if ends[0][0].energy_error is not None:
+        axes["energy"] = "energy error at tmax, log10 |dE / E|"
+    curves = []
+    for s, (cpu, gpu) in zip(series, ends, strict=True):
+        both = cpu.confined & gpu.confined
+        for trace, color in ((cpu, C_CPU), (gpu, C_GPU)):
+            variables = {"radial": trace.radial[both], "pitch": trace.pitch[both]}
+            if trace.energy_error is not None:
+                variables["energy"] = np.log10(
+                    np.maximum(np.abs(trace.energy_error[both]), ENERGY_ERROR_FLOOR)
+                )
+            curves.append((variables, color, s.linestyle))
+    tmax = cfg.ensemble().tmax_s
+    histogram_figure(
+        series,
+        curves,
+        axes,
+        f"Markers confined at tmax on both backends, of "
+        f"{cfg.ensemble().nparticles:,}\n{workload(cfg, tmax)}",
+        outdir / "survivors.png",
+    )
+
+
+def histogram_figure(
+    series: list[Series],
+    curves: list[tuple[dict[str, np.ndarray], str, str]],
+    axes_labels: dict[str, str],
+    title: str,
+    path: Path,
+    extra: tuple[tuple[Line2D, str], ...] = (),
+) -> None:
+    """One step-histogram panel per variable (axes_labels: key -> x label),
+    a curve per (variables, colour, line style), the legend below."""
+    fig, axes = plt.subplots(
+        1,
+        len(axes_labels),
+        figsize=(3.6 * len(axes_labels), 4.6),
+        layout="constrained",
+        facecolor=SURFACE,
+    )
+    for ax, (key, xlabel) in zip(axes, axes_labels.items(), strict=True):
+        pooled = np.concatenate([v[key] for v, _, _ in curves])
         bins = np.linspace(pooled.min(), pooled.max(), DISTRIBUTION_BINS + 1)
-        for v, (_, color, linestyle) in zip(variables, curves, strict=True):
+        for v, color, linestyle in curves:
             ax.hist(
                 v[key],
                 bins=bins,
@@ -622,21 +749,15 @@ def distributions_plot(
         ax.set_xlabel(xlabel, color=TEXT, fontsize=10)
         style_axis(ax)
     axes[0].set_ylabel("probability density", color=TEXT, fontsize=10)
-    val = cfg["validation"]
-    fig.suptitle(
-        f"Final states of {val['nparticles']:,} markers, confined at tmax\n"
-        + workload(cfg, tmax),
-        color=TEXT,
-        fontsize=11,
-        x=0.0,
-        ha="left",
-    )
+    fig.suptitle(title, color=TEXT, fontsize=11, x=0.0, ha="left")
     add_legend(fig, series, extra_backends=extra)
-    fig.savefig(outdir / "distributions.png", dpi=200, facecolor=SURFACE)
+    fig.savefig(path, dpi=200, facecolor=SURFACE)
     plt.close(fig)
 
 
-def scaling_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> None:
+def scaling_plot(
+    series: list[Series], cfg: config.BenchmarkConfig, outdir: Path
+) -> None:
     """Wall time vs ensemble size, CPU and GPU, with a speedup panel below."""
     fig, (ax, ax2) = plt.subplots(
         2,
@@ -660,7 +781,7 @@ def scaling_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> Non
         finals.append((n[-1], speedup[-1]))
     ax.set_ylabel("wall time [s]", color=TEXT, fontsize=10)
     ax.set_title(
-        "Wall time vs ensemble size\n" + workload(cfg, cfg["tracing"]["tmax_s"]),
+        "Wall time vs ensemble size\n" + workload(cfg, cfg.tracing.tmax_s),
         color=TEXT,
         fontsize=11,
         loc="left",
@@ -677,7 +798,9 @@ def scaling_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> Non
     plt.close(fig)
 
 
-def validation_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> None:
+def validation_plot(
+    series: list[Series], cfg: config.BenchmarkConfig, outdir: Path
+) -> None:
     """Loss-fraction curves of the validation ensemble, CPU vs GPU."""
     fig, ax = plt.subplots(figsize=(7.2, 6.0), layout="constrained", facecolor=SURFACE)
     for s in series:
@@ -685,7 +808,7 @@ def validation_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> 
         for leg, color in ((s.run.cpu, C_CPU), (s.run.metal, C_GPU)):
             v = leg["validation"]
             ax.loglog(v["loss_times_s"], v["loss_fraction"], color=color, **line)
-    val = cfg["validation"]
+    val = cfg.ensemble()
     if not any(
         max(leg["validation"]["loss_fraction"], default=0.0) > 0.0
         for s in series
@@ -697,7 +820,7 @@ def validation_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> 
         ax.text(
             0.5,
             0.5,
-            f"no marker lost before tmax ({val['tmax_s'] * 1e3:g} ms)\n"
+            f"no marker lost before tmax ({val.tmax_s * 1e3:g} ms)\n"
             "on any machine or backend",
             transform=ax.transAxes,
             ha="center",
@@ -708,8 +831,7 @@ def validation_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> 
     ax.set_xlabel("time [s]", color=TEXT, fontsize=10)
     ax.set_ylabel("fraction of lost particles", color=TEXT, fontsize=10)
     ax.set_title(
-        f"Loss fraction, {val['nparticles']:,} markers\n"
-        + workload(cfg, val["tmax_s"]),
+        f"Loss fraction, {val.nparticles:,} markers\n" + workload(cfg, val.tmax_s),
         color=TEXT,
         fontsize=11,
         loc="left",
@@ -720,7 +842,9 @@ def validation_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> 
     plt.close(fig)
 
 
-def gpu_machines_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -> None:
+def gpu_machines_plot(
+    series: list[Series], cfg: config.BenchmarkConfig, outdir: Path
+) -> None:
     """Metal GPU wall time vs ensemble size, one line per machine."""
     fig, ax = plt.subplots(figsize=(7.2, 5.6), layout="constrained", facecolor=SURFACE)
     for s in series:
@@ -738,7 +862,7 @@ def gpu_machines_plot(series: list[Series], cfg: dict[str, Any], outdir: Path) -
     ax.set_xlabel("Monte Carlo samples", color=TEXT, fontsize=10)
     ax.set_ylabel("Metal GPU wall time [s]", color=TEXT, fontsize=10)
     ax.set_title(
-        "Metal GPU wall time by machine\n" + workload(cfg, cfg["tracing"]["tmax_s"]),
+        "Metal GPU wall time by machine\n" + workload(cfg, cfg.tracing.tmax_s),
         color=TEXT,
         fontsize=11,
         loc="left",
@@ -804,23 +928,27 @@ def scaling_arrays(run: Run) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return n, t_cpu, t_gpu
 
 
-def workload(cfg: dict[str, Any], tmax_s: float) -> str:
+def workload(cfg: config.BenchmarkConfig, tmax_s: float) -> str:
     """Two-line description of a workload, for plot titles."""
-    res = cfg["interpolation"]["resolution"]
-    cpu_tol, gpu_tol = (bc.tracing_tol(cfg, leg) for leg in ("cpu", "metal"))
-    tol = (
-        tol_text(cpu_tol)
-        if cpu_tol == gpu_tol
-        else f"{tol_text(cpu_tol)} CPU, {tol_text(gpu_tol)} GPU"
-    )
+    res = cfg.interpolation.resolution
     return (
-        f"{cfg['description']}\n"
-        f"tmax = {tmax_s * 1e3:g} ms · tol {tol} · {res}³ field table"
+        f"{cfg.description}\n"
+        f"tmax = {tmax_s * 1e3:g} ms · tol {tolerance_text(cfg)} · {res}³ field table"
     )
+
+
+def tolerance_text(cfg: config.BenchmarkConfig) -> str:
+    """The tracing tolerance, once, or by leg where the legs' differ."""
+    cpu_tol, gpu_tol = (cfg.tracing.tol(leg) for leg in ("cpu", "metal"))
+    if cpu_tol == gpu_tol:
+        return tol_text(cpu_tol)
+    return f"{tol_text(cpu_tol)} CPU, {tol_text(gpu_tol)} GPU"
 
 
 # each kind's plotter: (series, cfg, outdir, benchmark) -> Tables
-PLOTTERS: dict[str, Callable[[list[Series], dict[str, Any], Path, str], Tables]] = {
+PLOTTERS: dict[
+    str, Callable[[list[Series], config.BenchmarkConfig, Path, str], Tables]
+] = {
     "loss": plot_loss,
     "cartesian": plot_loss,
     "trajectories": plot_loss,

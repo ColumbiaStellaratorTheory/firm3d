@@ -134,10 +134,30 @@ def compare(
     if n < 2:
         raise ValueError(f"{n} particles confined in both traces")
     xa, xb = final_variables(a[both], v0), final_variables(b[both], v0)
+    return FinalStateComparison(n_paired=n, variables=compare_variables(xa, xb))
+
+
+def compare_variables(
+    xa: dict[str, np.ndarray], xb: dict[str, np.ndarray]
+) -> dict[str, VariableComparison]:
+    """Compare paired samples of each variable between traces a and b.
+
+    Parameters
+    ----------
+    xa, xb : dict[str, np.ndarray]
+        By variable, (n,) values of the same n >= 2 particles in a and b.
+
+    Returns
+    -------
+    dict[str, VariableComparison]
+        By variable, in xa's order: paired mean shift with its CONFIDENCE
+        interval, spread ratio, and the KS and Anderson-Darling tests.
+    """
     z = float(norm.ppf(0.5 + CONFIDENCE / 2))
     variables = {}
-    for key in VARIABLES:
+    for key in xa:
         diff = xb[key] - xa[key]
+        n = len(diff)
         shift = float(np.mean(diff))
         half = z * float(np.std(diff, ddof=1)) / np.sqrt(n)
         ks = ks_2samp(xa[key], xb[key])
@@ -154,7 +174,7 @@ def compare(
             ks_p=float(ks.pvalue),  # pyright: ignore[reportAttributeAccessIssue]
             ad_p=float(ad.pvalue),  # pyright: ignore[reportAttributeAccessIssue]
         )
-    return FinalStateComparison(n_paired=n, variables=variables)
+    return variables
 
 
 def describe(c: VariableComparison) -> str:

@@ -63,6 +63,21 @@ scale: on one A100, its double- and single-precision traces of the same
 100,000 alphas end differently for 7,254 of them, split almost evenly
 (3,633 / 3,621). What matters is whether the split stays even.
 
+## Markers at tmax
+
+<!-- make_plots:survivors -->
+| Machine | Traces | Paired | s | pitch | energy error |
+| --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 8,603 | shift -4.7e-04 (-2.2e-03 to +1.3e-03); spread ×1.000; KS D 0.007, p 0.99; AD p ≥ 0.25 | shift +1.3e-03 (-5.5e-04 to +3.1e-03); spread ×1.002; KS D 0.006, p 1; AD p ≥ 0.25 | median abs 3.4e-03 (CPU) / 3.2e-03 (GPU); shift +9.8e-04 (+7.7e-04 to +1.2e-03) |
+<!-- /make_plots:survivors -->
+
+![Radial label, pitch, and energy error at tmax](plots/survivors.png)
+
+*Markers confined at tmax on both backends: flux label, pitch, and energy error, CPU against GPU.*
+
+The markers both backends keep to tmax are compared as described on the
+[first benchmark's page](../alpha-loss-wistell-a/README.md#markers-at-tmax).
+
 ## Upstream's CUDA run, for reference
 
 One run of the example on NERSC Perlmutter (NVIDIA A100 80 GB,
@@ -92,7 +107,7 @@ disagreement, the scale to read the others against.
 | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 736 fates differ (366 / 370), p 0.91; losses +0% (95% CI -5% to +6%); loss time ×0.998, p 0.43 | 749 fates differ (374 / 375), p 1; losses +0% (95% CI -5% to +5%); loss time ×1.001, p 0.16 | 727 fates differ (374 / 353), p 0.46; losses -2% (95% CI -7% to +3%); loss time ×1.000, p 0.66 |
 
 CUDA double vs CUDA single, the same 10,000 particles: 752 fates differ (365
-/ 387), p 0.44; losses +2% (95% CI -3% to +7%); loss time ×1.001, p 0.12.
+/ 387), p 0.44; losses +2% (95% CI -3% to +8%); loss time ×1.001, p 0.12.
 
 Reference: the first 10,000 particles of
 `gpu_boozer_vacuum_tracing_particle_data.csv` (sha256 `6f7b05a00484`),

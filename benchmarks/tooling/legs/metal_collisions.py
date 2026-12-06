@@ -19,6 +19,7 @@ import numpy as np
 
 from tooling import collisions as bcc
 from tooling import common as bc
+from tooling import config
 from firm3d.catapult.field import CatapultBoozerField
 from firm3d.catapult.tracing import trace_particles_boozer_with_collisions_gpu
 
@@ -33,7 +34,7 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = bc.load_config(config_path)
+    cfg = config.load(config_path).raw  # a misspelt key fails here
     species = bc.particle(cfg)
     res = int(cfg["interpolation"]["resolution"])
     tol = bc.tracing_tol(cfg, "metal")

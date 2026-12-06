@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import os
 import subprocess
 import tempfile
@@ -274,6 +275,18 @@ class TestPlan(unittest.TestCase):
     def test_an_unknown_benchmark_is_refused_with_the_suite(self) -> None:
         with self.assertRaisesRegex(SystemExit, "no benchmark 'nope'.*upstream-saw"):
             rb.plan("nope")
+
+    def test_a_misspelt_key_fails_before_anything_runs(self) -> None:
+        cfg = config("upstream-saw")
+        cfg["sead"] = cfg.pop("seed")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.yaml"
+            path.write_text(json.dumps(cfg))  # YAML reads JSON
+            with (
+                mock.patch.object(rb.bc, "config_path", return_value=path),
+                self.assertRaisesRegex(ValueError, "sead"),
+            ):
+                rb.plan("upstream-saw")
 
 
 # a crash report's text as macOS writes it: JSON, the assertion's quotes escaped

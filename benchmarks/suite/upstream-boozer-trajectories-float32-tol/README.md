@@ -56,10 +56,25 @@ saving included.*
 <!-- make_plots:physics -->
 | Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
 | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 21 fates differ (11 / 10), p 1; losses -1% (95% CI -13% to +11%); loss time ×1.001, p 4.3e-06 | reference | reference |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 21 fates differ (11 / 10), p 1; losses -1% (95% CI -12% to +11%); loss time ×1.001, p 4.3e-06 | reference | reference |
 <!-- /make_plots:physics -->
 
 The comparisons are those described on the
 [first benchmark's page](../alpha-loss-wistell-a/README.md#physics-agreement-marker-by-marker),
 of the trajectories' final states. Each leg's results file also records how
 many rows it saved (`saved_rows`).
+
+## Markers at tmax
+
+<!-- make_plots:survivors -->
+| Machine | Traces | Paired | s | pitch | energy error |
+| --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 9,910 | shift -2.2e-04 (-7.2e-04 to +2.8e-04); spread ×1.000; KS D 0.005, p 1; AD p ≥ 0.25 | shift +1.0e-03 (-7.4e-04 to +2.7e-03); spread ×1.000; KS D 0.007, p 0.98; AD p ≥ 0.25 | median abs 4.9e-05 (CPU) / 1.1e-04 (GPU); shift -1.4e-05 (-9.3e-05 to +6.6e-05) |
+<!-- /make_plots:survivors -->
+
+![Radial label, pitch, and energy error at tmax](plots/survivors.png)
+
+*Markers confined at tmax on both backends: flux label, pitch, and energy error, CPU against GPU.*
+
+The markers both backends keep to tmax are compared as described on the
+[first benchmark's page](../alpha-loss-wistell-a/README.md#markers-at-tmax).

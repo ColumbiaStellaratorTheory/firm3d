@@ -61,3 +61,22 @@ The comparisons are those described on the
 [first benchmark's page](../alpha-loss-wistell-a/README.md#physics-agreement-marker-by-marker),
 of the trajectories' final states. Each leg's results file also records how
 many rows it saved (`saved_rows`).
+
+## Markers at tmax
+
+<!-- make_plots:survivors -->
+| Machine | Traces | Paired | depth inside boundary [m] | pitch | energy error |
+| --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 1,000 | shift +2.3e-03 (-1.1e-04 to +4.7e-03); spread ×1.041; KS D 0.018, p 1; AD p ≥ 0.25 | shift -3.1e-04 (-6.5e-04 to +2.3e-05); spread ×1.000; KS D 0.006, p 1; AD p ≥ 0.25 | median abs 3.1e-07 (CPU) / 2.2e-06 (GPU); shift -4.8e-07 (-7.0e-07 to -2.7e-07) |
+<!-- /make_plots:survivors -->
+
+![Radial label, pitch, and energy error at tmax](plots/survivors.png)
+
+*Markers confined at tmax on both backends: depth inside the boundary, pitch, and energy error, CPU against GPU.*
+
+The markers both backends keep to tmax are compared as described on the
+[first benchmark's page](../alpha-loss-wistell-a/README.md#markers-at-tmax).
+No marker is lost here, so this comparison is the physics check, and
+the at-a-glance table reports it. The radial label is the depth inside
+the plasma boundary: the final states are Cartesian and hold no flux
+label.

@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from tooling import common as bc
+from tooling import config
 from tooling import conservation as cc
 from firm3d.catapult.field import CatapultBoozerField
 from firm3d.catapult.tracing import trace_particles_boozer_gpu
@@ -61,7 +62,7 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = bc.load_config(config_path)
+    cfg = config.load(config_path).raw  # a misspelt key fails here
     species = bc.particle(cfg)
     resolutions = [int(r) for r in cfg["resolutions"]]
     tols = [float(t) for t in cfg["tolerances"]]
