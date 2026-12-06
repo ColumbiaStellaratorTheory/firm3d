@@ -38,10 +38,13 @@ nparticles: 5000 # markers per (resolution, tolerance) cell, dimensionless
 seed: 42 # RNG seed for position and velocity sampling
 
 execution: # how the legs run, not what they compute: left out of the run fingerprint
-  # peak memory per CPU MPI rank [GB]. Measured on an M4 (2026-12-04, /usr/bin/time -l,
-  # 64^3): 2.0 GB resident (2.4 GB footprint) per rank on 2 and on 4 ranks, 1.85 GB on 2
-  # ranks at 16^3 alone. At 10 ranks (smoke size) the leg took about 17 GB, which
-  # exhausted a 16 GB Mac. 2.0 runs a 16 GB Mac on 5 ranks, which need 11 GB free to start.
-  # Full-size suite run (2026-12-05, 5 ranks): 2.26 GB peak footprint per rank, yet
-  # never less than 31% of memory free; kept at 2.0, as 2.5 would leave 4 ranks.
-  cpu_rank_memory_gb: 2.0
+  # peak memory per CPU MPI rank [GB]. Until 2026-12-05 each rank took 2.0-2.26 GB:
+  # 1.7 GB of it the marker sampler's grid evaluation on every rank, and 0.5-1 GB its
+  # own copy of the 64^3 interpolant, which capped a 16 GB Mac at 5 ranks. Now rank 0
+  # alone samples, in chunks, and each node keeps one copy of the interpolant, shared
+  # read-only by its ranks. Measured on an M4 (2026-12-05, full size, 10 ranks): the
+  # system's used memory rose by 5.3 GB (0.53 GB a rank, the shared copy included) and
+  # never less than 47% stayed free. /usr/bin/time -l reports 1.24-1.32 GB peak
+  # footprint per rank, as it counts the shared copy (0.54 GB) in every rank that maps
+  # it. 0.75 runs a 16 GB Mac on all 10 cores, which need 8.5 GB free to start.
+  cpu_rank_memory_gb: 0.75

@@ -137,9 +137,13 @@ will show as machines are added.
 - Tracing no-K fields on the GPU needed a small library change:
   `CatapultBoozerField` now tabulates K = 0 for them, and the full
   equations with K = 0 are exactly the no-K equations.
-- The CPU leg caps its MPI ranks by memory (about 2 GB per rank;
-  `execution` in `config.yaml`), so a 16 GB Mac runs 5 ranks rather than
-  exhausting its memory: at 10 ranks the leg took about 17 GB. The 5 ranks
-  need about 11 GB free (69% of 16 GB) to start; with less, the benchmark is
-  skipped until other apps are closed. The drifts do not depend on the rank
-  count; the CPU times do.
+- The CPU leg caps its MPI ranks by memory (0.75 GB per rank;
+  `execution` in `config.yaml`), which lets a 16 GB Mac run all 10 cores:
+  measured, the 10 ranks took 5.3 GB. Runs filed up to 2026-12-05 used 5
+  ranks, as each rank then took about 2.2 GB: the marker sampler evaluated
+  the field on a 100³ grid on every rank, and every rank kept its own copy of
+  the 64³ interpolant. Now rank 0 alone samples, and the ranks of a node
+  share one read-only copy of the interpolant. The 10 ranks need 8.5 GB free
+  (53% of 16 GB) to start; with less, the benchmark is skipped until other
+  apps are closed. The drifts do not depend on the rank count (the filed
+  5-rank drifts are reproduced bit for bit on 10 ranks); the CPU times do.
