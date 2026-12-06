@@ -18,19 +18,19 @@
 
 | Isolates | a → b | Fates differ (a only / b only) | McNemar p | Losses, b vs a (95% CI) |
 | --- | --- | --- | --- | --- |
-| floor: starts nudged by float32 roundoff | gpu-48 → gpu-48-nudged | 3 (3 / 0) | 0.25 | -6.2% (-6.2% to +2.6%) |
-| (b) GPU table 24 vs 80 | gpu-80 → gpu-24 | 6 (3 / 3) | 1 | +0.0% (-10.7% to +10.7%) |
-| (b) GPU table 32 vs 80 | gpu-80 → gpu-32 | 9 (4 / 5) | 1 | +2.3% (-12.1% to +15.2%) |
-| (b) GPU table 48 vs 80 | gpu-80 → gpu-48 | 9 (2 / 7) | 0.18 | +11.6% (-4.2% to +19.8%) |
-| (b) GPU table 64 vs 80 | gpu-80 → gpu-64 | 9 (4 / 5) | 1 | +2.3% (-12.1% to +15.2%) |
+| floor: starts nudged by float32 roundoff | gpu-48 → gpu-48-nudged | 3 (3 / 0) | 0.25 | -6.2% (-14.0% to +0.0%) |
+| (b) GPU table 24 vs 80 | gpu-80 → gpu-24 | 6 (3 / 3) | 1 | +0.0% (-10.9% to +12.2%) |
+| (b) GPU table 32 vs 80 | gpu-80 → gpu-32 | 9 (4 / 5) | 1 | +2.3% (-10.9% to +17.9%) |
+| (b) GPU table 48 vs 80 | gpu-80 → gpu-48 | 9 (2 / 7) | 0.18 | +11.6% (-2.0% to +28.6%) |
+| (b) GPU table 64 vs 80 | gpu-80 → gpu-64 | 9 (4 / 5) | 1 | +2.3% (-10.9% to +17.9%) |
 | table from CPU interpolant vs exact field | gpu-48 → gpu-48-suite | 0 (0 / 0) | 1 | +0.0% (-7.7% to +7.7%) |
-| (a) CPU interpolant 48 vs 64 | cpu-64 → cpu-48 | 10 (5 / 5) | 1 | +0.0% (-14.6% to +14.6%) |
-| (d) GPU tol 1e-7 vs 1e-6 | gpu-48 → gpu-48-tol1e-7 | 11 (10 / 1) | 0.012 | -18.8% (-22.8% to -4.0%) |
-| (d) CPU tol 1e-6 vs 1e-8 | cpu-48-tol1e-8 → cpu-48 | 11 (5 / 6) | 1 | +2.4% (-13.9% to +17.4%) |
-| suite: GPU vs CPU, 48, tol 1e-6 | cpu-48 → gpu-48-suite | 7 (1 / 6) | 0.12 | +11.6% (-2.6% to +16.2%) |
-| (c) GPU float32 vs CPU float64, 48, tol 1e-6 | cpu-48 → gpu-48 | 7 (1 / 6) | 0.12 | +11.6% (-2.6% to +16.2%) |
-| (c) GPU float32 vs CPU float64, 64, tol 1e-6 | cpu-64 → gpu-64 | 9 (4 / 5) | 1 | +2.3% (-12.1% to +15.2%) |
-| GPU tol 1e-7 vs CPU tol 1e-8, 48 | cpu-48-tol1e-8 → gpu-48-tol1e-7 | 9 (6 / 3) | 0.51 | -7.1% (-18.2% to +8.6%) |
+| (a) CPU interpolant 48 vs 64 | cpu-64 → cpu-48 | 10 (5 / 5) | 1 | +0.0% (-14.0% to +15.8%) |
+| (d) GPU tol 1e-7 vs 1e-6 | gpu-48 → gpu-48-tol1e-7 | 11 (10 / 1) | 0.012 | -18.8% (-31.6% to -6.7%) |
+| (d) CPU tol 1e-6 vs 1e-8 | cpu-48-tol1e-8 → cpu-48 | 11 (5 / 6) | 1 | +2.4% (-12.5% to +20.0%) |
+| suite: GPU vs CPU, 48, tol 1e-6 | cpu-48 → gpu-48-suite | 7 (1 / 6) | 0.12 | +11.6% (+0.0% to +27.0%) |
+| (c) GPU float32 vs CPU float64, 48, tol 1e-6 | cpu-48 → gpu-48 | 7 (1 / 6) | 0.12 | +11.6% (+0.0% to +27.0%) |
+| (c) GPU float32 vs CPU float64, 64, tol 1e-6 | cpu-64 → gpu-64 | 9 (4 / 5) | 1 | +2.3% (-10.9% to +17.9%) |
+| GPU tol 1e-7 vs CPU tol 1e-8, 48 | cpu-48-tol1e-8 → gpu-48-tol1e-7 | 9 (6 / 3) | 0.51 | -7.1% (-20.8% to +7.1%) |
 
 | Run | Cells | Against | B: max | B: rms | ∇B: max | ∇B: rms |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -63,15 +63,15 @@
 
 | Isolates | a → b | Fates differ (a only / b only) | McNemar p | Losses, b vs a (95% CI) |
 | --- | --- | --- | --- | --- |
-| floor: starts nudged by float32 roundoff | gpu-15 → gpu-15-nudged | 715 (373 / 342) | 0.26 | -3.0% (-8.1% to +2.2%) |
-| (b) GPU table 15 vs 64 | gpu-64 → gpu-15 | 726 (369 / 357) | 0.68 | -1.1% (-6.3% to +4.0%) |
-| (b) GPU table 24 vs 64 | gpu-64 → gpu-24 | 701 (363 / 338) | 0.36 | -2.4% (-7.4% to +2.7%) |
-| (b) GPU table 32 vs 64 | gpu-64 → gpu-32 | 732 (353 / 379) | 0.36 | +2.5% (-2.7% to +7.6%) |
-| (b) GPU table 48 vs 64 | gpu-64 → gpu-48 | 724 (360 / 364) | 0.91 | +0.4% (-4.8% to +5.5%) |
-| (a) CPU interpolant 15 vs 48 | cpu-48 → cpu-15 | 756 (386 / 370) | 0.59 | -1.5% (-6.7% to +3.7%) |
-| (d) GPU tol 1e-7 vs 1e-6 | gpu-15 → gpu-15-tol1e-7 | 778 (380 / 398) | 0.54 | +1.7% (-3.6% to +7.1%) |
-| suite: GPU vs CPU, 15, tol 1e-6 | cpu-15 → gpu-15 | 725 (364 / 361) | 0.94 | -0.3% (-5.5% to +4.9%) |
-| (c) GPU float32 vs CPU float64, 48, tol 1e-6 | cpu-48 → gpu-48 | 723 (363 / 360) | 0.94 | -0.3% (-5.4% to +4.8%) |
+| floor: starts nudged by float32 roundoff | gpu-15 → gpu-15-nudged | 715 (373 / 342) | 0.26 | -3.0% (-7.9% to +2.1%) |
+| (b) GPU table 15 vs 64 | gpu-64 → gpu-15 | 726 (369 / 357) | 0.68 | -1.1% (-6.0% to +4.0%) |
+| (b) GPU table 24 vs 64 | gpu-64 → gpu-24 | 701 (363 / 338) | 0.36 | -2.4% (-7.3% to +2.7%) |
+| (b) GPU table 32 vs 64 | gpu-64 → gpu-32 | 732 (353 / 379) | 0.36 | +2.5% (-2.6% to +7.8%) |
+| (b) GPU table 48 vs 64 | gpu-64 → gpu-48 | 724 (360 / 364) | 0.91 | +0.4% (-4.6% to +5.6%) |
+| (a) CPU interpolant 15 vs 48 | cpu-48 → cpu-15 | 756 (386 / 370) | 0.59 | -1.5% (-6.5% to +3.7%) |
+| (d) GPU tol 1e-7 vs 1e-6 | gpu-15 → gpu-15-tol1e-7 | 778 (380 / 398) | 0.54 | +1.7% (-3.6% to +7.2%) |
+| suite: GPU vs CPU, 15, tol 1e-6 | cpu-15 → gpu-15 | 725 (364 / 361) | 0.94 | -0.3% (-5.3% to +5.0%) |
+| (c) GPU float32 vs CPU float64, 48, tol 1e-6 | cpu-48 → gpu-48 | 723 (363 / 360) | 0.94 | -0.3% (-5.2% to +4.9%) |
 
 | Run | Cells | Against | B: max | B: rms | ∇B: max | ∇B: rms |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -99,11 +99,11 @@
 
 | Isolates | a → b | Fates differ (a only / b only) | McNemar p | Losses, b vs a (95% CI) |
 | --- | --- | --- | --- | --- |
-| floor: starts nudged up by float32 roundoff | gpu-48 → gpu-48-nudged | 75 (32 / 43) | 0.25 | +1.7% (-1.1% to +4.4%) |
-| floor: starts nudged down by float32 roundoff | gpu-48 → gpu-48-nudged-down | 89 (43 / 46) | 0.83 | +0.5% (-2.6% to +3.5%) |
-| (b) GPU table 24 vs 80 | gpu-80 → gpu-24 | 99 (44 / 55) | 0.31 | +1.8% (-1.5% to +4.9%) |
-| (b) GPU table 48 vs 80 | gpu-80 → gpu-48 | 94 (43 / 51) | 0.47 | +1.3% (-1.9% to +4.4%) |
-| (d) GPU tol 1e-7 vs 1e-6 | gpu-48 → gpu-48-tol1e-7 | 107 (56 / 51) | 0.7 | -0.8% (-4.1% to +2.6%) |
+| floor: starts nudged up by float32 roundoff | gpu-48 → gpu-48-nudged | 75 (32 / 43) | 0.25 | +1.7% (-0.9% to +4.5%) |
+| floor: starts nudged down by float32 roundoff | gpu-48 → gpu-48-nudged-down | 89 (43 / 46) | 0.83 | +0.5% (-2.4% to +3.5%) |
+| (b) GPU table 24 vs 80 | gpu-80 → gpu-24 | 99 (44 / 55) | 0.31 | +1.8% (-1.3% to +5.0%) |
+| (b) GPU table 48 vs 80 | gpu-80 → gpu-48 | 94 (43 / 51) | 0.47 | +1.3% (-1.8% to +4.4%) |
+| (d) GPU tol 1e-7 vs 1e-6 | gpu-48 → gpu-48-tol1e-7 | 107 (56 / 51) | 0.7 | -0.8% (-4.0% to +2.5%) |
 
 | Run | Cells | Against | B: max | B: rms | ∇B: max | ∇B: rms |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -35,8 +35,8 @@ statistics, for both backends. In detail:
   the floor's spread.
 - **Field resolution, (a) and (b): converged at 24³ already** for
   loss statistics. On 50,000 Wistell-A markers the GPU loses 634,
-  631 and 623 at 24³, 48³ and 80³ (24 vs 80: +1.8%, 95% CI −1.5% to
-  +4.9%; 48 vs 80: +1.3%, −1.9% to +4.4%), within the floor
+  631 and 623 at 24³, 48³ and 80³ (24 vs 80: +1.8%, 95% CI −1.3% to
+  +5.0%; 48 vs 80: +1.3%, −1.8% to +4.4%), within the floor
   (+1.7% and +0.5% for the two nudges). The CPU loses 43 at 48³ and
   at 64³. In upstream-boozer-vacuum every table from 15³ to 64³ is
   within ±2.5% of 64³, against a floor of −3%.
@@ -48,16 +48,16 @@ statistics, for both backends. In detail:
   filed suite runs bit for bit (both legs of alpha-loss-wistell-a and
   of upstream-boozer-vacuum).
 - **Tolerance, (d): no effect at the resolution of 50,000 markers.**
-  The GPU at 1e-7 against 1e-6 loses −0.8% (−4.1% to +2.6%) of
+  The GPU at 1e-7 against 1e-6 loses −0.8% (−4.0% to +2.5%) of
   ~630; the CPU at 1e-8 against 1e-6 loses 42 against 43. On the
   first 5,000 markers alone the GPU's 1e-7 run lost 39 against 48
   (10 / 1 discordant, p 0.012), but the 50,000-marker run, which
   contains those 5,000, shows no shift: with 16 comparisons on the
   5,000-marker case one p below 0.05 is expected by chance.
 - **Precision, (c): within the floor.** At the same field and
-  tolerance, the GPU against the CPU: +12% (−3% to +16%) of ~45 at
-  48³ (the suite's 48 vs 43), +2% (−12% to +15%) at 64³, and −0.3%
-  (−5.4% to +4.8%) of ~1,050 in upstream-boozer-vacuum. The suite's
+  tolerance, the GPU against the CPU: +12% (+0% to +27%) of ~45 at
+  48³ (the suite's 48 vs 43), +2% (−11% to +18%) at 64³, and −0.3%
+  (−5.2% to +4.9%) of ~1,050 in upstream-boozer-vacuum. The suite's
   48-vs-43 Wistell-A difference is a fluctuation of the same size as
   the GPU's own 48³-vs-80³ one on the same markers (48 vs 43, 2 / 7
   discordant).
@@ -74,9 +74,9 @@ run of that size (about 25 minutes on 10 ranks).
 
 ![Change in markers lost per comparison](results/2026-12-05_Mac16-1_M4-10gpu/plots/comparisons.png)
 
-*Each comparison's change in markers lost (b against a) with its exact
-95% interval, conditional on the markers whose fate differs; the label
-gives how many do. The shaded band is the floor comparison's interval.
+*Each comparison's change in markers lost (b against a) with its 95%
+interval, a paired bootstrap over markers (as on the benchmark pages);
+the label gives how many markers' fates differ. The shaded band is the floor comparison's interval.
 Orange: a Metal run is compared; blue: two CPU runs.*
 
 ![Loss fraction against field resolution](results/2026-12-05_Mac16-1_M4-10gpu/plots/loss_vs_resolution.png)
