@@ -34,22 +34,21 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    typed = config.load(config_path)  # a misspelt key fails here
-    cfg = typed.raw
-    species = bc.particle(cfg)
-    res = int(cfg["interpolation"]["resolution"])
-    tol = bc.tracing_tol(cfg, "metal")
-    rng_seed = int(cfg["tracing"]["rng_seed"])
-    backgrounds = bc.Backgrounds.from_config(cfg).thermal_backgrounds()
+    cfg = config.load(config_path)  # a misspelt key fails here
+    species = cfg.particle
+    res = cfg.resolution()
+    tol = cfg.tracing.tol("metal")
+    rng_seed = cfg.tracing.collision_seed()
+    backgrounds = cfg.thermal_plasma().thermal_backgrounds()
 
     results: dict = {"backend": "metal", "resolution": res, "tol": tol}
     t0 = time.time()
-    bri, field = bc.build_field(typed)
+    bri, field = bc.build_field(cfg)
     results["field_build_s"] = time.time() - t0
     print(f"equilibrium build: {results['field_build_s']:.1f} s", flush=True)
 
     t0 = time.time()
-    source = bc.gpu_table_source(typed, bri, field)
+    source = bc.gpu_table_source(cfg, bri, field)
     cfield = CatapultBoozerField(source, res, res, res, precision="single")
     results["table_build_s"] = time.time() - t0
     print(f"CATAPULT table build: {results['table_build_s']:.1f} s", flush=True)
@@ -71,13 +70,13 @@ def main(config_path: Path, out_path: Path) -> None:
         return np.asarray(out[:, :6], dtype=np.float64)
 
     def sample(n: int) -> tuple[np.ndarray, np.ndarray]:
-        return bc.sample_ensemble(field, n, typed, species.velocity)
+        return bc.sample_ensemble(field, n, cfg, species.velocity)
 
     pts, vp = sample(bc.WARMUP_PARTICLES)
     trace(pts, vp, bc.WARMUP_TMAX_S)
 
     final = bcc.run_workloads(
-        typed, trace, sample, results["backend"], results, verbose=True
+        cfg, trace, sample, results["backend"], results, verbose=True
     )
     bc.write_results(out_path, results, final)
 

@@ -37,21 +37,20 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    typed = config.load(config_path)  # a misspelt key fails here
-    cfg = typed.raw
-    species = bc.particle(cfg)
-    tol = bc.tracing_tol(cfg, "cpu")
-    rng_seed = int(cfg["tracing"]["rng_seed"])
-    backgrounds = bc.Backgrounds.from_config(cfg).thermal_backgrounds()
+    cfg = config.load(config_path)  # a misspelt key fails here
+    species = cfg.particle
+    tol = cfg.tracing.tol("cpu")
+    rng_seed = cfg.tracing.collision_seed()
+    backgrounds = cfg.thermal_plasma().thermal_backgrounds()
 
     results: dict = {
         "backend": "cpu",
         "ranks": comm_world.size if comm_world is not None else 1,
-        "resolution": int(cfg["interpolation"]["resolution"]),
+        "resolution": cfg.resolution(),
         "tol": tol,
     }
     t0 = time.time()
-    _, field = bc.build_field(typed, comm=comm_world)
+    _, field = bc.build_field(cfg, comm=comm_world)
     results["field_build_s"] = time.time() - t0
     if verbose:
         print(f"equilibrium build: {results['field_build_s']:.1f} s", flush=True)
@@ -76,11 +75,9 @@ def main(config_path: Path, out_path: Path) -> None:
         return np.array([ty[-1, :6] for ty in res_tys])
 
     def sample(n: int) -> tuple[np.ndarray, np.ndarray]:
-        return bc.sample_ensemble(field, n, typed, species.velocity, comm=comm_world)
+        return bc.sample_ensemble(field, n, cfg, species.velocity, comm=comm_world)
 
-    final = bcc.run_workloads(
-        typed, trace, sample, results["backend"], results, verbose
-    )
+    final = bcc.run_workloads(cfg, trace, sample, results["backend"], results, verbose)
     if verbose:
         bc.write_results(out_path, results, final)
 
