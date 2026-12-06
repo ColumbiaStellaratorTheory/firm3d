@@ -1,0 +1,435 @@
+{
+  "case": "upstream-boozer-vacuum",
+  "run": "gpu-15-tol1e-7",
+  "spec": {
+    "backend": "metal",
+    "resolution": 15,
+    "tol": 1e-07,
+    "table_from": "radial_interpolant",
+    "nudge_s_rel": 0.0,
+    "ranks": 1
+  },
+  "nparticles": 10000,
+  "tmax_s": 0.01,
+  "study_config": {
+    "description": "CPU-vs-Metal loss differences split by error source",
+    "field_error": {
+      "npoints": 20000,
+      "s_min": 0.01,
+      "seed": 7
+    },
+    "cases": {
+      "wistell-a": {
+        "benchmark": "alpha-loss-wistell-a",
+        "nparticles": 5000,
+        "tmax_s": 0.01,
+        "scan_tol": 1e-06,
+        "runs": {
+          "gpu-24": {
+            "backend": "metal",
+            "resolution": 24,
+            "tol": 1e-06
+          },
+          "gpu-32": {
+            "backend": "metal",
+            "resolution": 32,
+            "tol": 1e-06
+          },
+          "gpu-48": {
+            "backend": "metal",
+            "resolution": 48,
+            "tol": 1e-06
+          },
+          "gpu-64": {
+            "backend": "metal",
+            "resolution": 64,
+            "tol": 1e-06
+          },
+          "gpu-80": {
+            "backend": "metal",
+            "resolution": 80,
+            "tol": 1e-06
+          },
+          "gpu-48-suite": {
+            "backend": "metal",
+            "resolution": 48,
+            "tol": 1e-06,
+            "table_from": "interpolated_field"
+          },
+          "gpu-48-tol1e-7": {
+            "backend": "metal",
+            "resolution": 48,
+            "tol": 1e-07
+          },
+          "gpu-48-nudged": {
+            "backend": "metal",
+            "resolution": 48,
+            "tol": 1e-06,
+            "nudge_s_rel": 2.4e-07
+          },
+          "cpu-48": {
+            "backend": "cpu",
+            "resolution": 48,
+            "tol": 1e-06,
+            "ranks": 10
+          },
+          "cpu-64": {
+            "backend": "cpu",
+            "resolution": 64,
+            "tol": 1e-06,
+            "ranks": 5
+          },
+          "cpu-48-tol1e-8": {
+            "backend": "cpu",
+            "resolution": 48,
+            "tol": 1e-08,
+            "ranks": 10
+          }
+        },
+        "comparisons": [
+          {
+            "a": "gpu-48",
+            "b": "gpu-48-nudged",
+            "isolates": "floor: starts nudged by float32 roundoff"
+          },
+          {
+            "a": "gpu-80",
+            "b": "gpu-24",
+            "isolates": "(b) GPU table 24 vs 80"
+          },
+          {
+            "a": "gpu-80",
+            "b": "gpu-32",
+            "isolates": "(b) GPU table 32 vs 80"
+          },
+          {
+            "a": "gpu-80",
+            "b": "gpu-48",
+            "isolates": "(b) GPU table 48 vs 80"
+          },
+          {
+            "a": "gpu-80",
+            "b": "gpu-64",
+            "isolates": "(b) GPU table 64 vs 80"
+          },
+          {
+            "a": "gpu-48",
+            "b": "gpu-48-suite",
+            "isolates": "table from CPU interpolant vs exact field"
+          },
+          {
+            "a": "cpu-64",
+            "b": "cpu-48",
+            "isolates": "(a) CPU interpolant 48 vs 64"
+          },
+          {
+            "a": "gpu-48",
+            "b": "gpu-48-tol1e-7",
+            "isolates": "(d) GPU tol 1e-7 vs 1e-6"
+          },
+          {
+            "a": "cpu-48-tol1e-8",
+            "b": "cpu-48",
+            "isolates": "(d) CPU tol 1e-6 vs 1e-8"
+          },
+          {
+            "a": "cpu-48",
+            "b": "gpu-48-suite",
+            "isolates": "suite: GPU vs CPU, 48, tol 1e-6"
+          },
+          {
+            "a": "cpu-48",
+            "b": "gpu-48",
+            "isolates": "(c) GPU float32 vs CPU float64, 48, tol 1e-6"
+          },
+          {
+            "a": "cpu-64",
+            "b": "gpu-64",
+            "isolates": "(c) GPU float32 vs CPU float64, 64, tol 1e-6"
+          },
+          {
+            "a": "cpu-48-tol1e-8",
+            "b": "gpu-48-tol1e-7",
+            "isolates": "GPU tol 1e-7 vs CPU tol 1e-8, 48"
+          }
+        ]
+      },
+      "upstream-boozer-vacuum": {
+        "benchmark": "upstream-boozer-vacuum",
+        "nparticles": 10000,
+        "tmax_s": 0.01,
+        "scan_tol": 1e-06,
+        "runs": {
+          "gpu-15": {
+            "backend": "metal",
+            "resolution": 15,
+            "tol": 1e-06
+          },
+          "gpu-24": {
+            "backend": "metal",
+            "resolution": 24,
+            "tol": 1e-06
+          },
+          "gpu-32": {
+            "backend": "metal",
+            "resolution": 32,
+            "tol": 1e-06
+          },
+          "gpu-48": {
+            "backend": "metal",
+            "resolution": 48,
+            "tol": 1e-06
+          },
+          "gpu-64": {
+            "backend": "metal",
+            "resolution": 64,
+            "tol": 1e-06
+          },
+          "gpu-15-tol1e-7": {
+            "backend": "metal",
+            "resolution": 15,
+            "tol": 1e-07
+          },
+          "gpu-15-nudged": {
+            "backend": "metal",
+            "resolution": 15,
+            "tol": 1e-06,
+            "nudge_s_rel": 2.4e-07
+          },
+          "cpu-15": {
+            "backend": "cpu",
+            "resolution": 15,
+            "tol": 1e-06,
+            "ranks": 10
+          },
+          "cpu-48": {
+            "backend": "cpu",
+            "resolution": 48,
+            "tol": 1e-06,
+            "ranks": 10
+          }
+        },
+        "comparisons": [
+          {
+            "a": "gpu-15",
+            "b": "gpu-15-nudged",
+            "isolates": "floor: starts nudged by float32 roundoff"
+          },
+          {
+            "a": "gpu-64",
+            "b": "gpu-15",
+            "isolates": "(b) GPU table 15 vs 64"
+          },
+          {
+            "a": "gpu-64",
+            "b": "gpu-24",
+            "isolates": "(b) GPU table 24 vs 64"
+          },
+          {
+            "a": "gpu-64",
+            "b": "gpu-32",
+            "isolates": "(b) GPU table 32 vs 64"
+          },
+          {
+            "a": "gpu-64",
+            "b": "gpu-48",
+            "isolates": "(b) GPU table 48 vs 64"
+          },
+          {
+            "a": "cpu-48",
+            "b": "cpu-15",
+            "isolates": "(a) CPU interpolant 15 vs 48"
+          },
+          {
+            "a": "gpu-15",
+            "b": "gpu-15-tol1e-7",
+            "isolates": "(d) GPU tol 1e-7 vs 1e-6"
+          },
+          {
+            "a": "cpu-15",
+            "b": "gpu-15",
+            "isolates": "suite: GPU vs CPU, 15, tol 1e-6"
+          },
+          {
+            "a": "cpu-48",
+            "b": "gpu-48",
+            "isolates": "(c) GPU float32 vs CPU float64, 48, tol 1e-6"
+          }
+        ]
+      },
+      "wistell-a-50k": {
+        "benchmark": "alpha-loss-wistell-a",
+        "nparticles": 50000,
+        "tmax_s": 0.01,
+        "scan_tol": 1e-06,
+        "runs": {
+          "gpu-24": {
+            "backend": "metal",
+            "resolution": 24,
+            "tol": 1e-06
+          },
+          "gpu-48": {
+            "backend": "metal",
+            "resolution": 48,
+            "tol": 1e-06
+          },
+          "gpu-80": {
+            "backend": "metal",
+            "resolution": 80,
+            "tol": 1e-06
+          },
+          "gpu-48-tol1e-7": {
+            "backend": "metal",
+            "resolution": 48,
+            "tol": 1e-07
+          },
+          "gpu-48-nudged": {
+            "backend": "metal",
+            "resolution": 48,
+            "tol": 1e-06,
+            "nudge_s_rel": 2.4e-07
+          },
+          "gpu-48-nudged-down": {
+            "backend": "metal",
+            "resolution": 48,
+            "tol": 1e-06,
+            "nudge_s_rel": -2.4e-07
+          }
+        },
+        "comparisons": [
+          {
+            "a": "gpu-48",
+            "b": "gpu-48-nudged",
+            "isolates": "floor: starts nudged up by float32 roundoff"
+          },
+          {
+            "a": "gpu-48",
+            "b": "gpu-48-nudged-down",
+            "isolates": "floor: starts nudged down by float32 roundoff"
+          },
+          {
+            "a": "gpu-80",
+            "b": "gpu-24",
+            "isolates": "(b) GPU table 24 vs 80"
+          },
+          {
+            "a": "gpu-80",
+            "b": "gpu-48",
+            "isolates": "(b) GPU table 48 vs 80"
+          },
+          {
+            "a": "gpu-48",
+            "b": "gpu-48-tol1e-7",
+            "isolates": "(d) GPU tol 1e-7 vs 1e-6"
+          }
+        ]
+      }
+    }
+  },
+  "benchmark_config": {
+    "kind": "loss",
+    "description": "fusion-birth alphas, ARIES-CS vacuum field (upstream's example)",
+    "glance_title": "Upstream Boozer vacuum",
+    "boozmn_file": "examples/inputs/boozmn_ariescs_low_res.nc",
+    "enforce_vacuum": true,
+    "gpu_table_from": "radial_interpolant",
+    "particle": {
+      "mass_kg": 6.644657345e-27,
+      "charge_C": 3.204353268e-19,
+      "energy_J": 5.639661751679999e-13
+    },
+    "scaling_nparticles": [
+      100,
+      500,
+      1000,
+      5000
+    ],
+    "validation": {
+      "nparticles": 10000,
+      "tmax_s": 0.01,
+      "tmin_s": 1e-05
+    },
+    "seed": 1,
+    "execution": {
+      "cpu_rank_memory_gb": 0.5
+    },
+    "interpolation": {
+      "resolution": 15,
+      "degree": 3
+    },
+    "tracing": {
+      "tmax_s": 0.01,
+      "tol": 1e-07
+    }
+  },
+  "fingerprints": {
+    "config": "4102260dc80682c08f3caa82990ef07d2010b6f80dcb54507da358803e407d93",
+    "equilibrium": "db75a8ee4992d38d5345d2ab3eaa910ace908f6afbd206ec45f5c33436f5deab",
+    "metal_sources": "bf4420e7cccf51c52e45e738837d8d47b95975ad45641a80f1c591c474d58a5b"
+  },
+  "firm3d_build": {
+    "path": "/Users/neildhir/Projects/firm3d_metal/src/firm3dpp.cpython-312-darwin.so",
+    "sha256": "03b23b509a9a8276149dc4334b865637acba5f8f307e03ef5b3cdb2783a41c73"
+  },
+  "commit": "d7a224499b69cf495571bf64f916eab452bdc3ec",
+  "dirty": false,
+  "machine": {
+    "model_name": "MacBook Pro",
+    "model_identifier": "Mac16,1",
+    "chip": "Apple M4",
+    "cpu_cores": 10,
+    "cpu_performance_cores": 4,
+    "cpu_efficiency_cores": 6,
+    "gpu_cores": 10,
+    "memory_gb": 16,
+    "macos": "27.2.1",
+    "macos_build": "26B131"
+  },
+  "started": "2026-12-06T00:01:26-0800",
+  "table_build_s": 0.05169820785522461,
+  "field_error": {
+    "vs_radial_interpolant": {
+      "max": [
+        0.0003129685783106055,
+        0.0031314436633334015,
+        0.0016390255187895173,
+        0.005040247962233576,
+        2.3044195559029429e-07,
+        4.988518779219082e-05
+      ],
+      "rms": [
+        2.4351554913039125e-05,
+        0.0002765816538130569,
+        0.0001427221845246871,
+        0.0003949533765602357,
+        5.4181696215643296e-08,
+        8.794443661905898e-06
+      ]
+    },
+    "vs_cpu_interpolant": {
+      "max": [
+        4.380595658403516e-07,
+        5.741659393174219e-07,
+        1.3238313055895136e-06,
+        3.03094384551021e-06,
+        2.3044195604286079e-07,
+        2.654845674524944e-07
+      ],
+      "rms": [
+        8.55636515580914e-08,
+        6.155295137691316e-08,
+        9.157514097237366e-08,
+        2.1858337495024648e-07,
+        5.418169616299259e-08,
+        5.488120596199796e-08
+      ]
+    }
+  },
+  "ensemble_sha256": "f19233b021abd4dcf7ec9c4d61e06c35ee2abc298fa48c6e6e7d53c5c6750085",
+  "trace": {
+    "wall_s": 12.888149976730347,
+    "others_cores": 0.09921313786910387,
+    "thermal_state": "nominal"
+  },
+  "n_lost": 1051
+}

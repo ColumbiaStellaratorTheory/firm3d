@@ -1,0 +1,98 @@
+# Study "loss-convergence": which numerical error source sets the CPU-vs-GPU
+# loss difference? A loss benchmark's GPU and CPU traces differ in four ways
+# at once: (a) the CPU's field interpolant, (b) the GPU's tricubic table,
+# (c) float32 against float64, and (d) the ODE tolerance. Each case below
+# traces one suite benchmark's markers again (its field, particle, sampling
+# and seed, read from benchmarks/suite/<benchmark>/config.yaml), one source
+# changed at a time, and each comparison names the source its two runs
+# differ in. Not part of run_benchmark.py --all: run it as the README says.
+# Each run files this whole file with its results.
+
+description: CPU-vs-Metal loss differences split by error source
+
+field_error: # where each GPU table's field error is measured, against the exact field
+  npoints: 20000 # random evaluation points, dimensionless
+  s_min: 0.01 # points are uniform in s in [s_min, 1] and in both angles, dimensionless
+  seed: 7 # RNG seed of the points
+
+cases:
+  wistell-a:
+    benchmark: alpha-loss-wistell-a # field, particle, markers: the suite's config
+    nparticles: 5000 # markers, the benchmark's validation ensemble, dimensionless
+    tmax_s: 1.0e-2 # tracing time [s], as its validation leg
+    scan_tol: 1.0e-6 # tolerance of the resolution scans (the suite's), dimensionless
+    runs: # resolution: cells per dimension; tol: abstol = reltol, both dimensionless
+      # Metal tables from the radial interpolant (exact up to its radial splines)
+      gpu-24: {backend: metal, resolution: 24, tol: 1.0e-6}
+      gpu-32: {backend: metal, resolution: 32, tol: 1.0e-6}
+      gpu-48: {backend: metal, resolution: 48, tol: 1.0e-6}
+      gpu-64: {backend: metal, resolution: 64, tol: 1.0e-6}
+      gpu-80: {backend: metal, resolution: 80, tol: 1.0e-6}
+      # the suite's own table: sampled from the CPU's 48^3 interpolant
+      gpu-48-suite: {backend: metal, resolution: 48, tol: 1.0e-6, table_from: interpolated_field}
+      gpu-48-tol1e-7: {backend: metal, resolution: 48, tol: 1.0e-7}
+      # every marker's starting s raised by 2.4e-7 relative, about two float32 ulps
+      gpu-48-nudged: {backend: metal, resolution: 48, tol: 1.0e-6, nudge_s_rel: 2.4e-7}
+      # CPU interpolants; ranks: MPI ranks (execution only, results do not depend on it)
+      cpu-48: {backend: cpu, resolution: 48, tol: 1.0e-6, ranks: 10}
+      cpu-64: {backend: cpu, resolution: 64, tol: 1.0e-6, ranks: 5}
+      cpu-48-tol1e-8: {backend: cpu, resolution: 48, tol: 1.0e-8, ranks: 10}
+    comparisons: # b against a; isolates: the one error source they differ in
+      - {a: gpu-48, b: gpu-48-nudged, isolates: "floor: starts nudged by float32 roundoff"}
+      - {a: gpu-80, b: gpu-24, isolates: "(b) GPU table 24 vs 80"}
+      - {a: gpu-80, b: gpu-32, isolates: "(b) GPU table 32 vs 80"}
+      - {a: gpu-80, b: gpu-48, isolates: "(b) GPU table 48 vs 80"}
+      - {a: gpu-80, b: gpu-64, isolates: "(b) GPU table 64 vs 80"}
+      - {a: gpu-48, b: gpu-48-suite, isolates: "table from CPU interpolant vs exact field"}
+      - {a: cpu-64, b: cpu-48, isolates: "(a) CPU interpolant 48 vs 64"}
+      - {a: gpu-48, b: gpu-48-tol1e-7, isolates: "(d) GPU tol 1e-7 vs 1e-6"}
+      - {a: cpu-48-tol1e-8, b: cpu-48, isolates: "(d) CPU tol 1e-6 vs 1e-8"}
+      - {a: cpu-48, b: gpu-48-suite, isolates: "suite: GPU vs CPU, 48, tol 1e-6"}
+      - {a: cpu-48, b: gpu-48, isolates: "(c) GPU float32 vs CPU float64, 48, tol 1e-6"}
+      - {a: cpu-64, b: gpu-64, isolates: "(c) GPU float32 vs CPU float64, 64, tol 1e-6"}
+      - {a: cpu-48-tol1e-8, b: gpu-48-tol1e-7, isolates: "GPU tol 1e-7 vs CPU tol 1e-8, 48"}
+
+  upstream-boozer-vacuum:
+    benchmark: upstream-boozer-vacuum # upstream's gpu_boozer_vacuum_tracing workload, 15^3 table
+    nparticles: 10000 # markers, the benchmark's validation ensemble, dimensionless
+    tmax_s: 1.0e-2 # tracing time [s]
+    scan_tol: 1.0e-6 # tolerance of the resolution scans (the suite's), dimensionless
+    runs:
+      gpu-15: {backend: metal, resolution: 15, tol: 1.0e-6} # the suite's (and upstream's) table
+      gpu-24: {backend: metal, resolution: 24, tol: 1.0e-6}
+      gpu-32: {backend: metal, resolution: 32, tol: 1.0e-6}
+      gpu-48: {backend: metal, resolution: 48, tol: 1.0e-6}
+      gpu-64: {backend: metal, resolution: 64, tol: 1.0e-6}
+      gpu-15-tol1e-7: {backend: metal, resolution: 15, tol: 1.0e-7}
+      gpu-15-nudged: {backend: metal, resolution: 15, tol: 1.0e-6, nudge_s_rel: 2.4e-7}
+      cpu-15: {backend: cpu, resolution: 15, tol: 1.0e-6, ranks: 10}
+      cpu-48: {backend: cpu, resolution: 48, tol: 1.0e-6, ranks: 10}
+    comparisons:
+      - {a: gpu-15, b: gpu-15-nudged, isolates: "floor: starts nudged by float32 roundoff"}
+      - {a: gpu-64, b: gpu-15, isolates: "(b) GPU table 15 vs 64"}
+      - {a: gpu-64, b: gpu-24, isolates: "(b) GPU table 24 vs 64"}
+      - {a: gpu-64, b: gpu-32, isolates: "(b) GPU table 32 vs 64"}
+      - {a: gpu-64, b: gpu-48, isolates: "(b) GPU table 48 vs 64"}
+      - {a: cpu-48, b: cpu-15, isolates: "(a) CPU interpolant 15 vs 48"}
+      - {a: gpu-15, b: gpu-15-tol1e-7, isolates: "(d) GPU tol 1e-7 vs 1e-6"}
+      - {a: cpu-15, b: gpu-15, isolates: "suite: GPU vs CPU, 15, tol 1e-6"}
+      - {a: cpu-48, b: gpu-48, isolates: "(c) GPU float32 vs CPU float64, 48, tol 1e-6"}
+
+  wistell-a-50k: # the GPU alone on ten times the markers: power to resolve a ~10% change
+    benchmark: alpha-loss-wistell-a # the first 50,000 of the same seeded ensemble
+    nparticles: 50000 # markers, dimensionless
+    tmax_s: 1.0e-2 # tracing time [s]
+    scan_tol: 1.0e-6 # tolerance of the resolution scan, dimensionless
+    runs:
+      gpu-24: {backend: metal, resolution: 24, tol: 1.0e-6}
+      gpu-48: {backend: metal, resolution: 48, tol: 1.0e-6}
+      gpu-80: {backend: metal, resolution: 80, tol: 1.0e-6}
+      gpu-48-tol1e-7: {backend: metal, resolution: 48, tol: 1.0e-7}
+      gpu-48-nudged: {backend: metal, resolution: 48, tol: 1.0e-6, nudge_s_rel: 2.4e-7}
+      gpu-48-nudged-down: {backend: metal, resolution: 48, tol: 1.0e-6, nudge_s_rel: -2.4e-7}
+    comparisons:
+      - {a: gpu-48, b: gpu-48-nudged, isolates: "floor: starts nudged up by float32 roundoff"}
+      - {a: gpu-48, b: gpu-48-nudged-down, isolates: "floor: starts nudged down by float32 roundoff"}
+      - {a: gpu-80, b: gpu-24, isolates: "(b) GPU table 24 vs 80"}
+      - {a: gpu-80, b: gpu-48, isolates: "(b) GPU table 48 vs 80"}
+      - {a: gpu-48, b: gpu-48-tol1e-7, isolates: "(d) GPU tol 1e-7 vs 1e-6"}
