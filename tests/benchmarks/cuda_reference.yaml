@@ -1,0 +1,40 @@
+# Upstream's CUDA run that test_metal_cuda_reference.py holds the Metal backend
+# to: the published numbers of benchmarks/suite/upstream-boozer-vacuum/README.md
+# ("Upstream's CUDA run, for reference"), one run of upstream firm3d's
+# examples/gpu_boozer_vacuum_tracing on NERSC Perlmutter (NVIDIA A100 80 GB,
+# FIRM3D_GPU_BENCHMARK=1, firm3d branch full-orbit at 15b55288). The run's
+# per-particle data are not in the repository (benchmarks/references/), so the
+# test uses these summary numbers only. docs/metal/cuda_parity.md says how to
+# file a fuller reference.
+
+benchmark: upstream-boozer-vacuum # the suite benchmark whose workload the test traces
+
+cuda:
+  nparticles: 100000 # alphas traced, dimensionless
+  lost_fraction: # share lost within tmax, dimensionless
+    single: 0.10422 # 10.422%
+    double: 0.10434 # 10.434%
+  # share of particles whose fate (lost or confined) differs between two traces
+  # that differ only at roundoff: CUDA double against CUDA single, the first
+  # 10,000 particles, 752 fates (the README's particle-by-particle section)
+  fate_disagreement: 0.0752
+
+# the CUDA run's workload; the benchmark's config must still be it, or the
+# comparison would be of different things
+workload:
+  boozmn_file: examples/inputs/boozmn_ariescs_low_res.nc
+  enforce_vacuum: true
+  gpu_table_from: radial_interpolant
+  resolution: 15 # interpolation cells per dimension, dimensionless
+  degree: 3 # interpolant degree, dimensionless
+  tmax_s: 1.0e-2 # tracing time [s]
+  tol: 1.0e-6 # ODE tolerance, dimensionless
+  seed: 1 # sampling seed: the benchmark's particles are the first of upstream's
+
+metal:
+  # the first nparticles of the CUDA run's particles, traced on Metal: about
+  # 8 s on an M4 (the benchmark's filed validation run)
+  nparticles: 10000
+  # the band the Metal loss fraction must fall in, in standard deviations of
+  # its difference from CUDA's (sampling of the subset plus fate flips)
+  z: 4.0
