@@ -71,13 +71,13 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = config.load(config_path).raw  # a misspelt key fails here
-    species = bc.particle(cfg)
-    resolutions = [int(r) for r in cfg["resolutions"]]
-    tols = [float(t) for t in cfg["tolerances"]]
-    tmax = float(cfg["tracing"]["tmax_s"])
-    dt_save = float(cfg["tracing"]["dt_save_s"])
-    n = int(cfg["nparticles"])
+    cfg = config.load(config_path)  # a misspelt key fails here
+    species = cfg.particle
+    sweep = cfg.sweep()
+    resolutions, tols = sweep.resolutions, sweep.tolerances
+    tmax = cfg.tracing.tmax_s
+    dt_save = sweep.dt_save_s
+    n = sweep.nparticles
 
     results: dict = {
         "backend": "cpu",
@@ -90,7 +90,7 @@ def main(config_path: Path, out_path: Path) -> None:
     spline = cc.build_spline_field(cfg, comm=comm_world)
     results["spline_build_s"] = time.time() - t0
     points, vpar = cc.sample_particles(
-        spline, n, int(cfg["seed"]), species.velocity, comm=comm_world
+        spline, n, cfg.seed, species.velocity, comm=comm_world
     )
 
     cells = []
@@ -101,7 +101,7 @@ def main(config_path: Path, out_path: Path) -> None:
         t0 = time.time()
         field = InterpolatedBoozerField(
             spline,
-            int(cfg["interpolation"]["degree"]),
+            cfg.interpolation.degree,
             ns_interp=res,
             ntheta_interp=res,
             nzeta_interp=res,

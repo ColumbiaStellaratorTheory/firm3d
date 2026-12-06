@@ -11,7 +11,7 @@ import statistics
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from ruamel.yaml import YAML
@@ -32,6 +32,9 @@ from firm3d.saw.ae3d import AE3DEigenvector
 from firm3d.trajectory_helpers import compute_loss_fraction
 from firm3d.util.functions import sigmav
 from firm3d.util.mpi import comm_world
+
+if TYPE_CHECKING:  # tooling.config parses its sections with this module
+    from tooling.config import BenchmarkConfig
 
 
 @dataclass(frozen=True)
@@ -187,10 +190,12 @@ def gpu_table_from(cfg: dict[str, Any]) -> str:
 
 
 def gpu_table_source(
-    cfg: dict[str, Any], bri: BoozerRadialInterpolant, field: InterpolatedBoozerField
+    cfg: "BenchmarkConfig",
+    bri: BoozerRadialInterpolant,
+    field: InterpolatedBoozerField,
 ) -> BoozerRadialInterpolant | InterpolatedBoozerField:
     """The object a Metal leg tabulates, as the config's gpu_table_from says."""
-    return field if gpu_table_from(cfg) == "interpolated_field" else bri
+    return field if cfg.gpu_table_from == "interpolated_field" else bri
 
 
 # markers and tracing time [s] of each Metal leg's warm-up trace, which
@@ -207,7 +212,7 @@ CPU_REPEAT_MAX_PARTICLES = 1000
 
 
 def build_field(
-    cfg: dict[str, Any], comm: Any = None
+    cfg: "BenchmarkConfig", comm: Any = None
 ) -> tuple[BoozerRadialInterpolant, InterpolatedBoozerField]:
     """Build the interpolated equilibrium both tracers share.
 
@@ -217,8 +222,8 @@ def build_field(
 
     Parameters
     ----------
-    cfg : dict[str, Any]
-        Parsed benchmark config.
+    cfg : BenchmarkConfig
+        A benchmark config with an equilibrium and a resolution.
     comm : MPI communicator or None
         Passed through to the field build.
 
@@ -228,13 +233,13 @@ def build_field(
         The radial interpolant (which must stay alive) and the tabulated
         equilibrium at the configured resolution.
     """
-    interp = cfg["interpolation"]
-    res = int(interp["resolution"])
+    res = cfg.resolution()
+    degree = cfg.interpolation.degree
     bri = BoozerRadialInterpolant(
-        input_path(cfg["boozmn_file"]),
-        int(interp["degree"]),
-        enforce_vacuum=enforce_vacuum(cfg),
-        no_K=no_k(cfg),
+        input_path(cfg.equilibrium_file()),
+        degree,
+        enforce_vacuum=cfg.enforce_vacuum,
+        no_K=cfg.no_k,
         # given a VMEC wout file, it runs booz_xform; keep it from writing
         # boozmn.nc into the working directory (ignored for a boozmn file)
         write_boozmn=False,
@@ -247,7 +252,7 @@ def build_field(
     # in size between ranks (MPI_ERR_TRUNCATE / deadlock).
     field = InterpolatedBoozerField(
         bri,
-        int(interp["degree"]),
+        degree,
         ns_interp=res,
         ntheta_interp=res,
         nzeta_interp=res,
@@ -318,7 +323,7 @@ class Sampling:
 def sample_ensemble(
     field: InterpolatedBoozerField,
     nparticles: int,
-    cfg: dict[str, Any],
+    cfg: "BenchmarkConfig",
     velocity: float,
     comm: Any = None,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -330,8 +335,8 @@ def sample_ensemble(
         The equilibrium positions are sampled in.
     nparticles : int
         Ensemble size.
-    cfg : dict[str, Any]
-        Parsed benchmark config (``seed``, optional ``sampling``).
+    cfg : BenchmarkConfig
+        The benchmark's config (its seed and sampling).
     velocity : float
         Speed [m/s]; parallel speeds are uniform in [-velocity, velocity].
     comm : MPI communicator or None
@@ -349,8 +354,7 @@ def sample_ensemble(
     ValueError
         If the ensemble is larger than the global_seed population.
     """
-    sampling = Sampling.from_config(cfg)
-    seed = int(cfg["seed"])
+    sampling, seed = cfg.sampling, cfg.seed
     if sampling.scheme == "seeded":
         return sample_particles(field, nparticles, seed, velocity, comm=comm)
     population = sampling.population
@@ -436,14 +440,14 @@ class Perturbation:
 
 
 def build_waves(
-    cfg: dict[str, Any], field: InterpolatedBoozerField
+    cfg: "BenchmarkConfig", field: InterpolatedBoozerField
 ) -> ShearAlfvenWavesSuperposition | None:
     """The config's waves on the interpolated equilibrium, or None.
 
     The caller must keep ``field`` alive as long as the waves: they return
     it (with its field type) only while its Python object exists.
     """
-    perturbation = Perturbation.from_config(cfg)
+    perturbation = cfg.perturbation
     if perturbation is None:
         return None
     return ShearAlfvenWavesSuperposition.from_ae3d(
@@ -751,7 +755,7 @@ def n_lost(res_tys: list[np.ndarray], tmax: float) -> int:
     return int(np.sum(lost_mask(np.array([ty[-1, 0] for ty in res_tys]), tmax)))
 
 
-def save_options(cfg: dict[str, Any]) -> dict[str, Any]:
+def save_options(cfg: "BenchmarkConfig") -> dict[str, Any]:
     """The tracers' trajectory-saving arguments.
 
     A trajectories benchmark's tracing section sets dt_save_s: the tracers
@@ -759,10 +763,10 @@ def save_options(cfg: dict[str, Any]) -> dict[str, Any]:
     trajectory examples do, and the legs time that. Otherwise they keep
     only each trace's start and end.
     """
-    dt_save = cfg["tracing"].get("dt_save_s")
+    dt_save = cfg.tracing.dt_save_s
     if dt_save is None:
         return {"forget_exact_path": True}
-    return {"forget_exact_path": False, "dt_save": float(dt_save)}
+    return {"forget_exact_path": False, "dt_save": dt_save}
 
 
 # (points, vpar, tmax) -> per-particle trajectories, column 0 time [s]
@@ -859,7 +863,7 @@ def timed_fields(timings: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def trace_workloads(
-    cfg: dict[str, Any],
+    cfg: "BenchmarkConfig",
     trace: Callable[[np.ndarray, np.ndarray, float], Any],
     sample: Sampler,
     backend: str,
@@ -879,10 +883,10 @@ def trace_workloads(
         The scaling ensembles' entries and the validation ensemble's, each
         with ``nparticles``, ``tmax_s`` and its timing fields.
     """
-    tmax = float(cfg["tracing"]["tmax_s"])
-    val = cfg["validation"]
-    workloads = [(int(n), tmax) for n in cfg["scaling_nparticles"]]
-    workloads.append((int(val["nparticles"]), float(val["tmax_s"])))
+    tmax = cfg.tracing.tmax_s
+    val = cfg.ensemble()
+    workloads = [(n, tmax) for n in cfg.scaling_nparticles]
+    workloads.append((val.nparticles, val.tmax_s))
     ensembles = [sample(n) for n, _ in workloads]
     last = len(workloads) - 1
     labels = [f"n={n}" for n, _ in workloads[:last]]
@@ -907,7 +911,7 @@ def trace_workloads(
 
 
 def run_loss_workloads(
-    cfg: dict[str, Any],
+    cfg: "BenchmarkConfig",
     trace: LossTracer,
     sample: Sampler,
     backend: str,
@@ -923,8 +927,8 @@ def run_loss_workloads(
 
     Parameters
     ----------
-    cfg : dict[str, Any]
-        Parsed benchmark config.
+    cfg : BenchmarkConfig
+        The benchmark's config.
     trace : LossTracer
         The leg's tracer.
     sample : Sampler
@@ -956,7 +960,7 @@ def run_loss_workloads(
         if not validation:
             return fields
         times, loss_frac = compute_loss_fraction(
-            res_tys, tmin=float(cfg["validation"]["tmin_s"]), tmax=tmax
+            res_tys, tmin=cfg.ensemble().tmin_s, tmax=tmax
         )
         fields.update(loss_times_s=times.tolist(), loss_fraction=loss_frac.tolist())
         if not save_options(cfg)["forget_exact_path"]:  # trajectories were saved

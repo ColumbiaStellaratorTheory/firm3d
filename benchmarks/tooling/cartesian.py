@@ -10,12 +10,15 @@ the Metal Cartesian kernel, both in the same interpolated field.
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from tooling import kinds
 from tooling.common import input_path
+
+if TYPE_CHECKING:  # tooling.config parses the coils section with this module
+    from tooling.config import BenchmarkConfig
 
 # the coils section's keys, as the kind registry checks them
 COIL_KEYS = kinds.COIL_KEYS
@@ -59,7 +62,7 @@ class Coils:
         )
 
 
-def build_field(cfg: dict[str, Any]) -> tuple[Any, Any, Any]:
+def build_field(cfg: "BenchmarkConfig") -> tuple[Any, Any, Any]:
     """The interpolated coil field, the boundary classifier, and the launch surface.
 
     As upstream's example builds them: the coils made stellarator symmetric
@@ -82,9 +85,9 @@ def build_field(cfg: dict[str, Any]) -> tuple[Any, Any, Any]:
     )
     from simsopt.geo import SurfaceRZFourier
 
-    coils = Coils.from_config(cfg)
-    degree = int(cfg["interpolation"]["degree"])
-    res = int(cfg["interpolation"]["resolution"])
+    coils = cfg.coil_set()
+    degree = cfg.interpolation.degree
+    res = cfg.resolution()
     surf = SurfaceRZFourier.from_wout(input_path(coils.wout_file))
     loaded = load_coils_from_makegrid_file(
         input_path(coils.coils_file),

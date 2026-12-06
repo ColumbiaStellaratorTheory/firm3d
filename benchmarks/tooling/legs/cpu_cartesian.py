@@ -46,23 +46,23 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = config.load(config_path).raw  # a misspelt key fails here
-    species = bc.particle(cfg)
-    tol = bc.tracing_tol(cfg, "cpu")
-    seed = int(cfg["seed"])
+    cfg = config.load(config_path)  # a misspelt key fails here
+    species = cfg.particle
+    tol = cfg.tracing.tol("cpu")
+    seed = cfg.seed
     save = bc.save_options(cfg)
-    coils = cart.Coils.from_config(cfg)
+    coils = cfg.coil_set()
 
     results: dict = {
         "backend": "cpu",
         "ranks": comm_world.size if comm_world is not None else 1,
-        "resolution": int(cfg["interpolation"]["resolution"]),
+        "resolution": cfg.resolution(),
         "tol": tol,
     }
     t0 = time.time()
     coil_field, classifier, launch = cart.build_field(cfg)
     field = cartesian_collision_field(
-        coil_field, int(cfg["interpolation"]["degree"]), launch.nfp, True
+        coil_field, cfg.interpolation.degree, launch.nfp, True
     )
     stop = classifier_stopping_criterion(
         classifier, coils.classifier_h, coils.classifier_p

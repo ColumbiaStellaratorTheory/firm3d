@@ -36,15 +36,15 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = config.load(config_path).raw  # a misspelt key fails here
-    species = bc.particle(cfg)
-    tol = bc.tracing_tol(cfg, "metal")
-    seed = int(cfg["seed"])
+    cfg = config.load(config_path)  # a misspelt key fails here
+    species = cfg.particle
+    tol = cfg.tracing.tol("metal")
+    seed = cfg.seed
     save = bc.save_options(cfg)
 
     results: dict = {
         "backend": "metal",
-        "resolution": int(cfg["interpolation"]["resolution"]),
+        "resolution": cfg.resolution(),
         "tol": tol,
     }
     t0 = time.time()

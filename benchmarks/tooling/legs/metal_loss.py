@@ -62,7 +62,7 @@ Tracer = Callable[[np.ndarray, np.ndarray, float], list[np.ndarray]]
 
 
 def make_tracer(
-    cfg: dict,
+    cfg: config.BenchmarkConfig,
     bri: BoozerRadialInterpolant,
     field: InterpolatedBoozerField,
     species: bc.Particle,
@@ -75,7 +75,7 @@ def make_tracer(
     particle's magnetic moment at its start, as upstream's SAW examples do;
     otherwise the table comes from the config's gpu_table_from.
     """
-    res = int(cfg["interpolation"]["resolution"])
+    res = cfg.resolution()
     waves = bc.build_waves(cfg, field)
     if waves is None:
         source = bc.gpu_table_source(cfg, bri, field)
@@ -114,11 +114,11 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = config.load(config_path).raw  # a misspelt key fails here
-    species = bc.particle(cfg)
-    res = int(cfg["interpolation"]["resolution"])
-    tol = bc.tracing_tol(cfg, "metal")
-    seed = int(cfg["seed"])
+    cfg = config.load(config_path)  # a misspelt key fails here
+    species = cfg.particle
+    res = cfg.resolution()
+    tol = cfg.tracing.tol("metal")
+    seed = cfg.seed
 
     results: dict = {"backend": "metal", "resolution": res, "tol": tol}
 

@@ -11,16 +11,15 @@ from unittest import mock
 import numpy as np
 
 from tooling import common as bc
+from tooling import config
 from tooling import conservation as cc
 from firm3d.field.boozermagneticfield import BoozerAnalytic, BoozerSplineField
 from firm3d.trajectory_helpers import compute_peta
 
-# the helicity of analytic_field, and the species the benchmark traces
-CFG = {
-    "helicity": {"m": 1, "n": 4},
-    "particle": bc.load_config(bc.config_path("conservation-qh"))["particle"],
-}
-SPECIES = bc.particle(CFG)
+# the benchmark's config, with the helicity of analytic_field
+SUITE_CFG = bc.load_config(bc.config_path("conservation-qh"))
+CFG = config.parse({**SUITE_CFG, "helicity": {"m": 1, "n": 4}})
+SPECIES = CFG.particle  # the species the benchmark traces
 
 
 def field_with_psi0(psi0: float | None) -> BoozerSplineField:
@@ -98,7 +97,14 @@ class TestPetaDrift(unittest.TestCase):
 class TestTimeCells(unittest.TestCase):
     """A resolution's cells, timed in rounds over the tolerances."""
 
-    CFG = {**CFG, "tolerances": [1e-6, 1e-8], "nparticles": 2}
+    CFG = config.parse(
+        {
+            **SUITE_CFG,
+            "helicity": {"m": 1, "n": 4},
+            "tolerances": [1e-6, 1e-8],
+            "nparticles": 2,
+        }
+    )
     CELL = {"resolution": 16, "field_build_s": 1.0}
 
     def time_cells(self, backend: str, verbose: bool) -> tuple[list, np.ndarray]:

@@ -22,6 +22,7 @@ import firm3dpp
 from ruamel.yaml import YAML
 
 from tooling import common as bc
+from tooling import config
 from tooling.legs import metal_loss
 
 REFERENCE = YAML(typ="safe").load(
@@ -63,15 +64,16 @@ class TestMetalLossesMatchCUDA(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.cfg = bc.load_config(bc.config_path(REFERENCE["benchmark"]))
+        typed = config.load(bc.config_path(REFERENCE["benchmark"]))
+        cls.cfg = typed.raw
         cls.n = int(REFERENCE["metal"]["nparticles"])
-        species = bc.particle(cls.cfg)
-        tmax = float(cls.cfg["tracing"]["tmax_s"])
-        bri, field = bc.build_field(cls.cfg)
+        species = typed.particle
+        tmax = typed.tracing.tmax_s
+        bri, field = bc.build_field(typed)
         tracer = metal_loss.make_tracer(
-            cls.cfg, bri, field, species, bc.tracing_tol(cls.cfg, "metal")
+            typed, bri, field, species, typed.tracing.tol("metal")
         )
-        points, vpar = bc.sample_ensemble(field, cls.n, cls.cfg, species.velocity)
+        points, vpar = bc.sample_ensemble(field, cls.n, typed, species.velocity)
         res_tys = tracer(points, vpar, tmax)
         bc.snap_survivor_times_inplace(res_tys, tmax)
         cls.lost_fraction = bc.n_lost(res_tys, tmax) / cls.n

@@ -37,16 +37,16 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = config.load(config_path).raw  # a misspelt key fails here
-    species = bc.particle(cfg)
-    tol = bc.tracing_tol(cfg, "cpu")
-    rng_seed = int(cfg["tracing"]["rng_seed"])
-    backgrounds = bc.Backgrounds.from_config(cfg).thermal_backgrounds()
+    cfg = config.load(config_path)  # a misspelt key fails here
+    species = cfg.particle
+    tol = cfg.tracing.tol("cpu")
+    rng_seed = cfg.tracing.collision_seed()
+    backgrounds = cfg.thermal_plasma().thermal_backgrounds()
 
     results: dict = {
         "backend": "cpu",
         "ranks": comm_world.size if comm_world is not None else 1,
-        "resolution": int(cfg["interpolation"]["resolution"]),
+        "resolution": cfg.resolution(),
         "tol": tol,
     }
     t0 = time.time()

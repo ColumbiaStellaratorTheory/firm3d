@@ -9,6 +9,7 @@ from typing import cast
 import numpy as np
 
 from tooling import common as bc
+from tooling import config
 from tests.benchmarks import BENCH_DIR
 
 TMAX = 1e-2
@@ -102,6 +103,24 @@ WORKLOAD = {
     "validation": {"nparticles": 100, "tmax_s": 1e-3, "tmin_s": 1e-6},
     "interpolation": {"degree": 3, "resolution": 16},
 }
+
+
+# the keys a loss config needs beyond WORKLOAD's
+LOSS = {
+    "description": "a stand-in loss benchmark",
+    "boozmn_file": "examples/inputs/boozmn_aten_rescaled_low_res.nc",
+    "particle": {"mass_kg": 2.0, "charge_C": 3.0, "energy_J": 4.0},
+    "seed": 1,
+    "scaling_nparticles": [10],
+}
+
+
+def loss_config(cfg: dict) -> config.BenchmarkConfig:
+    """cfg completed with LOSS's keys into a typed config: of the
+    trajectories kind if it saves trajectories (tracing.dt_save_s), else of
+    the loss kind."""
+    kind = "trajectories" if "dt_save_s" in cfg["tracing"] else "loss"
+    return config.parse({**LOSS, "kind": kind, **cfg})
 
 
 def with_tol(tol: object) -> dict:
@@ -287,17 +306,18 @@ class TestGlobalSeedSampling(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cfg = {
-            "boozmn_file": str(
-                BENCH_DIR.parent / "examples/inputs/boozmn_aten_rescaled_low_res.nc"
-            ),
-            "interpolation": {"resolution": 5, "degree": 3},
-        }
-        cls.bri, cls.field = bc.build_field(cfg)
-        cls.cfg = {
-            "seed": 1800,
-            "sampling": {"scheme": "global_seed", "population": 50},
-        }
+        cls.cfg = loss_config(
+            {
+                **WORKLOAD,
+                "boozmn_file": str(
+                    BENCH_DIR.parent / "examples/inputs/boozmn_aten_rescaled_low_res.nc"
+                ),
+                "interpolation": {"resolution": 5, "degree": 3},
+                "seed": 1800,
+                "sampling": {"scheme": "global_seed", "population": 50},
+            }
+        )
+        cls.bri, cls.field = bc.build_field(cls.cfg)
 
     def test_ensemble_is_the_population_prefix(self) -> None:
         points, vpar = bc.sample_ensemble(self.field, 20, self.cfg, 1e7)
@@ -370,7 +390,7 @@ class TestRunLossWorkloads(unittest.TestCase):
         results: dict = {}
         with contextlib.redirect_stdout(io.StringIO()):
             final = bc.run_loss_workloads(
-                self.CFG, self.trace, self.sample, "cpu", results, True
+                loss_config(self.CFG), self.trace, self.sample, "cpu", results, True
             )
         self.assertEqual([r["nparticles"] for r in results["scaling"]], [4, 8])
         self.assertEqual([r["n_lost"] for r in results["scaling"]], [1, 1])
@@ -428,7 +448,7 @@ class TestTimingRepeats(unittest.TestCase):
         results: dict = {}
         with contextlib.redirect_stdout(io.StringIO()):
             bc.run_loss_workloads(
-                TestRunLossWorkloads.CFG,
+                loss_config(TestRunLossWorkloads.CFG),
                 trace,
                 TestRunLossWorkloads.sample,
                 "metal",
@@ -450,7 +470,7 @@ class TestTimingRepeats(unittest.TestCase):
             results: dict = {}
             with contextlib.redirect_stdout(io.StringIO()):
                 bc.run_loss_workloads(
-                    cfg,
+                    loss_config(cfg),
                     TestRunLossWorkloads.trace,
                     TestRunLossWorkloads.sample,
                     backend,
@@ -467,13 +487,16 @@ class TestTimingRepeats(unittest.TestCase):
 
 class TestTrajectorySaving(unittest.TestCase):
     def test_only_a_save_interval_saves_trajectories(self) -> None:
-        self.assertEqual(bc.save_options(WORKLOAD), {"forget_exact_path": True})
+        self.assertEqual(
+            bc.save_options(loss_config(WORKLOAD)), {"forget_exact_path": True}
+        )
         saving = {
             **WORKLOAD,
             "tracing": {"tmax_s": 1e-3, "tol": 1e-8, "dt_save_s": 1e-6},
         }
         self.assertEqual(
-            bc.save_options(saving), {"forget_exact_path": False, "dt_save": 1e-6}
+            bc.save_options(loss_config(saving)),
+            {"forget_exact_path": False, "dt_save": 1e-6},
         )
 
     def test_saved_rows_are_counted_only_when_saving(self) -> None:
@@ -481,7 +504,7 @@ class TestTrajectorySaving(unittest.TestCase):
             results: dict = {}
             with contextlib.redirect_stdout(io.StringIO()):
                 bc.run_loss_workloads(
-                    cfg,
+                    loss_config(cfg),
                     TestRunLossWorkloads.trace,
                     TestRunLossWorkloads.sample,
                     "cpu",

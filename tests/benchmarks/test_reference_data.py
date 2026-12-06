@@ -10,19 +10,19 @@ population), a few seconds per benchmark.
 """
 
 import unittest
-from typing import Any
 
 import numpy as np
 
 from tooling import cartesian as cart
 from tooling import common as bc
+from tooling import config
 from tooling.analysis import reference_runs as refs
 from firm3d.field.coordinates import boozer_to_cylindrical
 
 
-def benchmark_config(benchmark: str) -> dict[str, Any]:
+def benchmark_config(benchmark: str) -> config.BenchmarkConfig:
     """A benchmark's config (its input paths resolve from the repository root)."""
-    return bc.load_config(bc.config_path(benchmark))
+    return config.load(bc.config_path(benchmark))
 
 
 class TestBenchmarksSampleTheReferenceParticles(unittest.TestCase):
@@ -31,13 +31,13 @@ class TestBenchmarksSampleTheReferenceParticles(unittest.TestCase):
         for ref in refs.load_references():
             for benchmark in ref.particle_data:
                 cfg = benchmark_config(benchmark)
-                n = int(cfg["validation"]["nparticles"])
+                n = cfg.ensemble().nparticles
                 data = refs.load_traces(ref, benchmark, n)
                 if data is None:
                     continue
                 with self.subTest(reference=ref.name, benchmark=benchmark):
                     _, field = bc.build_field(cfg)
-                    velocity = bc.particle(cfg).velocity
+                    velocity = cfg.particle.velocity
                     points, vpar = bc.sample_ensemble(field, n, cfg, velocity)
                     if data.coordinates == "cartesian":
                         # births in Boozer coordinates, mapped as the example

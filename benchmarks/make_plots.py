@@ -548,7 +548,7 @@ def reference_final_states(
         return data.collisional_final_states()
     from tooling import cartesian as cart  # simsopt and scipy, Cartesian only
 
-    bri, bfield = bc.build_field(cfg.raw)
+    bri, bfield = bc.build_field(cfg)
     return data.collisional_final_states(cart.flux_label(bfield, bri.nfp))
 
 

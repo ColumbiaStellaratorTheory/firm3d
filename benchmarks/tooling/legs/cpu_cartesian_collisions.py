@@ -51,17 +51,17 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = config.load(config_path).raw  # a misspelt key fails here
-    species = bc.particle(cfg)
-    tol = bc.tracing_tol(cfg, "cpu")
-    rng_seed = int(cfg["tracing"]["rng_seed"])
-    backgrounds = bc.Backgrounds.from_config(cfg).thermal_backgrounds()
-    coils = cart.Coils.from_config(cfg)
+    cfg = config.load(config_path)  # a misspelt key fails here
+    species = cfg.particle
+    tol = cfg.tracing.tol("cpu")
+    rng_seed = cfg.tracing.collision_seed()
+    backgrounds = cfg.thermal_plasma().thermal_backgrounds()
+    coils = cfg.coil_set()
 
     results: dict = {
         "backend": "cpu",
         "ranks": comm_world.size if comm_world is not None else 1,
-        "resolution": int(cfg["interpolation"]["resolution"]),
+        "resolution": cfg.resolution(),
         "tol": tol,
     }
     t0 = time.time()
@@ -69,7 +69,7 @@ def main(config_path: Path, out_path: Path) -> None:
     coil_field, classifier, launch = cart.build_field(cfg)
     label = cart.flux_label(bfield, bri.nfp)
     field = cartesian_collision_field(
-        coil_field, int(cfg["interpolation"]["degree"]), launch.nfp, True, label
+        coil_field, cfg.interpolation.degree, launch.nfp, True, label
     )
     stop = classifier_stopping_criterion(
         classifier, coils.classifier_h, coils.classifier_p

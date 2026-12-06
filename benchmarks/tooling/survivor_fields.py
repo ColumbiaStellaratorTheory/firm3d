@@ -101,7 +101,7 @@ def cartesian_fields(cfg: BenchmarkConfig, v0: float) -> tuple[np.ndarray, EndPo
     """
     from tooling import cartesian as cart  # simsopt: Cartesian kinds only
 
-    field, classifier, launch = cart.build_field(cfg.raw)
+    field, classifier, launch = cart.build_field(cfg)
     n = cfg.ensemble().nparticles
     xyz, vpar = cart.sample(launch, n, cfg.seed, v0)
     field.set_points(xyz)
@@ -124,11 +124,11 @@ def boozer_fields(
     The radial label is the flux label s of the final states. With waves
     the energy is not conserved, and the moments are None.
     """
-    _bri, field = bc.build_field(cfg.raw)  # the radial interpolant must stay alive
+    _bri, field = bc.build_field(cfg)  # the radial interpolant must stay alive
     mu = None
     if cfg.perturbation is None:
         n = cfg.ensemble().nparticles
-        points, vpar = bc.sample_ensemble(field, n, cfg.raw, v0)
+        points, vpar = bc.sample_ensemble(field, n, cfg, v0)
         mu = bc.magnetic_moments(field, points, vpar, v0)
 
     def at(final: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
