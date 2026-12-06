@@ -53,4 +53,6 @@ seed: 8 # the example's global seed
 execution: # how the legs run, not what they compute: left out of the run fingerprint
   # peak memory per CPU MPI rank [GB]: measured on an M4 (2026-12-03) at 45 bytes
   # per saved row (0.45 GB for 10,000 alphas x 1,001 rows) over a 0.3 GB base
+  # Full-size suite run (2026-12-05, 10 ranks): 1.07-1.08 GB peak footprint per
+  # rank, yet never less than 31% of memory free, as the ranks peak at different times
   cpu_rank_memory_gb: 1.0

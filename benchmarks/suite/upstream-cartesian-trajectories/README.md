@@ -26,7 +26,18 @@ traces the Metal leg at 1e-7 instead, the finest tolerance float32 honours.
 ## Results
 
 <!-- make_plots:summary -->
-*No runs of the current suite yet: see [Benchmark your Mac](../../README.md#benchmark-your-mac).*
+| Machine | Runs | CPU ranks | 500 × 0.1 ms: CPU / GPU | Speedup | 1,000 × 0.1 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 8 | 0.2 s / 0.5 s | 0.5× | 0.4 s / 0.5 s | 0.8× | 0 / 0 |
+
+Timings are each machine's medians over its runs of this benchmark (Runs), each of which
+times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing
+taken while other processes left its leg less than 90% of the cores it uses (the CPU
+leg's ranks, one for the GPU leg's host thread), or while the Mac was warm, is left out
+of a median when the machine has a timing without either; † marks a median of such
+timings alone, drawn hollow in the plots, where bars span a timing's repeats and runs.
+Repeats of the same CPU work on an M4 MacBook Pro in use varied by up to 20%
+(2026-12-03), so smaller differences between two timings are within the noise.
 <!-- /make_plots:summary -->
 
 ![Wall time vs ensemble size](plots/scaling.png)
@@ -45,7 +56,9 @@ saving included.*
 ## Physics agreement, marker by marker
 
 <!-- make_plots:physics -->
-*No runs of the current suite yet: see [Benchmark your Mac](../../README.md#benchmark-your-mac).*
+| Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
+| --- | --- | --- | --- |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | no marker lost in either trace | reference | reference |
 <!-- /make_plots:physics -->
 
 The comparisons are those described on the

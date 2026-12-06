@@ -1,0 +1,108 @@
+{
+  "backend": "cpu",
+  "ranks": 10,
+  "resolution": 15,
+  "tol": 1e-08,
+  "field_build_s": 6.525363922119141,
+  "scaling": [
+    {
+      "nparticles": 100,
+      "tmax_s": 0.01,
+      "n_lost": 0,
+      "wall_s": 6.98533296585083,
+      "repeats": [
+        {
+          "wall_s": 6.782536268234253,
+          "others_cores": 0.6484414497342839,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 6.98533296585083,
+          "others_cores": 0.5848934264306908,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 7.009915828704834,
+          "others_cores": 0.5827309583567526,
+          "thermal_state": "nominal"
+        }
+      ]
+    },
+    {
+      "nparticles": 500,
+      "tmax_s": 0.01,
+      "n_lost": 0,
+      "wall_s": 33.66121697425842,
+      "repeats": [
+        {
+          "wall_s": 33.66121697425842,
+          "others_cores": 0.6240983139473555,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 33.66109085083008,
+          "others_cores": 0.570234669637639,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 33.68115282058716,
+          "others_cores": 0.5853400790704548,
+          "thermal_state": "nominal"
+        }
+      ]
+    },
+    {
+      "nparticles": 1000,
+      "tmax_s": 0.01,
+      "n_lost": 0,
+      "wall_s": 67.24018001556396,
+      "repeats": [
+        {
+          "wall_s": 67.43903398513794,
+          "others_cores": 0.6690338565031363,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 66.89918303489685,
+          "others_cores": 0.5769329896119582,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 67.24018001556396,
+          "others_cores": 0.605057288415232,
+          "thermal_state": "nominal"
+        }
+      ]
+    },
+    {
+      "nparticles": 5000,
+      "tmax_s": 0.01,
+      "n_lost": 0,
+      "wall_s": 334.23733711242676,
+      "others_cores": 0.590962188989614,
+      "thermal_state": "nominal"
+    }
+  ],
+  "validation": {
+    "nparticles": 10000,
+    "tmax_s": 0.01,
+    "n_lost": 0,
+    "moments": {
+      "v": {
+        "mean": 0.964910012300472,
+        "std": 0.016367971019228992
+      },
+      "xi": {
+        "mean": -0.020148635359686085,
+        "std": 0.5763285814998768
+      },
+      "s": {
+        "mean": 0.2126775757128943,
+        "std": 0.16400221886388308
+      }
+    },
+    "wall_s": 667.1578531265259,
+    "others_cores": 0.5817658940354945,
+    "thermal_state": "nominal"
+  }
+}

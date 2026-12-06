@@ -42,4 +42,6 @@ execution: # how the legs run, not what they compute: left out of the run finger
   # 64^3): 2.0 GB resident (2.4 GB footprint) per rank on 2 and on 4 ranks, 1.85 GB on 2
   # ranks at 16^3 alone. At 10 ranks (smoke size) the leg took about 17 GB, which
   # exhausted a 16 GB Mac. 2.0 runs a 16 GB Mac on 5 ranks, which need 11 GB free to start.
+  # Full-size suite run (2026-12-05, 5 ranks): 2.26 GB peak footprint per rank, yet
+  # never less than 31% of memory free; kept at 2.0, as 2.5 would leave 4 ranks.
   cpu_rank_memory_gb: 2.0
