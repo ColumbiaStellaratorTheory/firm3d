@@ -21,6 +21,13 @@ speeds, so every ensemble draws the whole population and keeps its first n.
 They are upstream's own first n: start positions bitwise those of upstream's
 run, parallel speeds to the last bit.
 
+The CPU baseline is upstream firm3d's tracer as it stands: profiling
+found about 40–50% of a CPU rank's time in allocating temporary arrays
+inside its field evaluation
+([profiling report](../../../docs/metal/profiling-2026-12.md)). Against a
+CPU path without that overhead the speedup would be smaller: the SAW examples' 44–53× about 18–25×,
+an estimate not yet measured.
+
 ## Results
 
 <!-- make_plots:summary -->

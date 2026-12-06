@@ -84,6 +84,15 @@ removes that error, and its speedup compares like with like.
 times the CPU's large ensembles once, and single CPU timings varied by up
 to 20% between repeats, so a further run on that Mac firms it up.
 
+**The CPU baseline is upstream firm3d's tracer as it stands, not the
+fastest CPU code possible.** Profiling found about 40–50% of a CPU rank's
+time goes to allocating temporary arrays inside its field evaluation
+rather than to the physics, more in the shear-Alfvén-wave benchmarks
+([profiling report](../docs/metal/profiling-2026-12.md)). Against a CPU
+path without that overhead the largest speedups would be smaller, by an
+estimate not yet measured: the SAW examples' 44–53× about 18–25×, the
+Boozer vacuum example's 27× about 14–16×. Quote them with that caveat.
+
 ## Benchmarks
 
 | Benchmark | What it measures |

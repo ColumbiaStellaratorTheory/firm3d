@@ -17,6 +17,13 @@ of n alphas is the first n of upstream's 100,000: their start positions
 are bitwise those of upstream's run, and their parallel speeds agree to
 the last bit.
 
+The CPU baseline is upstream firm3d's tracer as it stands: profiling
+found about 40–50% of a CPU rank's time in allocating temporary arrays
+inside its field evaluation
+([profiling report](../../../docs/metal/profiling-2026-12.md)). Against a
+CPU path without that overhead the speedup would be smaller: this example's 27× about 14–16×,
+an estimate not yet measured.
+
 ## Results
 
 <!-- make_plots:summary -->
