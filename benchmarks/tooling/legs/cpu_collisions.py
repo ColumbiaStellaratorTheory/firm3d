@@ -21,6 +21,7 @@ from mpi4py import MPI  # noqa: F401  (must precede firm3d modules)
 
 from tooling import collisions as bcc
 from tooling import common as bc
+from tooling import config
 from firm3d.field.collisions import trace_particles_boozer_with_collisions
 from firm3d.field.tracing import MaxToroidalFluxStoppingCriterion
 from firm3d.util.mpi import comm_world, verbose
@@ -36,7 +37,7 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = bc.load_config(config_path)
+    cfg = config.load(config_path).raw  # a misspelt key fails here
     species = bc.particle(cfg)
     tol = bc.tracing_tol(cfg, "cpu")
     rng_seed = int(cfg["tracing"]["rng_seed"])

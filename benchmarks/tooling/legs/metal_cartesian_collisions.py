@@ -27,6 +27,7 @@ import numpy as np
 from tooling import cartesian as cart
 from tooling import collisions as bcc
 from tooling import common as bc
+from tooling import config
 from firm3d.catapult.field import CatapultCartesianField
 from firm3d.catapult.tracing import trace_particles_cartesian_with_collisions_gpu
 from firm3d.field.coordinates import boozer_to_cylindrical
@@ -42,7 +43,7 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = bc.load_config(config_path)
+    cfg = config.load(config_path).raw  # a misspelt key fails here
     species = bc.particle(cfg)
     tol = bc.tracing_tol(cfg, "metal")
     rng_seed = int(cfg["tracing"]["rng_seed"])
