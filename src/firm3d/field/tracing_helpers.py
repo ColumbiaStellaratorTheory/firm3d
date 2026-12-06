@@ -1,3 +1,5 @@
+from typing import Any
+
 import numpy as np
 
 __all__ = [
@@ -162,46 +164,25 @@ def initialize_position_profile(
 
     if seed is not None:
         np.random.seed(seed)
-    # Compute max value of Jacobian and p on a grid for normalization
     nfp = field.nfp
-    s_grid = np.linspace(0, 1, ns_max)
-    theta_grid = np.linspace(0, 2 * np.pi, ntheta_max, endpoint=False)
-    zeta_grid = np.linspace(0, 2 * np.pi / nfp, nzeta_max, endpoint=False)
-    [zeta_grid, theta_grid, s_grid] = np.meshgrid(zeta_grid, theta_grid, s_grid)
-    points = np.zeros((len(theta_grid.flatten()), 3))
-    points[:, 0] = s_grid.flatten()
-    points[:, 1] = theta_grid.flatten()
-    points[:, 2] = zeta_grid.flatten()
 
-    field.set_points(points)
-    G = field.G()
-    iota = field.iota()
-    I = field.I()
-    modB = field.modB()
-    J = (G + iota * I) / (modB**2)
-
-    # The Jacobian must be single-signed over the domain for rejection sampling
-    # to work correctly.  Some equilibria have J < 0 everywhere; flip the sign
-    # so the probability weight is always positive.
-    J_vals = J[:, 0]
-    if np.all(J_vals > 0):
-        sign = 1
-    elif np.all(J_vals < 0):
-        sign = -1
-    else:
-        raise ValueError(
-            "Jacobian J = (G + iota*I)/B^2 changes sign across the domain. "
-            "Cannot form a valid probability distribution for rejection sampling."
-        )
-
-    # Compute normalized profile values on the grid
-    profile_values = np.array([profile(s) for s in s_grid.flatten()])
-    prob_max = np.max(
-        J_vals * sign * profile_values
-    )  # Normalize by the maximum value of J * profile
-
-    # Sample on rank 0 only and broadcast the result.
+    # Sample on rank 0 only and broadcast the result. Only rank 0 needs the
+    # normalisation, so only it evaluates the field on the grid; an error
+    # there is raised on every rank, as when every rank evaluated it.
     root = comm.rank == 0 if comm is not None else True
+    outcome: Any = None  # (sign, prob_max), or the error, from rank 0
+    if root:
+        try:
+            outcome = _profile_normalization(
+                field, profile, ns_max, ntheta_max, nzeta_max
+            )
+        except Exception as e:  # raised below, on every rank
+            outcome = e
+    if comm is not None:
+        outcome = comm.bcast(outcome, root=0)
+    if isinstance(outcome, Exception):
+        raise outcome
+    sign, prob_max = outcome
 
     stz_init = None
     if root:
@@ -242,6 +223,72 @@ def initialize_position_profile(
         stz_init = comm.bcast(stz_init, root=0)
 
     return stz_init
+
+
+# Points per field evaluation on a normalisation grid. A BoozerSplineField
+# keeps the evaluation workspace of its largest call for good (ndsplines
+# sizes it per point), so the default 100^3 grid in one call held ~1.6 GB
+# per process for the rest of the run; in chunks of 10^4 it holds ~60 MB,
+# and every point's value is bitwise the same.
+_GRID_CHUNK = 10_000
+
+
+def _jacobian(field, points):
+    r"""
+    The Boozer Jacobian :math:`J = (G + \iota I)/B^2` at ``points``
+    (shape (n, 3)), evaluated _GRID_CHUNK points at a time. Returns shape (n,).
+    """
+    J = np.empty(len(points))
+    for first in range(0, len(points), _GRID_CHUNK):
+        chunk = slice(first, first + _GRID_CHUNK)
+        field.set_points(np.ascontiguousarray(points[chunk]))
+        G = field.G()
+        iota = field.iota()
+        I = field.I()
+        modB = field.modB()
+        J[chunk] = ((G + iota * I) / (modB**2))[:, 0]
+    return J
+
+
+def _profile_normalization(field, profile, ns_max, ntheta_max, nzeta_max):
+    r"""
+    The sign of the Jacobian and the maximum of :math:`|J| p(s)` on an
+    (ns_max, ntheta_max, nzeta_max) grid, which normalise the rejection
+    sampling of :func:`initialize_position_profile`.
+
+    Raises:
+        ValueError: if the Jacobian changes sign on the grid.
+    """
+    nfp = field.nfp
+    s_grid = np.linspace(0, 1, ns_max)
+    theta_grid = np.linspace(0, 2 * np.pi, ntheta_max, endpoint=False)
+    zeta_grid = np.linspace(0, 2 * np.pi / nfp, nzeta_max, endpoint=False)
+    [zeta_grid, theta_grid, s_grid] = np.meshgrid(zeta_grid, theta_grid, s_grid)
+    points = np.zeros((len(theta_grid.flatten()), 3))
+    points[:, 0] = s_grid.flatten()
+    points[:, 1] = theta_grid.flatten()
+    points[:, 2] = zeta_grid.flatten()
+    J_vals = _jacobian(field, points)
+
+    # The Jacobian must be single-signed over the domain for rejection sampling
+    # to work correctly.  Some equilibria have J < 0 everywhere; flip the sign
+    # so the probability weight is always positive.
+    if np.all(J_vals > 0):
+        sign = 1
+    elif np.all(J_vals < 0):
+        sign = -1
+    else:
+        raise ValueError(
+            "Jacobian J = (G + iota*I)/B^2 changes sign across the domain. "
+            "Cannot form a valid probability distribution for rejection sampling."
+        )
+
+    # Compute normalized profile values on the grid
+    profile_values = np.array([profile(s) for s in s_grid.flatten()])
+    prob_max = np.max(
+        J_vals * sign * profile_values
+    )  # Normalize by the maximum value of J * profile
+    return sign, prob_max
 
 
 def initialize_position_uniform_vol(
