@@ -7,9 +7,11 @@ mpirun -n 2 python -m pytest tests/field/test_tracing_helpers.py
 """
 
 import unittest
+from unittest import mock
 
 import numpy as np
 
+from firm3d.field import tracing_helpers
 from firm3d.field.boozermagneticfield import BoozerAnalytic
 from firm3d.field.tracing_helpers import (
     initialize_position_profile,
@@ -88,6 +90,79 @@ class TracingHelpersTests(unittest.TestCase):
                 self.assertEqual(len(np.unique(points, axis=0)), NPARTICLES)
                 for other in comm.allgather(points):
                     np.testing.assert_array_equal(points, other)
+
+
+class SpyField(BoozerAnalytic):
+    """FIELD's analytic field, recording how many points each evaluation set."""
+
+    def __init__(self):
+        super().__init__(etabar=1.2, B0=1.0, N=0, G0=1.1, psi0=1.0, iota0=0.4)
+        self.set_sizes = []
+
+    def set_points(self, points):
+        self.set_sizes.append(len(points))
+        return super().set_points(points)
+
+
+def jacobian_at_once(field, points):
+    """(G + iota I)/B^2 in a single evaluation, the reference for the chunks."""
+    field.set_points(points)
+    return ((field.G() + field.iota() * field.I()) / field.modB() ** 2)[:, 0]
+
+
+class NormalizationGridTests(unittest.TestCase):
+    """
+    The 100^3 normalisation grid evaluated in one call pinned ~1.6 GB of a
+    BoozerSplineField's workspace in every rank, so it is evaluated on rank
+    0 alone, in chunks, which must not change a value or the sample.
+    """
+
+    def test_chunked_jacobian_is_bitwise_the_one_call_jacobian(self):
+        points = np.random.default_rng(0).uniform(0.1, 1.0, (23, 3))
+        with mock.patch.object(tracing_helpers, "_GRID_CHUNK", 5):
+            chunked = tracing_helpers._jacobian(FIELD, points)
+        np.testing.assert_array_equal(chunked, jacobian_at_once(FIELD, points))
+
+    def test_sample_does_not_depend_on_the_chunk(self):
+        with mock.patch.object(tracing_helpers, "_GRID_CHUNK", 7):
+            chunked = sample_profile(0)
+        np.testing.assert_array_equal(chunked, sample_profile(0))
+
+    def test_only_rank_0_evaluates_the_grid_and_in_chunks(self):
+        field = SpyField()
+        with mock.patch.object(tracing_helpers, "_GRID_CHUNK", 7):
+            initialize_position_profile(
+                field,
+                NPARTICLES,
+                lambda s: 1.0,
+                ns_max=5,
+                ntheta_max=5,
+                nzeta_max=5,
+                comm=comm,
+                seed=0,
+            )
+        if comm is not None and comm.rank != 0:
+            self.assertEqual(field.set_sizes, [])
+        else:
+            # 125 grid points in chunks of 7, then one point per proposal
+            self.assertEqual(field.set_sizes[:18], [7] * 17 + [6])
+            self.assertEqual(set(field.set_sizes[18:]), {1})
+
+    def test_a_failure_on_rank_0_is_raised_on_every_rank(self):
+        def bad_profile(s):
+            raise ZeroDivisionError("profile")
+
+        with self.assertRaises(ZeroDivisionError):
+            initialize_position_profile(
+                FIELD,
+                NPARTICLES,
+                bad_profile,
+                ns_max=5,
+                ntheta_max=5,
+                nzeta_max=5,
+                comm=comm,
+                seed=0,
+            )
 
 
 if __name__ == "__main__":
