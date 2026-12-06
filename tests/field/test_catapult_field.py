@@ -1,4 +1,6 @@
+import functools
 import mmap
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -15,6 +17,7 @@ from firm3d.catapult.tracing import (
 from firm3d.catapult.utils import boozer_interpolant, boozer_saw_interpolant
 from firm3d.field.boozermagneticfield import (
     BoozerRadialInterpolant,
+    BoozerSplineField,
     InterpolatedBoozerField,
     ShearAlfvenWavesSuperposition,
 )
@@ -28,6 +31,13 @@ filename_mhd = str(TEST_DIR / "boozmn_n3are_R7.75B5.7.nc")
 filename_ae = str(EXAMPLES_DIR / "tracing_with_AE" / "ae.npy")
 
 RESOLUTION = (2, 3, 4)
+
+
+@functools.cache
+def finite_beta_field():
+    """A finite-beta radial interpolant, built once for the tests that only
+    tabulate it: building it takes about 17 s."""
+    return BoozerRadialInterpolant(filename_mhd, 3)
 
 
 def get_saw(field):
@@ -179,6 +189,33 @@ class TestCatapultPerturbedBoozerField(unittest.TestCase):
         self.assertEqual(cfield.saw_phihats.shape[1], len(self.saw))
         self.assertEqual(cfield.saw_omega, self.saw.get_wave(0).omega)
 
+    def test_columns(self):
+        # the columns modB to iota, laid out as in the equilibrium table of
+        # the same field, then diotads
+        field = finite_beta_field()
+        saw = boozer_saw_interpolant(field, field.nfp, *RESOLUTION)
+        equilibrium = boozer_interpolant(field, field.nfp, *RESOLUTION)
+        self.assertEqual(saw[3].shape, (int(np.prod(RESOLUTION)), 10, 64))
+        np.testing.assert_array_equal(saw[3][:, :9], equilibrium[3][:, :9])
+        self.assertEqual(saw[4], equilibrium[4])
+        # the first grid point is the first place of the first window
+        field.set_points(np.zeros((1, 3)))
+        self.assertEqual(saw[3][0, 9, 0], field.diotads()[0, 0])
+
+    def test_blocks(self):
+        # evaluated a block of grid points at a time, as the equilibrium
+        # table is; a field that evaluates each point alone gives the same
+        # table in any blocks
+        field = InterpolatedBoozerField(
+            self.field, 3, ns_interp=8, ntheta_interp=8, nzeta_interp=8
+        )
+        whole = boozer_saw_interpolant(field, field.nfp, *RESOLUTION)
+        with patch.object(utils, "_TABLE_BLOCK_POINTS", 100):
+            blocks = boozer_saw_interpolant(field, field.nfp, *RESOLUTION)
+        self.assertEqual(blocks[:3], whole[:3])
+        np.testing.assert_array_equal(blocks[3], whole[3])
+        self.assertEqual(blocks[4], whole[4])
+
     def test_rejects(self):
         # an equilibrium belongs to CatapultBoozerField
         with self.assertRaises(TypeError):
@@ -258,6 +295,142 @@ class TestCatapultPerturbedBoozerField(unittest.TestCase):
             trace_particles_boozer_perturbed_gpu(
                 perturbed, stz, vpar, mus, forget_exact_path=False
             )
+
+
+def threads(n):
+    """Patches that let the tables evaluate their blocks in n threads, on a
+    machine of any size, in blocks of 100 grid points: the RESOLUTION grid
+    has 1820 of them, so 19 blocks."""
+    return (
+        patch.object(utils, "_TABLE_BLOCK_POINTS", 100),
+        patch.object(utils, "_TABLE_MAX_THREADS", n),
+        patch.object(utils.os, "cpu_count", return_value=n),
+    )
+
+
+class TestTableThreads(unittest.TestCase):
+    """
+    The blocks of a table are evaluated in threads, each on its own copy of
+    the field, and give the table they give evaluated one after another.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fields = {
+            "radial vacuum": BoozerRadialInterpolant(
+                filename_vac, 3, enforce_vacuum=True
+            ),
+            "radial finite beta": finite_beta_field(),
+            "spline": BoozerSplineField(filename_vac, ntheta=12, nzeta=12),
+        }
+
+    def build(self, build_table, field, nthreads):
+        """build_table(field) in nthreads threads, and how many copies of the
+        field evaluated it."""
+        block_points, max_threads, cpus = threads(nthreads)
+        copy = type(field)._evaluation_copy
+        with (
+            block_points,
+            max_threads,
+            cpus,
+            patch.object(
+                type(field), "_evaluation_copy", autospec=True, side_effect=copy
+            ) as copies,
+        ):
+            return build_table(field), copies.call_count
+
+    def assert_same_table(self, build_table):
+        for name, field in self.fields.items():
+            with self.subTest(name):
+                serial, ncopies = self.build(build_table, field, 1)
+                self.assertEqual(ncopies, 0)
+                threaded, ncopies = self.build(build_table, field, 4)
+                self.assertEqual(ncopies, 3)
+                self.assertEqual(threaded[:3], serial[:3])
+                np.testing.assert_array_equal(threaded[3], serial[3])
+                self.assertEqual(threaded[4], serial[4])
+
+    def test_equilibrium_table(self):
+        self.assert_same_table(
+            lambda field: boozer_interpolant(
+                field, field.nfp, *RESOLUTION, vacuum=field.field_type == "vac"
+            )
+        )
+
+    def test_saw_table(self):
+        self.assert_same_table(
+            lambda field: boozer_saw_interpolant(field, field.nfp, *RESOLUTION)
+        )
+
+    def test_evaluation_copy(self):
+        # a copy evaluates as the field does, sharing its data but not its
+        # points or evaluation workspaces
+        stz = np.array([[0.5, 0.1, 0.2], [0.3, 2.0, 1.0], [0.9, 4.0, 0.5]])
+
+        def quantities(field):
+            return np.hstack((field.modB(), field.modB_derivs(), field.G()))
+
+        for name, field in self.fields.items():
+            with self.subTest(name):
+                field.set_points(stz)
+                expected = quantities(field)
+                copy = field._evaluation_copy()
+                self.assertIs(type(copy), type(field))
+                copy.set_points(np.array([[0.2, 1.0, 1.0]]))
+                np.testing.assert_array_equal(quantities(field), expected)
+                copy.set_points(stz)
+                np.testing.assert_array_equal(quantities(copy), expected)
+        # the radial interpolant's summation buffers, which the field made
+        # above, are made again by the copy
+        radial = self.fields["radial vacuum"]
+        self.assertIn("_compute_buffers", vars(radial))
+        self.assertNotIn("_compute_buffers", vars(radial._evaluation_copy()))
+        # each spline has its own workspace, on the same coefficients
+        spline = self.fields["spline"]
+        copy = spline._evaluation_copy()
+        self.assertIsNot(copy.modB_spline, spline.modB_spline)
+        self.assertTrue(
+            np.shares_memory(
+                copy.modB_spline.coefficients, spline.modB_spline.coefficients
+            )
+        )
+
+    def test_serial_fallback(self):
+        # fields that cannot be copied for a thread, or whose evaluation is
+        # collective, and single blocks are evaluated in the calling thread
+        radial = self.fields["radial vacuum"]
+        interpolated = InterpolatedBoozerField(
+            radial, 3, ns_interp=4, ntheta_interp=4, nzeta_interp=4
+        )
+        for name, field, nblocks, comm in (
+            ("interpolated", interpolated, 5, None),
+            ("communicator", radial, 5, object()),
+            ("one block", radial, 1, None),
+        ):
+            with self.subTest(name):
+                block_points, max_threads, cpus = threads(4)
+                with (
+                    block_points,
+                    max_threads,
+                    cpus,
+                    patch.object(radial, "comm", comm),
+                ):
+                    seen = self.blocks_seen(field, nblocks)
+                self.assertEqual(
+                    seen,
+                    [(field, b, threading.get_ident()) for b in range(nblocks)],
+                )
+
+    @staticmethod
+    def blocks_seen(field, nblocks):
+        """The (field, block, thread) of each call _for_each_block makes."""
+        seen = []
+
+        def evaluate(block_field, block):
+            seen.append((block_field, block, threading.get_ident()))
+
+        utils._for_each_block(field, nblocks, evaluate)
+        return seen
 
 
 if __name__ == "__main__":

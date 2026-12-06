@@ -1,14 +1,39 @@
 __all__ = []
 
 
+import os
+import queue
+from concurrent.futures import ThreadPoolExecutor
+
 import firm3dpp
 import numpy as np
+
+from firm3d.field.boozermagneticfield import (
+    BoozerRadialInterpolant,
+    BoozerSplineField,
+)
 
 __all__ = ["boozer_interpolant", "cartesian_interpolant"]
 
 # grid points boozer_interpolant evaluates the field at in one go: every grid
 # of up to 16^3 cells ((3 * 16 + 1)^3 points) in a single block
 _TABLE_BLOCK_POINTS = 2**17
+
+# the most threads that evaluate a table's blocks at once; each holds one
+# block's workspace, about 0.2 GB for a BoozerSplineField
+_TABLE_MAX_THREADS = 8
+
+# The field types whose blocks are evaluated in threads, each thread on its
+# own copy of the field (_evaluation_copy), which shares the field's data.
+# Their evaluation is mostly numpy and ndsplines work that runs without the
+# GIL. Threads rather than processes: the Metal backend runs in this
+# process, which macOS cannot safely fork once Metal is initialised, and the
+# fields do not pickle, so spawned processes would each rebuild the field
+# (8 s for the conservation benchmark's spline field) and hold a copy of it.
+# Other fields (InterpolatedBoozerField evaluates in C++ under the GIL), and
+# fields with a communicator, whose evaluation is collective, are evaluated a
+# block after another, as are all fields on a single CPU.
+_THREADED_FIELDS = (BoozerRadialInterpolant, BoozerSplineField)
 
 
 def on_metal():
@@ -35,9 +60,28 @@ def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.flo
             data is stored in columns modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota
         maximum observed J at grid points, useful for rejection sampling
 
-    The field is left evaluated at the last block of grid points; set its
+    The field is left evaluated at one of the blocks of grid points; set its
     points again before evaluating it.
     """
+    return _boozer_table(
+        field,
+        nfp,
+        (ns, ntheta, nzeta),
+        lambda block_field: _boozer_quantities(block_field, vacuum),
+        6 if vacuum else 12,
+        dtype,
+    )
+
+
+def _boozer_table(field, nfp, cells, quantities, ncols, dtype):
+    """
+    The table of boozer_interpolant and boozer_saw_interpolant, on a grid of
+    cells = (ns, ntheta, nzeta) cells: quantities(field), which returns the
+    ncols table columns at the field's points and J there, evaluated on the
+    grid points and laid out for the kernels in dtype. Returns the grid
+    ranges, the table and the largest J.
+    """
+    ns, ntheta, nzeta = cells
     srange = (0, 1.0, 3 * ns + 1)
     trange = (0, np.pi, 3 * ntheta + 1)
     zrange = (0, 2 * np.pi / nfp, 3 * nzeta + 1)
@@ -53,15 +97,22 @@ def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.flo
     # at n = 64. A BoozerRadialInterpolant picks its summation by the point
     # set, so a grid it gives in several blocks can differ from one it gives
     # whole in the last bit; grids of one block are evaluated as before.
-    ncols = 6 if vacuum else 12
+    # The blocks are the same however many threads evaluate them, and so is
+    # the table.
     quad_info = np.empty((npoints, ncols))
-    maxJ = []
-    for start in range(0, npoints, _TABLE_BLOCK_POINTS):
-        rows = slice(start, min(start + _TABLE_BLOCK_POINTS, npoints))
+    starts = range(0, npoints, _TABLE_BLOCK_POINTS)
+    maxJ = np.empty(len(starts))
+
+    def evaluate(block_field, block):
+        rows = slice(starts[block], min(starts[block] + _TABLE_BLOCK_POINTS, npoints))
         i, j, k = np.unravel_index(np.arange(rows.start, rows.stop), shape)
-        field.set_points(np.column_stack((s_grid[i], theta_grid[j], zeta_grid[k])))
-        quad_info[rows], J = _boozer_quantities(field, vacuum)
-        maxJ.append(np.max(J))
+        block_field.set_points(
+            np.column_stack((s_grid[i], theta_grid[j], zeta_grid[k]))
+        )
+        quad_info[rows], J = quantities(block_field)
+        maxJ[block] = np.max(J)
+
+    _for_each_block(field, len(starts), evaluate)
 
     # reorder for device memory accesses: window w, the cell (cell_s,
     # cell_t, cell_z) in C order, holds its 4x4x4 grid points, the point
@@ -82,6 +133,41 @@ def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.flo
     for column in range(ncols):
         cell_quad_pts[:, column, :] = quad_info[:, column].astype(dtype)[windows]
     return srange, trange, zrange, cell_quad_pts, np.max(maxJ)
+
+
+def _for_each_block(field, nblocks, evaluate):
+    """
+    Call evaluate(block_field, block) for every block in range(nblocks),
+    where block_field is the field or a copy of it, which evaluates one block
+    at a time: in threads, one copy each, for the fields that can be copied
+    so (_THREADED_FIELDS), and otherwise one block after another.
+    """
+    nthreads = min(nblocks, _TABLE_MAX_THREADS, os.cpu_count() or 1)
+    if (
+        nthreads < 2
+        or type(field) not in _THREADED_FIELDS
+        or getattr(field, "comm", None) is not None
+    ):
+        for block in range(nblocks):
+            evaluate(field, block)
+        return
+
+    idle = queue.SimpleQueue()
+    idle.put(field)
+    for _ in range(nthreads - 1):
+        idle.put(field._evaluation_copy())
+
+    def run(block):
+        # as many fields as threads, so one is always idle
+        block_field = idle.get()
+        try:
+            evaluate(block_field, block)
+        finally:
+            idle.put(block_field)
+
+    with ThreadPoolExecutor(nthreads) as pool:
+        # list() raises the first exception a block raised
+        list(pool.map(run, range(nblocks)))
 
 
 def _boozer_quantities(field, vacuum):
@@ -136,29 +222,19 @@ def boozer_saw_interpolant(field, nfp, ns, ntheta, nzeta, dtype=np.float64):
             data is stored in columns
             modB, dmodBds, dmodBdtheta, dmodBdzeta, G, dGds, I, dIds, iota, diotads
         maximum observed J at grid points, useful for rejection sampling
+
+    The field is evaluated a block of grid points at a time, as in
+    boozer_interpolant, and left evaluated at one of the blocks; set its
+    points again before evaluating it.
     """
+    return _boozer_table(field, nfp, (ns, ntheta, nzeta), _saw_quantities, 10, dtype)
 
-    srange = (0, 1.0, 3 * ns + 1)
-    trange = (0, np.pi, 3 * ntheta + 1)
-    zrange = (0, 2 * np.pi / nfp, 3 * nzeta + 1)
 
-    s_grid = np.linspace(srange[0], srange[1], srange[2])
-    theta_grid = np.linspace(trange[0], trange[1], trange[2])
-    zeta_grid = np.linspace(zrange[0], zrange[1], zrange[2])
-
-    quad_pts = np.empty((srange[2] * trange[2] * zrange[2], 3))
-    for i in range(srange[2]):
-        for j in range(trange[2]):
-            for k in range(zrange[2]):
-                quad_pts[trange[2] * zrange[2] * i + zrange[2] * j + k, :] = [
-                    s_grid[i],
-                    theta_grid[j],
-                    zeta_grid[k],
-                ]
-
-    field.set_points(quad_pts)
-
-    # Quantities to interpolate
+def _saw_quantities(field):
+    """
+    The perturbed kernels' table columns at the field's points, as an
+    (n, 10) array, and J = (G + iota I) / modB^2, for rejection sampling.
+    """
     G = field.G()
     iota = field.iota()
     modB = field.modB()
@@ -168,44 +244,7 @@ def boozer_saw_interpolant(field, nfp, ns, ntheta, nzeta, dtype=np.float64):
     dIds = field.dIds()
     diotads = field.diotads()
     quad_info = np.hstack((modB, modB_derivs, G, dGds, I, dIds, iota, diotads))
-
-    # calculate max J for sampling
-    I = field.I()
-    J = (G + iota * I) / (modB**2)
-
-    # reorder for device memory acceesses
-    # print("reordering interpolant data from device accesses")
-    s_ncells = int((srange[2] - 1) / 3)
-    t_ncells = int((trange[2] - 1) / 3)
-    z_ncells = int((zrange[2] - 1) / 3)
-    n_windows = s_ncells * t_ncells * z_ncells
-
-    cell_quad_pts = np.empty((n_windows, quad_info.shape[1], 64))
-
-    for cell_s in range(s_ncells):
-        for cell_t in range(t_ncells):
-            for cell_z in range(z_ncells):
-                window_id = cell_s * t_ncells * z_ncells + cell_t * z_ncells + cell_z
-
-                # iterate over spline locations for this cell
-                window = np.empty((64, quad_info.shape[1]))
-                for i in range(4):
-                    for j in range(4):
-                        for k in range(4):
-                            row_idx = 16 * i + 4 * j + k
-                            window[row_idx, :] = quad_info[
-                                trange[2] * zrange[2] * (3 * cell_s + i)
-                                + zrange[2] * (3 * cell_t + j)
-                                + 3 * cell_z
-                                + k,
-                                :,
-                            ]
-
-                # tranpose each window independently
-                cell_quad_pts[window_id, :, :] = window.T
-
-    cell_quad_pts = np.ascontiguousarray(cell_quad_pts)
-    return srange, trange, zrange, cell_quad_pts.astype(dtype), np.max(J)
+    return quad_info, (G + iota * I) / (modB**2)
 
 
 def cartesian_interpolant(field, surface_classifier, flux_label=None, dtype=np.float64):
