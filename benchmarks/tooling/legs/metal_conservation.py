@@ -62,13 +62,13 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = config.load(config_path).raw  # a misspelt key fails here
-    species = bc.particle(cfg)
-    resolutions = [int(r) for r in cfg["resolutions"]]
-    tols = [float(t) for t in cfg["tolerances"]]
-    tmax = float(cfg["tracing"]["tmax_s"])
-    dt_save = float(cfg["tracing"]["dt_save_s"])
-    n = int(cfg["nparticles"])
+    cfg = config.load(config_path)  # a misspelt key fails here
+    species = cfg.particle
+    sweep = cfg.sweep()
+    resolutions, tols = sweep.resolutions, sweep.tolerances
+    tmax = cfg.tracing.tmax_s
+    dt_save = sweep.dt_save_s
+    n = sweep.nparticles
 
     results: dict = {
         "backend": "metal",
@@ -79,7 +79,7 @@ def main(config_path: Path, out_path: Path) -> None:
     t0 = time.time()
     spline = cc.build_spline_field(cfg)
     results["spline_build_s"] = time.time() - t0
-    points, vpar = cc.sample_particles(spline, n, int(cfg["seed"]), species.velocity)
+    points, vpar = cc.sample_particles(spline, n, cfg.seed, species.velocity)
 
     cells = []
     drift = np.zeros((len(resolutions), len(tols), n))

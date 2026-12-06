@@ -19,11 +19,11 @@ import numpy as np
 from tooling.common import (
     input_path,
     n_lost,
-    particle,
     repeats,
     time_in_rounds,
     write_json,
 )
+from tooling.config import BenchmarkConfig
 from firm3d.field.boozermagneticfield import BoozerSplineField
 from firm3d.field.tracing_helpers import (
     initialize_position_uniform_vol,
@@ -34,7 +34,7 @@ from firm3d.trajectory_helpers import compute_peta
 PERCENTILES = (50, 90, 99)  # of the per-marker drift, summarised per cell
 
 
-def build_spline_field(cfg: dict[str, Any], comm: Any = None) -> BoozerSplineField:
+def build_spline_field(cfg: BenchmarkConfig, comm: Any = None) -> BoozerSplineField:
     """The exactly quasi-symmetric equilibrium both legs start from.
 
     Non-symmetric harmonics of B are filtered out, so the field depends on
@@ -45,8 +45,8 @@ def build_spline_field(cfg: dict[str, Any], comm: Any = None) -> BoozerSplineFie
 
     Parameters
     ----------
-    cfg : dict[str, Any]
-        Parsed benchmark config.
+    cfg : BenchmarkConfig
+        The conservation benchmark's config.
     comm : MPI communicator or None
         Parallelises the construction across ranks.
 
@@ -55,10 +55,11 @@ def build_spline_field(cfg: dict[str, Any], comm: Any = None) -> BoozerSplineFie
     BoozerSplineField
         The field, of type "nok".
     """
+    sweep = cfg.sweep()
     return BoozerSplineField(
-        input_path(cfg["boozmn_file"]),
-        helicity_M=cfg["helicity"]["m"],
-        helicity_N=cfg["helicity"]["n"],
+        input_path(cfg.equilibrium_file()),
+        helicity_M=sweep.helicity_m,
+        helicity_N=sweep.helicity_n,
         no_K=True,
         comm=comm,
     )
@@ -106,7 +107,7 @@ def peta_scale(field: BoozerSplineField, charge: float) -> float:
 
 
 def initial_peta(
-    field: BoozerSplineField, points: np.ndarray, vpar: np.ndarray, cfg: dict[str, Any]
+    field: BoozerSplineField, points: np.ndarray, vpar: np.ndarray, cfg: BenchmarkConfig
 ) -> np.ndarray:
     """p_eta of the markers' initial states on the exact field.
 
@@ -118,13 +119,20 @@ def initial_peta(
     np.ndarray
         (nparticles,) float64 p_eta [kg m^2 / s, i.e. J s].
     """
-    m, n = cfg["helicity"]["m"], cfg["helicity"]["n"]
-    species = particle(cfg)
-    return compute_peta(field, points, vpar, species.mass, species.charge, m, n)
+    sweep, species = cfg.sweep(), cfg.particle
+    return compute_peta(
+        field,
+        points,
+        vpar,
+        species.mass,
+        species.charge,
+        sweep.helicity_m,
+        sweep.helicity_n,
+    )
 
 
 def peta_drift(
-    field: BoozerSplineField, res_tys: list[np.ndarray], cfg: dict[str, Any]
+    field: BoozerSplineField, res_tys: list[np.ndarray], cfg: BenchmarkConfig
 ) -> np.ndarray:
     """Largest change of p_eta along each trace, on the exact field.
 
@@ -138,16 +146,15 @@ def peta_drift(
         The exact field the traces are measured on.
     res_tys : list[np.ndarray]
         Per marker, the saved states, rows (t, s, theta, zeta, vpar).
-    cfg : dict[str, Any]
-        Parsed benchmark config (for the helicity and the particle).
+    cfg : BenchmarkConfig
+        The conservation benchmark's config (for the helicity and the particle).
 
     Returns
     -------
     np.ndarray
         (nparticles,) float64 drift max_t |p_eta(t) - p_eta(0)| / (q |psi_edge|).
     """
-    m, n = cfg["helicity"]["m"], cfg["helicity"]["n"]
-    species = particle(cfg)
+    sweep, species = cfg.sweep(), cfg.particle
     scale = peta_scale(field, species.charge)
     if not res_tys:
         return np.empty(0)
@@ -161,8 +168,8 @@ def peta_drift(
         np.ascontiguousarray(rows[:, 4]),
         species.mass,
         species.charge,
-        m,
-        n,
+        sweep.helicity_m,
+        sweep.helicity_n,
     )
     change = np.abs(peta - np.repeat(peta[starts], lengths))
     return np.maximum.reduceat(change, starts) / scale
@@ -171,7 +178,7 @@ def peta_drift(
 def time_cells(
     trace: Callable[[float], list[np.ndarray]],
     field: BoozerSplineField,
-    cfg: dict[str, Any],
+    cfg: BenchmarkConfig,
     cell: dict[str, Any],
     backend: str,
     verbose: bool,
@@ -185,8 +192,8 @@ def time_cells(
         Traces the markers at a tolerance, on this resolution's field.
     field : BoozerSplineField
         The exact field the traces are measured on.
-    cfg : dict[str, Any]
-        Parsed benchmark config.
+    cfg : BenchmarkConfig
+        The conservation benchmark's config.
     cell : dict[str, Any]
         ``resolution`` and ``field_build_s``, common to the cells.
     backend : str
@@ -202,8 +209,8 @@ def time_cells(
         (len(tolerances), nparticles) per-marker drifts; on the other
         ranks, records of timings only and zero drifts.
     """
-    tols = [float(t) for t in cfg["tolerances"]]
-    n = int(cfg["nparticles"])
+    tols = cfg.sweep().tolerances
+    n = cfg.sweep().nparticles
     drift = np.zeros((len(tols), n))
 
     def record(j: int, res_tys: list[np.ndarray]) -> dict[str, Any]:
@@ -225,7 +232,7 @@ def time_cells(
 def record_cell(
     field: BoozerSplineField,
     res_tys: list[np.ndarray],
-    cfg: dict[str, Any],
+    cfg: BenchmarkConfig,
     cell: dict[str, Any],
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """A (resolution, tolerance) cell's drifts and its results record.
@@ -236,8 +243,8 @@ def record_cell(
         The exact field the traces are measured on.
     res_tys : list[np.ndarray]
         The cell's traces, rows (t, s, theta, zeta, vpar).
-    cfg : dict[str, Any]
-        Parsed benchmark config.
+    cfg : BenchmarkConfig
+        The conservation benchmark's config.
     cell : dict[str, Any]
         ``resolution``, ``tol`` and ``field_build_s``, to which the record
         adds ``n_lost`` and the ``drift`` summary.
@@ -251,7 +258,7 @@ def record_cell(
     drift = peta_drift(field, res_tys, cfg)
     record = {
         **cell,
-        "n_lost": n_lost(res_tys, float(cfg["tracing"]["tmax_s"])),
+        "n_lost": n_lost(res_tys, cfg.tracing.tmax_s),
         "drift": summarise(drift),
     }
     print(
