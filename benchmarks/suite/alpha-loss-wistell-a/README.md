@@ -88,6 +88,17 @@ comparison, free of each machine's CPU baseline.*
 | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 7 fates differ (1 / 6), p 0.12; losses +12% (95% CI +0% to +27%); loss time ×1.001, p 0.38 | reference | reference |
 <!-- /make_plots:physics -->
 
+**Reading the +12% (48 lost on the GPU, 43 on the CPU).** The interval asks
+whether another ensemble of markers would show the change; it cannot see
+that the orbits are chaotic, so that a marker's fate can flip at rounding
+level. The [loss-convergence study](../../studies/loss-convergence/README.md)
+measured that: the GPU against itself on a finer field table (48³ against
+80³) shows the same +12% on the same markers; at 50,000 markers, nudging
+the starting positions by about two float32 ulps flips nearly as many fates
+as changing the table (75–89 against 94–99), and every such comparison of
+loss counts stays within about ±2%. So the 48-vs-43 difference is a
+fluctuation of this size, not evidence that the GPU loses more markers.
+
 Every trace follows the same seeded markers, so `make_plots.py` compares
 them one by one (`tooling/analysis/physics_check.py`): each machine's CPU against its GPU,
 and each machine's traces against the first machine's. Per comparison:

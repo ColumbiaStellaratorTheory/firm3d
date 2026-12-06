@@ -67,7 +67,11 @@ one rank per physical core) over GPU, for the workload in brackets; a CPU
 leg capped below that by memory is marked, since fewer ranks flatter the
 GPU. For the loss benchmarks, the physics is the GPU's change in markers
 lost relative to the CPU, with its 95% interval; their pages compare the
-markers one by one. Where neither backend lost a marker, it is the
+markers one by one. Chaotic orbits flip some markers' fates at rounding
+level, which that interval does not see: the
+[loss-convergence study](studies/loss-convergence/README.md) finds
+differences of about ±12% on ~45 lost markers between GPU runs that differ
+only in field-table resolution, so alpha-loss's +12% is within it. Where neither backend lost a marker, it is the
 comparison of the markers at tmax instead: the two-sample KS p of their
 radial label and pitch, and each backend's median energy error. For
 conservation, it is each backend's best median drift of a conserved
