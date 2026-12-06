@@ -98,7 +98,9 @@ def load_case(out_dir: Path, case: st.Case) -> CaseData:
         with np.load(path.with_suffix(".npz")) as f:
             result = simple.SimpleResult(**{k: f[k] for k in f.files})
         traces[run.name] = cmp.Trace(
-            run.name, result.final_states(speed, run.tmax_s), result.resolved()
+            run.name,
+            result.final_states(speed, run.tmax_s, run.chartmap is not None),
+            result.resolved(),
         )
         pitch = markers["vpar"][: run.nparticles] / speed
         b = result.b_start_tesla(pitch)

@@ -5,6 +5,12 @@ definition (crossing s = 1) and tracing time, with codes other than FIRM3D,
 and compares them with FIRM3D's filed traces of the same markers. The
 config (benchmarks/studies/outside-code/config.yaml) holds every parameter;
 this module checks it and types it, so that a misspelt key fails at load.
+
+A case's benchmark is a suite benchmark (by name) or a benchmark-format
+config of the study's own (a path ending in .yaml, relative to
+benchmarks/), traced by the suite's legs by hand. SIMPLE reads the case's
+field either as a Boozer chartmap of its booz_xform file (``chartmap``) or
+straight from its VMEC file (``wout``).
 """
 
 import math
@@ -25,11 +31,16 @@ CASE_KEYS = {
     "prompt_s",
     "ensemble_sha256",
     "firm3d",
+    "simple_field",
     "chartmap",
+    "vmec_inversion",
     "simple_runs",
     "comparisons",
 }
+CASE_REQUIRED = CASE_KEYS - {"ensemble_sha256", "chartmap", "vmec_inversion"}
+SIMPLE_FIELDS = ("chartmap", "wout")
 CHARTMAP_KEYS = {"nrho", "ntheta", "nzeta"}
+INVERSION_KEYS = {"tol_m", "max_iter"}
 SIMPLE_RUN_KEYS = {"namelist", "nparticles", "tmax_s", "chartmap"}
 COMPARISON_KEYS = {"a", "b"}
 # namelist keys the study sets from the case, never from a run's namelist
@@ -81,6 +92,14 @@ class Chartmap:
 
 
 @dataclass(frozen=True)
+class VmecInversion:
+    """How markers' (R, phi, Z) are turned into VMEC (s, theta) for a wout field."""
+
+    tol_m: float  # distance a start is found to [m]
+    max_iter: int  # Newton iterations at most, dimensionless
+
+
+@dataclass(frozen=True)
 class SimpleRun:
     """One SIMPLE trace of a case's first ``nparticles`` markers."""
 
@@ -88,7 +107,7 @@ class SimpleRun:
     namelist: dict[str, Any]  # the run's own settings, over the study's
     nparticles: int  # markers, dimensionless
     tmax_s: float  # tracing time [s]
-    chartmap: Chartmap
+    chartmap: Chartmap | None  # the chartmap grid; None for a wout field
 
 
 @dataclass(frozen=True)
@@ -104,12 +123,14 @@ class Case:
     """One benchmark's markers, traced by FIRM3D and by outside codes."""
 
     name: str
-    benchmark: str  # the suite benchmark whose field, particle and markers it uses
+    benchmark: str  # suite benchmark name, or a config path relative to benchmarks/
     nparticles: int  # markers, the first of the benchmark's ensemble
     tmax_s: float  # tracing time [s]
     prompt_s: float  # losses before this are compared marker by marker [s]
-    ensemble_sha256: str  # digest of the nparticles markers, as the filed traces'
+    ensemble_sha256: str | None  # digest the markers must have, if filed before
     firm3d: dict[str, Path]  # label -> final states of a filed FIRM3D trace
+    simple_field: str  # one of SIMPLE_FIELDS
+    vmec_inversion: VmecInversion | None  # for a wout field
     simple_runs: dict[str, SimpleRun]
     comparisons: list[Comparison]
 
@@ -120,78 +141,121 @@ class Case:
         Raises
         ------
         StudyConfigError
-            On a missing or unknown key, a run of more markers or a longer
-            time than the case, a FIRM3D trace file that does not exist, or
-            a comparison of a trace the case does not have.
+            On a missing or unknown key, an unknown SIMPLE field, a chartmap
+            or inversion section missing from (or given to) the field that
+            needs (or ignores) it, a run of more markers or a longer time
+            than the case, or a comparison of a trace the case does not have.
         """
-        check_keys(f"case {name}", entry, CASE_KEYS, CASE_KEYS)
+        where = f"case {name}"
+        check_keys(where, entry, CASE_KEYS, CASE_REQUIRED)
         nparticles, tmax_s = int(entry["nparticles"]), float(entry["tmax_s"])
         prompt_s = float(entry["prompt_s"])
         if nparticles < 1 or not 0 < prompt_s < tmax_s < math.inf:
             raise StudyConfigError(
-                f"case {name}: need nparticles > 0, 0 < prompt_s < tmax_s"
+                f"{where}: need nparticles > 0, 0 < prompt_s < tmax_s"
             )
+        field = str(entry["simple_field"])
+        if field not in SIMPLE_FIELDS:
+            raise StudyConfigError(f"{where}: simple_field {field!r}")
+        on_chartmap = field == "chartmap"
+        if on_chartmap != ("chartmap" in entry) or on_chartmap == (
+            "vmec_inversion" in entry
+        ):
+            raise StudyConfigError(
+                f"{where}: a chartmap field needs a chartmap grid, a wout field "
+                "a vmec_inversion section, and neither the other's"
+            )
+        grid = (
+            Chartmap.from_entry(f"{where} chartmap", entry["chartmap"])
+            if on_chartmap
+            else None
+        )
+        inversion = (
+            None if on_chartmap else vmec_inversion(where, entry["vmec_inversion"])
+        )
         firm3d = {str(k): bc.BENCH_DIR / str(v) for k, v in entry["firm3d"].items()}
-        for label, path in firm3d.items():
-            if not path.is_file():
-                raise StudyConfigError(
-                    f"case {name}: FIRM3D trace {label}: no file {path}"
-                )
-        grid = Chartmap.from_entry(f"case {name} chartmap", entry["chartmap"])
         runs = {
-            str(k): simple_run(
-                f"case {name} run {k}", str(k), v, grid, nparticles, tmax_s
-            )
+            str(k): simple_run(f"{where} run {k}", str(k), v, grid, nparticles, tmax_s)
             for k, v in entry["simple_runs"].items()
         }
         if clash := set(runs) & set(firm3d):
-            raise StudyConfigError(
-                f"case {name}: {sorted(clash)} name both kinds of trace"
-            )
+            raise StudyConfigError(f"{where}: {sorted(clash)} name both kinds of trace")
         comparisons = []
         for i, c in enumerate(entry["comparisons"]):
-            check_keys(
-                f"case {name} comparison {i}", c, COMPARISON_KEYS, COMPARISON_KEYS
-            )
+            check_keys(f"{where} comparison {i}", c, COMPARISON_KEYS, COMPARISON_KEYS)
             traces = set(firm3d) | set(runs)
             if c["a"] not in traces or c["b"] not in traces or c["a"] == c["b"]:
                 raise StudyConfigError(
-                    f"case {name} comparison {i}: needs two of its traces, got "
+                    f"{where} comparison {i}: needs two of its traces, got "
                     f"{c['a']!r} and {c['b']!r}"
                 )
             comparisons.append(Comparison(str(c["a"]), str(c["b"])))
+        digest = entry.get("ensemble_sha256")
         return cls(
             name=name,
             benchmark=str(entry["benchmark"]),
             nparticles=nparticles,
             tmax_s=tmax_s,
             prompt_s=prompt_s,
-            ensemble_sha256=str(entry["ensemble_sha256"]),
+            ensemble_sha256=None if digest is None else str(digest),
             firm3d=firm3d,
+            simple_field=field,
+            vmec_inversion=inversion,
             simple_runs=runs,
             comparisons=comparisons,
         )
 
     def benchmark_config(self) -> config.BenchmarkConfig:
-        """The suite benchmark's config, checked."""
+        """The benchmark's config, checked: a suite benchmark's or the study's own."""
+        if self.benchmark.endswith(".yaml"):
+            return config.load(bc.BENCH_DIR / self.benchmark)
         return config.load(bc.config_path(self.benchmark))
+
+    def field_file(self, run: SimpleRun) -> str:
+        """The file SIMPLE reads the field from, by name in its run folder."""
+        if run.chartmap is not None:
+            return run.chartmap.file_name(self.name)
+        return Path(self.benchmark_config().equilibrium_file()).name
+
+
+def vmec_inversion(where: str, entry: Any) -> VmecInversion:
+    """A case's ``vmec_inversion`` section.
+
+    Raises
+    ------
+    StudyConfigError
+        On a missing or unknown key, or a non-positive value.
+    """
+    check_keys(f"{where} vmec_inversion", entry, INVERSION_KEYS, INVERSION_KEYS)
+    out = VmecInversion(float(entry["tol_m"]), int(entry["max_iter"]))
+    if not 0 < out.tol_m < math.inf or out.max_iter < 1:
+        raise StudyConfigError(f"{where} vmec_inversion: values must be > 0")
+    return out
 
 
 def simple_run(
-    where: str, name: str, entry: Any, grid: Chartmap, nparticles: int, tmax_s: float
+    where: str,
+    name: str,
+    entry: Any,
+    grid: Chartmap | None,
+    nparticles: int,
+    tmax_s: float,
 ) -> SimpleRun:
     """A case's SIMPLE run, its markers, time and grid defaulting to the case's.
 
     Raises
     ------
     StudyConfigError
-        On a missing or unknown key, a namelist key the study derives, or more
-        markers or a longer time than the case's.
+        On a missing or unknown key, a namelist key the study derives, a
+        chartmap grid on a wout field, or more markers or a longer time than
+        the case's.
     """
     check_keys(where, entry, SIMPLE_RUN_KEYS, {"namelist"})
     namelist = dict(entry["namelist"])
     if derived := set(namelist) & DERIVED_NAMELIST_KEYS:
         raise StudyConfigError(f"{where}: the study sets {sorted(derived)} itself")
+    if "chartmap" in entry and grid is None:
+        raise StudyConfigError(f"{where}: a chartmap grid for a wout field")
     run = SimpleRun(
         name=name,
         namelist=namelist,
@@ -241,7 +305,7 @@ class Study:
         check_keys("simple", sc, SIMPLE_KEYS, SIMPLE_KEYS)
         if derived := set(sc["namelist"]) & DERIVED_NAMELIST_KEYS:
             raise StudyConfigError(f"simple namelist: the study sets {sorted(derived)}")
-        simple = SimpleCode(
+        code = SimpleCode(
             repository=str(sc["repository"]),
             commit=str(sc["commit"]),
             threads=int(sc["threads"]),
@@ -249,7 +313,7 @@ class Study:
         )
         return cls(
             description=str(cfg["description"]),
-            simple=simple,
+            simple=code,
             cases={str(k): Case.from_entry(str(k), v) for k, v in cfg["cases"].items()},
         )
 
@@ -270,7 +334,7 @@ def simple_namelist(
         charge_number, round(charge_number), rel_tol=CHARGE_NUMBER_RTOL
     ):
         raise StudyConfigError(f"charge {particle.charge} C is not a multiple of e")
-    chartmap = run.chartmap.file_name(case.name)
+    field = case.field_file(run)
     return {
         **study.simple.namelist,
         **run.namelist,
@@ -280,8 +344,8 @@ def simple_namelist(
         "n_e": int(round(charge_number)),
         "particle_energy_eV": simple.energy_ev(particle.energy),
         "facE_al": 1.0,
-        "field_input": chartmap,
-        "coord_input": chartmap,
+        "field_input": field,
+        "coord_input": field,
     }
 
 

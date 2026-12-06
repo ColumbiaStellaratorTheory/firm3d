@@ -104,6 +104,34 @@ def start_rows(points: np.ndarray, vpar: np.ndarray, speed: float) -> np.ndarray
     )
 
 
+def vmec_start_rows(
+    s: np.ndarray,
+    theta: np.ndarray,
+    phi: np.ndarray,
+    vpar: np.ndarray,
+    speed: float,
+) -> np.ndarray:
+    """SIMPLE's ``start.dat`` rows on a VMEC field: (s, theta_V, phi, 1, v_par / v).
+
+    Parameters
+    ----------
+    s, theta, phi : np.ndarray
+        (n,) float64 VMEC coordinates of the starts, angles [rad].
+    vpar : np.ndarray
+        (n,) float64 parallel speeds [m/s], signed along B.
+    speed : float
+        The markers' speed [m/s].
+
+    Raises
+    ------
+    ValueError
+        As start_rows.
+    """
+    rows = start_rows(np.column_stack((s, theta, phi)), vpar, speed)
+    rows[:, 0] = s
+    return rows
+
+
 def write_start(path: Path, rows: np.ndarray) -> None:
     """Write ``start.dat``: one marker per line, at full float64 precision.
 
@@ -190,7 +218,9 @@ class SimpleResult:
         """
         return (self.exit_code == EXIT_CONFINED) | (self.exit_code == EXIT_LCFS)
 
-    def final_states(self, speed: float, trace_time: float) -> np.ndarray:
+    def final_states(
+        self, speed: float, trace_time: float, radius_is_rho: bool
+    ) -> np.ndarray:
         """FIRM3D-style final states, for the suite's marker-by-marker check.
 
         Parameters
@@ -199,17 +229,22 @@ class SimpleResult:
             Birth speed v0 [m/s].
         trace_time : float
             The run's tracing time [s]; a confined marker's final time.
+        radius_is_rho : bool
+            Whether SIMPLE's radial coordinate is rho = sqrt(s) (a chartmap)
+            rather than s (a VMEC field).
 
         Returns
         -------
         np.ndarray
             (n, 5) float64 (t, s, theta, zeta, v_par): t the loss time of a
             lost marker and trace_time otherwise (unresolved markers too:
-            mask them with resolved()), s = rho^2, v_par [m/s].
+            mask them with resolved()), s, v_par [m/s]; the angles SIMPLE's
+            reference ones (Boozer on a chartmap, VMEC on a VMEC field).
         """
         t = np.where(self.lost(), self.t_loss, trace_time)
-        rho, theta, zeta, v_rel, pitch = self.end.T
-        return np.column_stack((t, rho**2, theta, zeta, pitch * v_rel * speed))
+        radius, theta, zeta, v_rel, pitch = self.end.T
+        s = radius**2 if radius_is_rho else radius
+        return np.column_stack((t, s, theta, zeta, pitch * v_rel * speed))
 
     def b_start_tesla(self, start_pitch: np.ndarray) -> np.ndarray:
         """|B| at each start [T], as SIMPLE interpolated it, from J_perp.

@@ -43,6 +43,7 @@ cases:
     firm3d: # filed FIRM3D traces of these markers (relative to benchmarks/): 48^3, tol 1e-6
       firm3d-cpu: results/alpha-loss-wistell-a/2026-12-05-1649_Mac16-1_M4-10gpu_neildhir/cpu_final_states.npz
       firm3d-gpu: results/alpha-loss-wistell-a/2026-12-05-1649_Mac16-1_M4-10gpu_neildhir/metal_final_states.npz
+    simple_field: chartmap # SIMPLE reads the benchmark's boozmn as a Boozer chartmap
     chartmap: # SIMPLE's booz_xform converter grid (its defaults)
       nrho: 50 # uniform rho = sqrt(s) points on [1e-3, 1], dimensionless
       ntheta: 48 # poloidal points, dimensionless

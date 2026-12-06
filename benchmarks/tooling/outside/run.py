@@ -36,6 +36,7 @@ from tooling import machine as mach
 from tooling.convergence import study as conv
 from tooling.outside import simple
 from tooling.outside import study as st
+from tooling.outside import vmec
 
 # where SIMPLE was built, its chartmap converter, and a Python with netCDF4 to
 # run it: outside the repository (the README gives the build), so given by
@@ -90,7 +91,9 @@ def plan(config_path: Path, study: st.Study, out_dir: Path, work: Path) -> list[
             lines.append(
                 f"{heavy} crosscheck {me} markers {config_path} {out_dir} {case.name}"
             )
-        for grid in {run.chartmap for run in case.simple_runs.values()}:
+        runs = case.simple_runs.values()
+        grids = {run.chartmap for run in runs if run.chartmap is not None}
+        for grid in sorted(grids, key=lambda g: g.file_name(case.name)):
             chartmap = work / "chartmaps" / grid.file_name(case.name)
             if not chartmap.exists():
                 lines.append(chartmap_command(case, grid, chartmap))
@@ -134,7 +137,7 @@ def export_markers(raw: dict[str, Any], case: st.Case, out_dir: Path) -> None:
         field, case.nparticles, base, base.particle.velocity
     )
     digest = conv.ensemble_digest(points, vpar)
-    if digest != case.ensemble_sha256:
+    if case.ensemble_sha256 is not None and digest != case.ensemble_sha256:
         raise RuntimeError(
             f"{case.name}: markers digest {digest}, filed {case.ensemble_sha256}"
         )
@@ -171,32 +174,73 @@ def export_markers(raw: dict[str, Any], case: st.Case, out_dir: Path) -> None:
 def setup(
     study: st.Study, case: st.Case, run: st.SimpleRun, out_dir: Path, work: Path
 ) -> None:
-    """Write a SIMPLE run's start.dat and simple.in, and link its chartmap.
+    """Write a SIMPLE run's start.dat and simple.in, and link its field file.
+
+    On a chartmap the markers start at their Boozer coordinates; on a wout
+    field at the VMEC (s, theta) of FIRM3D's (R, phi, Z) of each start, whose
+    inversion is filed in the run folder (start_inversion.json).
 
     Raises
     ------
     FileNotFoundError
         If the case's markers or the run's chartmap are missing.
     """
-    points, vpar = load_markers(out_dir, case, run.nparticles)
     particle = case.benchmark_config().particle
-    chartmap = work / "chartmaps" / run.chartmap.file_name(case.name)
-    if not chartmap.is_file():
-        raise FileNotFoundError(f"no chartmap {chartmap}: run plan's conversion first")
     run_dir = work / case.name / run.name
     run_dir.mkdir(parents=True, exist_ok=True)
-    simple.write_start(
-        run_dir / "start.dat", simple.start_rows(points, vpar, particle.velocity)
-    )
+    if run.chartmap is None:
+        field = Path(bc.input_path(case.benchmark_config().equilibrium_file()))
+        rows = wout_start_rows(case, out_dir, run, particle.velocity, run_dir)
+    else:
+        field = work / "chartmaps" / run.chartmap.file_name(case.name)
+        if not field.is_file():
+            raise FileNotFoundError(f"no chartmap {field}: run plan's conversion first")
+        points, vpar = load_markers(out_dir, case, run.nparticles)
+        rows = simple.start_rows(points, vpar, particle.velocity)
+    simple.write_start(run_dir / "start.dat", rows)
     values = st.simple_namelist(study, case, run, particle)
     (run_dir / "simple.in").write_text(simple.namelist("config", values))
-    link = run_dir / chartmap.name
+    link = run_dir / case.field_file(run)
     link.unlink(missing_ok=True)
-    link.symlink_to(chartmap)
+    link.symlink_to(field)
     print(
         f"{case.name}/{run.name}: {run.nparticles} markers set up in {run_dir}",
         flush=True,
     )
+
+
+def wout_start_rows(
+    case: st.Case, out_dir: Path, run: st.SimpleRun, speed: float, run_dir: Path
+) -> np.ndarray:
+    """start.dat rows (s_V, theta_V, phi, 1, v_par / v) at FIRM3D's starts,
+    and the inversion's residuals and shift in s filed beside them."""
+    inversion = case.vmec_inversion
+    if inversion is None:
+        raise ValueError(f"case {case.name}: a wout field needs a vmec_inversion")
+    with np.load(out_dir / case.name / MARKERS) as f:
+        m = {k: f[k][: run.nparticles] for k in ("points", "vpar", "R", "phi", "Z")}
+    geometry = vmec.VmecGeometry(
+        Path(bc.input_path(case.benchmark_config().equilibrium_file()))
+    )
+    found = geometry.invert(
+        m["R"],
+        m["Z"],
+        m["phi"],
+        m["points"][:, 0],
+        m["points"][:, 1],
+        inversion.tol_m,
+        inversion.max_iter,
+    )
+    ds = found.s - m["points"][:, 0]
+    bc.write_json(
+        run_dir / "start_inversion.json",
+        {
+            "max_residual_m": float(found.residual_m.max()),
+            "max_abs_ds": float(np.abs(ds).max()),
+            "rms_ds": float(np.sqrt(np.mean(ds**2))),
+        },
+    )
+    return simple.vmec_start_rows(found.s, found.theta, m["phi"], m["vpar"], speed)
 
 
 def load_markers(out_dir: Path, case: st.Case, n: int) -> tuple[np.ndarray, np.ndarray]:
@@ -225,9 +269,10 @@ def collect(
         "nparticles": run.nparticles,
         "tmax_s": run.tmax_s,
         "namelist": st.simple_namelist(study, case, run, particle),
-        "chartmap": {
-            "grid": vars(run.chartmap),
-            "sha256": sha256_file(run_dir / run.chartmap.file_name(case.name)),
+        "field": {
+            "kind": case.simple_field,
+            "chartmap_grid": None if run.chartmap is None else vars(run.chartmap),
+            "sha256": sha256_file(run_dir / case.field_file(run)),
         },
         "simple": {
             "repository": study.simple.repository,
@@ -240,6 +285,11 @@ def collect(
         "n_unresolved": int((~result.resolved()).sum()),
         "time": read_time_log(run_dir / TIME_LOG),
         "start_sha256": sha256_file(run_dir / "start.dat"),
+        "start_inversion": (
+            None
+            if run.chartmap is not None
+            else bc.load_config(run_dir / "start_inversion.json")
+        ),
         "study_config": raw,
         **provenance(),
     }

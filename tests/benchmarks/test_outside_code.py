@@ -6,6 +6,7 @@ reads SIMPLE's output files back, on synthetic data and on the repository's
 own Wistell-A booz_xform file.
 """
 
+import copy
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,11 +21,13 @@ from tooling.outside import report
 from tooling.outside import run as runner
 from tooling.outside import simple
 from tooling.outside import study as st
+from tooling.outside import vmec
 from tests.benchmarks.support import CONFIG, N, TMAX, final_states, rng
 
 STUDY_CONFIG = bc.BENCH_DIR / "studies" / "outside-code" / "config.yaml"
 OUTSIDE = CONFIG["outside_code"]
 BOOZMN = bc.REPO_ROOT / "examples" / "inputs" / "boozmn_aten_rescaled.nc"
+WOUT = bc.REPO_ROOT / "examples" / "inputs" / "wout_aten_rescaled.nc"
 ALPHA = bc.Particle(
     mass=6.644657345e-27, charge=3.204353268e-19, energy=5.639661751679999e-13
 )
@@ -128,7 +131,7 @@ class Outputs(unittest.TestCase):
     def test_final_states(self) -> None:
         result = self.read()
         speed = 1.3e7
-        final = result.final_states(speed, TMAX)
+        final = result.final_states(speed, TMAX, radius_is_rho=True)
         expected_t = np.where(self.codes == 1, self.t_loss, TMAX)
         np.testing.assert_array_equal(final[:, 0], expected_t)
         np.testing.assert_array_equal(final[:, 1], result.end[:, 0] ** 2)
@@ -253,6 +256,50 @@ class CoordinateConventions(unittest.TestCase):
         )
 
 
+class VmecInversion(unittest.TestCase):
+    """Points placed by VMEC's own series are found again from (R, phi, Z)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.geometry = vmec.VmecGeometry(WOUT)
+
+    def test_round_trip(self) -> None:
+        generator = rng(6)
+        n = int(OUTSIDE["npoints"])
+        s = generator.uniform(1e-4, 1.0, n)
+        theta = generator.uniform(0, 2 * np.pi, n)
+        phi = generator.uniform(0, 2 * np.pi, n)
+        r, z = self.geometry.rz(s, theta, phi)[:2]
+        # guesses off by as much as Boozer angles are from VMEC's
+        guess_s = np.clip(s * generator.uniform(0.8, 1.2, n), 0, 1)
+        guess_theta = theta + generator.uniform(-0.5, 0.5, n)
+        tol = float(OUTSIDE["inversion_tol_m"])
+        found = self.geometry.invert(r, z, phi, guess_s, guess_theta, tol, 50)
+        self.assertTrue(np.all(found.residual_m < tol))
+        # a residual of tol_m is a radial error of about tol_m / (a / 2)
+        np.testing.assert_allclose(
+            found.s, s, rtol=0, atol=float(OUTSIDE["inversion_s_atol"])
+        )
+        dtheta = np.angle(np.exp(1j * (found.theta - theta)))
+        far = s > 0.01  # near the axis theta is ill-defined by construction
+        np.testing.assert_allclose(
+            dtheta[far], 0, atol=float(OUTSIDE["inversion_theta_atol"])
+        )
+
+    def test_start_rows_keep_s(self) -> None:
+        rows = simple.vmec_start_rows(
+            np.array([0.25]), np.array([1.0]), np.array([2.0]), np.array([-3.0]), 6.0
+        )
+        np.testing.assert_array_equal(rows, [[0.25, 1.0, 2.0, 1.0, -0.5]])
+
+    def test_points_outside_fail(self) -> None:
+        r, z = self.geometry.rz(np.array([1.0]), np.array([0.0]), np.array([0.0]))[:2]
+        with self.assertRaises(vmec.VmecError):
+            self.geometry.invert(
+                r * 1.1, z, np.array([0.0]), np.array([0.9]), np.array([0.0]), 1e-9, 50
+            )
+
+
 class StudyConfig(unittest.TestCase):
     def raw(self) -> dict[str, Any]:
         return bc.load_config(STUDY_CONFIG)
@@ -275,6 +322,35 @@ class StudyConfig(unittest.TestCase):
         self.assertEqual(values["field_input"], "wistell-a_50x48x96.nc")
         self.assertEqual(values["integmode"], 1)
         self.assertEqual(values["contr_pp"], -1.0e10)
+
+    def test_wout_field_case(self) -> None:
+        raw = self.raw()
+        case = raw["cases"]["wistell-a"]
+        case["simple_field"] = "wout"
+        del case["chartmap"]
+        case["vmec_inversion"] = {"tol_m": 1e-9, "max_iter": 50}
+        # a benchmark of the study's own, by path: the coil wout as a loss case
+        case["benchmark"] = "suite/upstream-boozer-collisional/config.yaml"
+        study = st.Study.from_config(raw)
+        parsed = study.cases["wistell-a"]
+        run = parsed.simple_runs["symplectic"]
+        self.assertIsNone(run.chartmap)
+        values = st.simple_namelist(study, parsed, run, ALPHA)
+        self.assertEqual(values["field_input"], "wout_aten_rescaled.nc")
+        self.assertEqual(values["coord_input"], "wout_aten_rescaled.nc")
+        # a wout field takes no chartmap grid, and needs the inversion
+        for edit in (
+            lambda c: c.update(chartmap={"nrho": 50, "ntheta": 48, "nzeta": 96}),
+            lambda c: c.pop("vmec_inversion"),
+            lambda c: c["simple_runs"]["symplectic"].update(
+                chartmap={"nrho": 50, "ntheta": 48, "nzeta": 96}
+            ),
+            lambda c: c.update(simple_field="mgrid"),
+        ):
+            bad = copy.deepcopy(raw)
+            edit(bad["cases"]["wistell-a"])
+            with self.assertRaises(st.StudyConfigError):
+                st.Study.from_config(bad)
 
     def test_rejects_derived_keys_unknown_keys_and_oversized_runs(self) -> None:
         for edit in (
