@@ -119,6 +119,7 @@ class Conservation:
     nparticles: int
     resolutions: tuple[int, ...]  # table resolutions swept, dimensionless
     tolerances: tuple[float, ...]  # ODE tolerances swept, dimensionless
+    dt_save_s: float  # interval p_eta is checked at [s]
 
 
 @dataclass(frozen=True)
@@ -149,6 +150,35 @@ class BenchmarkConfig:
     backgrounds: bc.Backgrounds | None
     # the conservation kind's
     conservation: Conservation | None
+
+    def ensemble(self) -> Validation:
+        """The validation ensemble of a fusion-birth kind.
+
+        Raises
+        ------
+        ValueError
+            For a kind without one (conservation).
+        """
+        if self.validation is None:
+            raise ValueError(f"a {self.kind} config has no validation ensemble")
+        return self.validation
+
+    def sweep(self) -> Conservation:
+        """The conservation kind's sweep.
+
+        Raises
+        ------
+        ValueError
+            For any other kind.
+        """
+        if self.conservation is None:
+            raise ValueError(f"a {self.kind} config has no conservation sweep")
+        return self.conservation
+
+    def title(self, default: str) -> str:
+        """The benchmark's at-a-glance title: glance_title, or the kind's
+        default for configs written before the key existed."""
+        return default if self.glance_title is None else self.glance_title
 
 
 def load(path: Path) -> BenchmarkConfig:
@@ -288,4 +318,5 @@ def conservation(raw: dict[str, Any]) -> Conservation:
         nparticles=int(raw["nparticles"]),
         resolutions=tuple(int(r) for r in raw["resolutions"]),
         tolerances=tuple(float(t) for t in raw["tolerances"]),
+        dt_save_s=float(raw["tracing"]["dt_save_s"]),
     )

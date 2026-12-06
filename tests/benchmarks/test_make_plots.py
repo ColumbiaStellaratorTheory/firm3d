@@ -9,6 +9,7 @@ from unittest import mock
 
 
 from tooling import common as bc
+from tooling import config
 from tooling import fingerprints as fp
 from tooling import kinds
 import make_plots as mp
@@ -78,20 +79,28 @@ class TestPlotters(unittest.TestCase):
 
 
 class TestWorkloadSubtitle(unittest.TestCase):
-    CFG = {"description": "alphas", "interpolation": {"resolution": 15}}
+    CFG = {
+        **LOSS_CONFIG,
+        "description": "alphas",
+        "interpolation": {"resolution": 15, "degree": 3},
+    }
+
+    def workload(self, tol: float | dict[str, float]) -> str:
+        """The subtitle of the config with this tracing.tol."""
+        tracing = {"tmax_s": 1e-3, "tol": tol}
+        return mp.workload(config.parse({**self.CFG, "tracing": tracing}), 1e-2)
 
     def test_one_tolerance_prints_once(self) -> None:
-        cfg = {**self.CFG, "tracing": {"tol": 1e-6}}
-        self.assertIn("tol 1e-6 ·", mp.workload(cfg, 1e-2))
+        self.assertIn("tol 1e-6 ·", self.workload(1e-6))
 
     def test_tolerances_by_leg_print_by_leg(self) -> None:
-        cfg = {**self.CFG, "tracing": {"tol": {"cpu": 1e-8, "metal": 1e-7}}}
-        self.assertIn("tol 1e-8 CPU, 1e-7 GPU ·", mp.workload(cfg, 1e-2))
+        self.assertIn(
+            "tol 1e-8 CPU, 1e-7 GPU ·", self.workload({"cpu": 1e-8, "metal": 1e-7})
+        )
 
     def test_tolerances_differing_past_print_precision_print_by_leg(self) -> None:
         # :g keeps 6 digits: the legs differ, so the subtitle must not merge them
-        cfg = {**self.CFG, "tracing": {"tol": {"cpu": 1e-7, "metal": 1.0000001e-7}}}
-        self.assertIn(" CPU, ", mp.workload(cfg, 1e-2))
+        self.assertIn(" CPU, ", self.workload({"cpu": 1e-7, "metal": 1.0000001e-7}))
 
 
 class TestDefaultBenchmarks(unittest.TestCase):

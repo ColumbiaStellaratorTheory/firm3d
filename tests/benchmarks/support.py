@@ -18,6 +18,7 @@ from ruamel.yaml import YAML
 
 from tooling import common as bc
 from tooling import survivor_fields as sf
+from tooling.config import BenchmarkConfig
 from tooling.analysis import collision_stats as cs
 from tooling.analysis import survivors as sv
 
@@ -29,23 +30,48 @@ N_CONSERVATION = int(CONFIG["conservation_nparticles"])
 
 RESOLUTIONS = (16, 32)  # synthetic conservation grid
 TOLERANCES = (1e-4, 1e-6, 1e-8)
+# the synthetic alphas: birth speed V0, so v / v0 is v / V0
+PARTICLE = {"mass_kg": 2.0, "charge_C": 1.0, "energy_J": 1.0}  # V0 = 1 m/s
+# complete configs, as tooling.config parses them; the files they name are
+# never read (make_plots reads a field only through survivor_fields, which
+# run_make_plots stands in for)
 LOSS_CONFIG = {
     "description": "synthetic alphas",
-    "interpolation": {"resolution": 16},
+    "boozmn_file": "synthetic_boozmn.nc",
+    "particle": PARTICLE,
+    "seed": SEED,
+    "interpolation": {"resolution": 16, "degree": 3},
     "tracing": {"tmax_s": 1e-3, "tol": 1e-6},
-    "validation": {"nparticles": N, "tmax_s": TMAX},
+    "scaling_nparticles": [100, 1000],
+    "validation": {"nparticles": N, "tmax_s": TMAX, "tmin_s": 1e-5},
 }
-# the synthetic collisional alphas: birth speed V0, so v / v0 is v / V0
-PARTICLE = {"mass_kg": 2.0, "charge_C": 1.0, "energy_J": 1.0}  # V0 = 1 m/s
 COLLISION_CONFIG = {
     **LOSS_CONFIG,
     "kind": "collisions",
     "description": "synthetic collisional alphas",
-    "particle": PARTICLE,
+    "tracing": {**LOSS_CONFIG["tracing"], "rng_seed": 0},
+    "backgrounds": {
+        "density_m3": 1e20,
+        "temperature_eV": 1e4,
+        "grid_points": 16,
+        "species": [
+            {
+                "name": "electrons",
+                "mass_kg": 9.1e-31,
+                "charge_C": -1.6e-19,
+                "density_fraction": 1.0,
+            }
+        ],
+    },
 }
 CONSERVATION_CONFIG = {
     "kind": "conservation",
     "description": "synthetic QH markers",
+    "boozmn_file": "synthetic_boozmn.nc",
+    "helicity": {"m": 1, "n": -4},
+    "particle": PARTICLE,
+    "seed": SEED,
+    "interpolation": {"degree": 3},
     "resolutions": list(RESOLUTIONS),
     "tolerances": list(TOLERANCES),
     "tracing": {"tmax_s": 1e-4, "dt_save_s": 1e-5},
@@ -365,7 +391,7 @@ def run_make_plots(root: Path, names: list[str] | None = None) -> str:
 
 
 def synthetic_survivors(
-    cfg: dict[str, Any], finals: list[np.ndarray], tmax: float
+    cfg: BenchmarkConfig, finals: list[np.ndarray], tmax: float
 ) -> list[sv.Survivors]:
     """Stand-in for survivor_fields.survivors, which rebuilds a benchmark's
     real field: the synthetic final states' s as the radial label, their

@@ -13,12 +13,11 @@ ensemble is the traced one: any other draw would show errors of order one.
 """
 
 from collections.abc import Callable
-from typing import Any
 
 import numpy as np
 
 from tooling import common as bc
-from tooling import kinds
+from tooling.config import BenchmarkConfig
 from tooling.analysis import survivors as sv
 
 # kinds traced in Cartesian coordinates: no flux label in their final states
@@ -29,27 +28,27 @@ RADIAL_NAMES = {"boozer": "s", "cartesian": "depth inside boundary [m]"}
 RADIAL_SHORT_NAMES = {"boozer": "s", "cartesian": "depth"}
 
 
-def radial_name(cfg: dict[str, Any], short: bool = False) -> str:
+def radial_name(cfg: BenchmarkConfig, short: bool = False) -> str:
     """How the survivor tables (short: the at-a-glance cell) name a
     benchmark's radial label."""
     names = RADIAL_SHORT_NAMES if short else RADIAL_NAMES
     return names[coordinates(cfg)]
 
 
-def coordinates(cfg: dict[str, Any]) -> str:
+def coordinates(cfg: BenchmarkConfig) -> str:
     """The coordinates a loss benchmark traces in, "boozer" or "cartesian"."""
-    return "cartesian" if kinds.kind_of(cfg) in CARTESIAN_KINDS else "boozer"
+    return "cartesian" if cfg.kind in CARTESIAN_KINDS else "boozer"
 
 
 def survivors(
-    cfg: dict[str, Any], finals: list[np.ndarray], tmax: float
+    cfg: BenchmarkConfig, finals: list[np.ndarray], tmax: float
 ) -> list[sv.Survivors]:
     """Each trace's markers at its end, as the survivor comparison reads them.
 
     Parameters
     ----------
     cfg : dict[str, Any]
-        Parsed config of a collisionless loss benchmark.
+        Config of a collisionless loss benchmark.
     finals : list[np.ndarray]
         (n, 5) final states of traces of its validation ensemble, n its
         nparticles.
@@ -61,7 +60,7 @@ def survivors(
     list[sv.Survivors]
         One per trace, in order. The energy error is None with waves.
     """
-    v0 = bc.particle(cfg).velocity
+    v0 = cfg.particle.velocity
     if coordinates(cfg) == "cartesian":
         mu, at = cartesian_fields(cfg, v0)
     else:
@@ -94,7 +93,7 @@ def survivors(
 EndPoints = Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]]
 
 
-def cartesian_fields(cfg: dict[str, Any], v0: float) -> tuple[np.ndarray, EndPoints]:
+def cartesian_fields(cfg: BenchmarkConfig, v0: float) -> tuple[np.ndarray, EndPoints]:
     """Magnetic moments and the end-point evaluation in a coil field.
 
     The radial label is the boundary classifier's signed distance, positive
@@ -102,9 +101,9 @@ def cartesian_fields(cfg: dict[str, Any], v0: float) -> tuple[np.ndarray, EndPoi
     """
     from tooling import cartesian as cart  # simsopt: Cartesian kinds only
 
-    field, classifier, launch = cart.build_field(cfg)
-    n = int(cfg["validation"]["nparticles"])
-    xyz, vpar = cart.sample(launch, n, int(cfg["seed"]), v0)
+    field, classifier, launch = cart.build_field(cfg.raw)
+    n = cfg.ensemble().nparticles
+    xyz, vpar = cart.sample(launch, n, cfg.seed, v0)
     field.set_points(xyz)
     mu = (v0**2 - vpar**2) / (2.0 * field.AbsB()[:, 0])
 
@@ -118,18 +117,18 @@ def cartesian_fields(cfg: dict[str, Any], v0: float) -> tuple[np.ndarray, EndPoi
 
 
 def boozer_fields(
-    cfg: dict[str, Any], v0: float
+    cfg: BenchmarkConfig, v0: float
 ) -> tuple[np.ndarray | None, EndPoints]:
     """Magnetic moments and the end-point evaluation in an equilibrium.
 
     The radial label is the flux label s of the final states. With waves
     the energy is not conserved, and the moments are None.
     """
-    _bri, field = bc.build_field(cfg)  # the radial interpolant must stay alive
+    _bri, field = bc.build_field(cfg.raw)  # the radial interpolant must stay alive
     mu = None
-    if bc.Perturbation.from_config(cfg) is None:
-        n = int(cfg["validation"]["nparticles"])
-        points, vpar = bc.sample_ensemble(field, n, cfg, v0)
+    if cfg.perturbation is None:
+        n = cfg.ensemble().nparticles
+        points, vpar = bc.sample_ensemble(field, n, cfg.raw, v0)
         mu = bc.magnetic_moments(field, points, vpar, v0)
 
     def at(final: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 
 from tooling import common as bc
+from tooling import config
 from tooling import survivor_fields as sf
 from tooling.analysis import survivors as sv
 from tests.benchmarks import BENCH_DIR
@@ -108,21 +109,26 @@ class TestTables(unittest.TestCase):
 class TestBoozerSurvivorFields(unittest.TestCase):
     """The field and moments survivor_fields rebuilds, on a small equilibrium."""
 
-    CFG = {
-        "boozmn_file": str(
-            BENCH_DIR.parent / "examples/inputs/boozmn_aten_rescaled_low_res.nc"
-        ),
-        "interpolation": {"resolution": 5, "degree": 3},
-        "particle": {"mass_kg": 6.6e-27, "charge_C": 3.2e-19, "energy_J": 5.6e-13},
-        "seed": SEED,
-        "validation": {"nparticles": 20, "tmax_s": TMAX},
-    }
+    CFG = config.parse(
+        {
+            "description": "alphas in a small equilibrium",
+            "boozmn_file": str(
+                BENCH_DIR.parent / "examples/inputs/boozmn_aten_rescaled_low_res.nc"
+            ),
+            "interpolation": {"resolution": 5, "degree": 3},
+            "particle": {"mass_kg": 6.6e-27, "charge_C": 3.2e-19, "energy_J": 5.6e-13},
+            "seed": SEED,
+            "tracing": {"tmax_s": TMAX, "tol": 1e-6},
+            "scaling_nparticles": [20],
+            "validation": {"nparticles": 20, "tmax_s": TMAX, "tmin_s": 1e-5},
+        }
+    )
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.v0 = bc.particle(cls.CFG).velocity
-        _, field = bc.build_field(cls.CFG)
-        points, vpar = bc.sample_ensemble(field, 20, cls.CFG, cls.v0)
+        cls.v0 = cls.CFG.particle.velocity
+        _, field = bc.build_field(cls.CFG.raw)
+        points, vpar = bc.sample_ensemble(field, 20, cls.CFG.raw, cls.v0)
         # markers that end where they start: the energy is the start's
         cls.start = np.column_stack((np.full(20, TMAX), points, vpar))
 
@@ -149,7 +155,7 @@ class TestBoozerSurvivorFields(unittest.TestCase):
 
     def test_radial_names(self) -> None:
         self.assertEqual(sf.radial_name(self.CFG), "s")
-        cartesian = {"kind": "cartesian_trajectories"}
+        cartesian = config.load(bc.config_path("upstream-cartesian-trajectories"))
         self.assertEqual(sf.radial_name(cartesian), "depth inside boundary [m]")
         self.assertEqual(sf.radial_name(cartesian, short=True), "depth")
 
