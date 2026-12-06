@@ -46,11 +46,12 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = config.load(config_path).raw  # a misspelt key fails here
+    typed = config.load(config_path)  # a misspelt key fails here
+    cfg = typed.raw
     species = bc.particle(cfg)
     tol = bc.tracing_tol(cfg, "cpu")
     seed = int(cfg["seed"])
-    save = bc.save_options(cfg)
+    save = bc.save_options(typed)
     coils = cart.Coils.from_config(cfg)
 
     results: dict = {
@@ -89,7 +90,7 @@ def main(config_path: Path, out_path: Path) -> None:
         return [ty[:, :5] for ty in res_tys]  # rows (t, x, y, z, vpar)
 
     final = bc.run_loss_workloads(
-        cfg,
+        typed,
         trace,
         lambda n: cart.sample(launch, n, seed, species.velocity),
         results["backend"],

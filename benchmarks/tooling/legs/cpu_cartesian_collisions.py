@@ -51,7 +51,8 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = config.load(config_path).raw  # a misspelt key fails here
+    typed = config.load(config_path)  # a misspelt key fails here
+    cfg = typed.raw
     species = bc.particle(cfg)
     tol = bc.tracing_tol(cfg, "cpu")
     rng_seed = int(cfg["tracing"]["rng_seed"])
@@ -65,7 +66,7 @@ def main(config_path: Path, out_path: Path) -> None:
         "tol": tol,
     }
     t0 = time.time()
-    bri, bfield = bc.build_field(cfg, comm=comm_world)  # births and flux label
+    bri, bfield = bc.build_field(typed, comm=comm_world)  # births and flux label
     coil_field, classifier, launch = cart.build_field(cfg)
     label = cart.flux_label(bfield, bri.nfp)
     field = cartesian_collision_field(
@@ -80,7 +81,7 @@ def main(config_path: Path, out_path: Path) -> None:
 
     def sample(n: int) -> tuple[np.ndarray, np.ndarray]:
         stz, vpar = bc.sample_ensemble(
-            bfield, n, cfg, species.velocity, comm=comm_world
+            bfield, n, typed, species.velocity, comm=comm_world
         )
         xyz = cart.cylindrical_to_cartesian(boozer_to_cylindrical(bfield, stz.copy()))
         return np.ascontiguousarray(xyz), vpar
@@ -108,7 +109,9 @@ def main(config_path: Path, out_path: Path) -> None:
         final[:, 4:6] = end[:, 4:6]
         return final
 
-    final = bcc.run_workloads(cfg, trace, sample, results["backend"], results, verbose)
+    final = bcc.run_workloads(
+        typed, trace, sample, results["backend"], results, verbose
+    )
     if verbose:
         bc.write_results(out_path, results, final)
 

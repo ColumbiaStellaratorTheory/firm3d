@@ -127,8 +127,8 @@ class TestBoozerSurvivorFields(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.v0 = cls.CFG.particle.velocity
-        _, field = bc.build_field(cls.CFG.raw)
-        points, vpar = bc.sample_ensemble(field, 20, cls.CFG.raw, cls.v0)
+        _, field = bc.build_field(cls.CFG)
+        points, vpar = bc.sample_ensemble(field, 20, cls.CFG, cls.v0)
         # markers that end where they start: the energy is the start's
         cls.start = np.column_stack((np.full(20, TMAX), points, vpar))
 

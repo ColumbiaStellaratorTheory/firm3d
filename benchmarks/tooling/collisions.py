@@ -15,6 +15,7 @@ import numpy as np
 
 from tooling import common as bc
 from tooling.analysis import collision_stats as cs
+from tooling.config import BenchmarkConfig
 
 # (points, vpar, tmax) -> (nparticles, 6) final states (t, s, theta, zeta, vpar, v)
 Tracer = Callable[[np.ndarray, np.ndarray, float], np.ndarray]
@@ -34,7 +35,7 @@ def snap_survivor_times(final: np.ndarray, tmax: float) -> np.ndarray:
 
 
 def run_workloads(
-    cfg: dict[str, Any],
+    cfg: BenchmarkConfig,
     trace: Tracer,
     sample: Sampler,
     backend: str,
@@ -45,8 +46,8 @@ def run_workloads(
 
     Parameters
     ----------
-    cfg : dict[str, Any]
-        Parsed benchmark config.
+    cfg : BenchmarkConfig
+        The benchmark's config.
     trace : Tracer
         The leg's tracer.
     sample : Sampler
@@ -66,7 +67,7 @@ def run_workloads(
     np.ndarray
         (nparticles, 6) final states of the validation ensemble.
     """
-    v0 = bc.particle(cfg).velocity
+    v0 = cfg.particle.velocity
     finals: list[np.ndarray] = []
 
     def record(

@@ -43,7 +43,8 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = config.load(config_path).raw  # a misspelt key fails here
+    typed = config.load(config_path)  # a misspelt key fails here
+    cfg = typed.raw
     species = bc.particle(cfg)
     tol = bc.tracing_tol(cfg, "metal")
     rng_seed = int(cfg["tracing"]["rng_seed"])
@@ -55,7 +56,7 @@ def main(config_path: Path, out_path: Path) -> None:
         "tol": tol,
     }
     t0 = time.time()
-    bri, bfield = bc.build_field(cfg)  # the equilibrium: births and flux label
+    bri, bfield = bc.build_field(typed)  # the equilibrium: births and flux label
     coils, classifier, _ = cart.build_field(cfg)
     results["field_build_s"] = time.time() - t0
     print(f"equilibrium and coil field build: {results['field_build_s']:.1f} s")
@@ -69,7 +70,7 @@ def main(config_path: Path, out_path: Path) -> None:
     print(f"CATAPULT table build: {results['table_build_s']:.1f} s", flush=True)
 
     def sample(n: int) -> tuple[np.ndarray, np.ndarray]:
-        stz, vpar = bc.sample_ensemble(bfield, n, cfg, species.velocity)
+        stz, vpar = bc.sample_ensemble(bfield, n, typed, species.velocity)
         xyz = cart.cylindrical_to_cartesian(boozer_to_cylindrical(bfield, stz.copy()))
         return np.ascontiguousarray(xyz), vpar
 
@@ -97,7 +98,7 @@ def main(config_path: Path, out_path: Path) -> None:
     trace(pts, vp, bc.WARMUP_TMAX_S)
 
     final = bcc.run_workloads(
-        cfg, trace, sample, results["backend"], results, verbose=True
+        typed, trace, sample, results["backend"], results, verbose=True
     )
     bc.write_results(out_path, results, final)
 

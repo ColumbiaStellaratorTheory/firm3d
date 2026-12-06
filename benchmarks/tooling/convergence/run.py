@@ -28,6 +28,7 @@ from typing import Any
 import numpy as np
 
 from tooling import common as bc
+from tooling import config
 from tooling import fingerprints as fp
 from tooling import machine as mach
 from tooling.convergence import study as st
@@ -92,18 +93,18 @@ def run_metal(
     from firm3d.catapult.field import CatapultBoozerField
     from tooling.legs import metal_loss
 
-    base = bc.load_config(bc.config_path(case.benchmark))
-    species = bc.particle(base)
+    base = config.load(bc.config_path(case.benchmark))
+    species = base.particle
     record = provenance(cfg, case, spec, base)
 
     t0 = time.time()
     bri, sampling_field = bc.build_field(base)
     if spec.table_from == "radial_interpolant":
         source: Any = bri
-    elif spec.resolution == base["interpolation"]["resolution"]:
+    elif spec.resolution == base.resolution():
         source = sampling_field
     else:  # the CPU's interpolant at the run's resolution
-        source = bc.build_field(spec.benchmark_config(base))[1]
+        source = bc.build_field(run_config(spec, base))[1]
     cfield = CatapultBoozerField(
         source, spec.resolution, spec.resolution, spec.resolution, precision="single"
     )
@@ -117,7 +118,7 @@ def run_metal(
         )
 
     warm_points, warm_vpar = bc.sample_particles(
-        sampling_field, bc.WARMUP_PARTICLES, int(base["seed"]), species.velocity
+        sampling_field, bc.WARMUP_PARTICLES, base.seed, species.velocity
     )
     tracer(warm_points, warm_vpar, bc.WARMUP_TMAX_S)  # compiles the pipelines
     points, vpar = bc.sample_ensemble(
@@ -135,8 +136,8 @@ def run_cpu(
     from firm3d.util.mpi import comm_world, verbose
     from tooling.legs import cpu_loss
 
-    base = bc.load_config(bc.config_path(case.benchmark))
-    species = bc.particle(base)
+    base = config.load(bc.config_path(case.benchmark))
+    species = base.particle
     record = provenance(cfg, case, spec, base) if verbose else {}
     ranks = comm_world.size if comm_world is not None else 1
     if ranks != spec.ranks:
@@ -144,10 +145,10 @@ def run_cpu(
 
     t0 = time.time()
     bri, sampling_field = bc.build_field(base, comm=comm_world)
-    if spec.resolution == base["interpolation"]["resolution"]:
+    if spec.resolution == base.resolution():
         traced = sampling_field
     else:
-        traced = bc.build_field(spec.benchmark_config(base), comm=comm_world)[1]
+        traced = bc.build_field(run_config(spec, base), comm=comm_world)[1]
     record["field_build_s"] = time.time() - t0
 
     def tracer(points: np.ndarray, vpar: np.ndarray, tmax: float) -> list[np.ndarray]:
@@ -161,6 +162,13 @@ def run_cpu(
     final = trace_and_record(tracer, points, vpar, case, spec, record, verbose)
     if verbose:
         write_run(out_dir, case, spec, record, final)
+
+
+def run_config(
+    spec: st.RunSpec, base: config.BenchmarkConfig
+) -> config.BenchmarkConfig:
+    """The base benchmark's config with the run's field and tolerance, checked."""
+    return config.parse(spec.benchmark_config(base.raw))
 
 
 def write_run(
@@ -216,7 +224,7 @@ def field_error(
     bri: Any,
     sampling_field: Any,
     spec: st.RunSpec,
-    base: dict[str, Any],
+    base: config.BenchmarkConfig,
 ) -> dict[str, Any]:
     """The GPU table's error at the study's points, evaluated by the Metal
     kernel's own interpolation in float32: against the radial interpolant,
@@ -242,7 +250,7 @@ def field_error(
     errors: dict[str, Any] = {
         "vs_radial_interpolant": st.column_errors(table, evaluate(bri, points))
     }
-    if spec.resolution == base["interpolation"]["resolution"]:
+    if spec.resolution == base.resolution():
         errors["vs_cpu_interpolant"] = st.column_errors(
             table, evaluate(sampling_field, points)
         )
@@ -256,7 +264,10 @@ def evaluate(field: Any, points: np.ndarray) -> np.ndarray:
 
 
 def provenance(
-    cfg: dict[str, Any], case: st.Case, spec: st.RunSpec, base: dict[str, Any]
+    cfg: dict[str, Any],
+    case: st.Case,
+    spec: st.RunSpec,
+    base: config.BenchmarkConfig,
 ) -> dict[str, Any]:
     """What a run records about what it computed and with which code."""
     import firm3dpp
@@ -278,9 +289,9 @@ def provenance(
         "nparticles": case.nparticles,
         "tmax_s": case.tmax_s,
         "study_config": cfg,
-        "benchmark_config": spec.benchmark_config(base),
+        "benchmark_config": spec.benchmark_config(base.raw),
         "fingerprints": {
-            **fp.workload_fingerprints(base),
+            **fp.workload_fingerprints(base.raw),
             "metal_sources": fp.metal_sources_sha256(),
         },
         # firm3d is imported from wherever the venv installed it, which

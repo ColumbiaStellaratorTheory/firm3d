@@ -37,7 +37,8 @@ def main(config_path: Path, out_path: Path) -> None:
     out_path : Path
         JSON results file to write.
     """
-    cfg = config.load(config_path).raw  # a misspelt key fails here
+    typed = config.load(config_path)  # a misspelt key fails here
+    cfg = typed.raw
     species = bc.particle(cfg)
     tol = bc.tracing_tol(cfg, "cpu")
     rng_seed = int(cfg["tracing"]["rng_seed"])
@@ -50,7 +51,7 @@ def main(config_path: Path, out_path: Path) -> None:
         "tol": tol,
     }
     t0 = time.time()
-    _, field = bc.build_field(cfg, comm=comm_world)
+    _, field = bc.build_field(typed, comm=comm_world)
     results["field_build_s"] = time.time() - t0
     if verbose:
         print(f"equilibrium build: {results['field_build_s']:.1f} s", flush=True)
@@ -75,9 +76,11 @@ def main(config_path: Path, out_path: Path) -> None:
         return np.array([ty[-1, :6] for ty in res_tys])
 
     def sample(n: int) -> tuple[np.ndarray, np.ndarray]:
-        return bc.sample_ensemble(field, n, cfg, species.velocity, comm=comm_world)
+        return bc.sample_ensemble(field, n, typed, species.velocity, comm=comm_world)
 
-    final = bcc.run_workloads(cfg, trace, sample, results["backend"], results, verbose)
+    final = bcc.run_workloads(
+        typed, trace, sample, results["backend"], results, verbose
+    )
     if verbose:
         bc.write_results(out_path, results, final)
 
