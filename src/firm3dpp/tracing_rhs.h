@@ -97,15 +97,10 @@ __forceinline__ __host__ __device__ void gc_boozer_xdot(T modB, T dmodBdpsi, T d
 
 template<typename T>
 __forceinline__ __device__ __host__ void gc_boozer_vacuum_saw_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
-    T mu, T x1, T x2, T v_par, T saw_dphidpsi, T saw_dphidtheta, T saw_dphidzeta, T saw_alphadot_G, T saw_dalphadpsi_G, T saw_dalphadtheta_G,
-    T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
+    T mu, T v_par, T saw_dphidpsi, T saw_dphidtheta, T saw_dphidzeta, T saw_alphadot_G, T saw_dalphadpsi_G, T saw_dalphadtheta_G,
+    T* __restrict__ s_dot, T* __restrict__ theta_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
     T mass, T charge, T inv_psi0, T inv_psi0_charge){
 
-    T s = hypot(x1, x2);
-    T inv_s = hd_rhypot(x1, x2);
-    T cos_theta = x1 * inv_s;
-    T sin_theta = x2 * inv_s;
-    
     T vpar_over_modB = v_par / modB;
     T vpar_modB_over_G = v_par*modB / G;
     T fak1_over_q = mass * (v_par*vpar_over_modB + mu) / charge;
@@ -115,8 +110,8 @@ __forceinline__ __device__ __host__ void gc_boozer_vacuum_saw_xdot(T modB, T dmo
     T sdot = (-dmodBdtheta*fak1_over_q + saw_dalphadtheta_G*vpar_modB_over_G - saw_dphidtheta) * inv_psi0;
     T tdot = (dmodBdpsi*fak1_over_q) + iota_minus_dalphadpsi_G*vpar_modB_over_G + saw_dphidpsi;
 
-    x1_dot[0] = sdot*cos_theta - (x2 * tdot);
-    x2_dot[0] = sdot*sin_theta + (x1 * tdot);
+    s_dot[0] = sdot;
+    theta_dot[0] = tdot;
     zeta_dot[0] = vpar_modB_over_G;
     v_par_dot[0] = -modB/(G*mass) * (mass*mu*(dmodBdzeta + saw_dalphadtheta_G*dmodBdpsi \
                 + dmodBdtheta*iota_minus_dalphadpsi_G) + charge*(saw_alphadot_G \
@@ -124,18 +119,30 @@ __forceinline__ __device__ __host__ void gc_boozer_vacuum_saw_xdot(T modB, T dmo
                 + vpar_over_modB * (dmodBdtheta*saw_dphidpsi - dmodBdpsi*saw_dphidtheta);
 }
 
+template<typename T>
+__forceinline__ __host__ __device__ void gc_boozer_nok_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
+    T mu, T v_par, T* __restrict__ s_dot, T* __restrict theta_dot, T* __restrict zeta_dot, T* __restrict vpar_dot,
+    T mass, T charge, T psi0){
 
+    T v_perp2 = 2*mu*modB;
+    T fak1 = mass*v_par*v_par/modB + mass*mu;
+    T D = ((charge + mass*v_par*dIdpsi/modB)*G - (-charge*iota + mass*v_par*dGdpsi/modB)*I)/iota;
+    T F = (charge + mass*v_par*dIdpsi/modB);
+    T C = (-charge*iota + mass*v_par*dGdpsi/modB);
+
+    s_dot[0] = (I*dmodBdzeta - G*dmodBdtheta)*fak1/(D*iota*psi0);
+    theta_dot[0] = (G*dmodBdpsi*fak1 - (-charge*iota + mass*v_par*dGdpsi/modB)*v_par*modB)/(D*iota);
+    zeta_dot[0] = ((charge + mass*v_par*dIdpsi/modB)*v_par*modB - dmodBdpsi*fak1*I)/(D*iota);
+    vpar_dot[0] = modB*mu*(dmodBdtheta*C - dmodBdzeta*F)/(F*G-C*I);
+
+}
 
 template<typename T>
 __forceinline__ __host__ __device__ void gc_boozer_nok_saw_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
-    T mu, T x1, T x2, T v_par, T saw_dphidpsi, T saw_dphidtheta, T saw_dphidzeta, T saw_alpha, T saw_alphadot, T saw_dalphadpsi, T saw_dalphadtheta, T saw_dalphadzeta,
-    T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
+    T mu, T v_par, T saw_dphidpsi, T saw_dphidtheta, T saw_dphidzeta, T saw_alpha, T saw_alphadot, T saw_dalphadpsi, T saw_dalphadtheta, T saw_dalphadzeta,
+    T* __restrict__ s_dot, T* __restrict__ theta_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
     T mass, T charge, T inv_psi0, T inv_psi0_charge){
-    T s = hypot(x1, x2);
-    T inv_s = hd_rhypot(x1, x2);
-    T cos_theta = x1 * inv_s;
-    T sin_theta = x2 * inv_s;
-
+    
     T vpar_over_modB = v_par / modB;
     T fak1 = mass*(v_par*vpar_over_modB + mu);
     T iota_minus_alpha_dGdpsi = iota - saw_alpha*dGdpsi;
@@ -148,9 +155,9 @@ __forceinline__ __host__ __device__ void gc_boozer_nok_saw_xdot(T modB, T dmodBd
     T tdot = (G*charge*saw_dphidpsi + modB*charge*v_par*(-saw_dalphadpsi*G + iota_minus_alpha_dGdpsi) - dGdpsi*mass*v_par*v_par \
                     + dmodBdpsi*G*fak1)*denom;
 
-    x1_dot[0] = sdot*cos_theta - x2*tdot;
-    x2_dot[0] = sdot*sin_theta + x1*tdot;
-
+        
+    s_dot[0] = sdot;
+    theta_dot[0] = tdot;
     T one_dalphadpsiI_alphadIdpsi = 1 + saw_dalphadpsi*I + alpha_dIdpsi;
     zeta_dot[0] = (-I*(dmodBdpsi*mass*mu + saw_dphidpsi*charge) + modB*charge*v_par*one_dalphadpsiI_alphadIdpsi \
                     + mass*v_par*vpar_over_modB * (modB*dIdpsi - dmodBdpsi*I))*denom;

@@ -484,9 +484,16 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
         if(tid == 0 && is_valid[p]){
 
             gc_boozer_vacuum_saw_xdot<T>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota,
-                mu_val, x1, x2, v_par, dphidpsi, dphidtheta, dphidzeta, alphadot_G, dalphadpsi_G, dalphadtheta_G,
+                mu_val, v_par, dphidpsi, dphidtheta, dphidzeta, alphadot_G, dalphadpsi_G, dalphadtheta_G,
                 &derivs[0*PARTICLES_PER_BLOCK + p], &derivs[1*PARTICLES_PER_BLOCK + p], &derivs[2*PARTICLES_PER_BLOCK + p], &derivs[3*PARTICLES_PER_BLOCK + p],
                 mass_d, charge_d, inv_psi0_d, inv_psi0_charge_d);
+
+            // derivs now contains [s_dot, theta_dot, zeta_dot, v_par_dot] in Boozer coordinates
+            // map back to tracing coordinates (x1, x2, zeta, v_par)
+            T s_dot = derivs[0*PARTICLES_PER_BLOCK + p];
+            T theta_dot = derivs[1*PARTICLES_PER_BLOCK + p];
+            derivs[0*PARTICLES_PER_BLOCK + p] = s_dot*x1*inv_s - x2*theta_dot;
+            derivs[1*PARTICLES_PER_BLOCK + p] = s_dot*x2*inv_s + x1*theta_dot;
 
             // if collisions are turned on, write out the magnitude of the magnetic field
             if constexpr (coll){
@@ -619,9 +626,16 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
 
         if(tid == 0 && is_valid[p]){
             gc_boozer_nok_saw_xdot<T>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota,
-                mu_val, x1, x2, v_par, dphidpsi, dphidtheta, dphidzeta, alpha, alphadot, dalphadpsi, dalphadtheta,  dalphadzeta,
+                mu_val, v_par, dphidpsi, dphidtheta, dphidzeta, alpha, alphadot, dalphadpsi, dalphadtheta,  dalphadzeta,
                 &derivs[0*PARTICLES_PER_BLOCK+p], &derivs[1*PARTICLES_PER_BLOCK+p], &derivs[2*PARTICLES_PER_BLOCK+p], &derivs[3*PARTICLES_PER_BLOCK+p],
                 mass_d, charge_d, inv_psi0_d, inv_psi0_charge_d);
+
+            // derivs now contains [s_dot, theta_dot, zeta_dot, v_par_dot] in Boozer coordinates
+            // map back to tracing coordinates (x1, x2, zeta, v_par)
+            T s_dot = derivs[0*PARTICLES_PER_BLOCK + p];
+            T theta_dot = derivs[1*PARTICLES_PER_BLOCK + p];
+            derivs[0*PARTICLES_PER_BLOCK + p] = s_dot*x1*inv_s - x2*theta_dot;
+            derivs[1*PARTICLES_PER_BLOCK + p] = s_dot*x2*inv_s + x1*theta_dot;
 
             // if collisions are turned on, write out the magnitude of the magnetic field
             if constexpr (coll){

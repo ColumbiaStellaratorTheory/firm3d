@@ -79,10 +79,8 @@ class GuidingCenterVacuumBoozerRHS : public BaseRHS {
             double dmodBds = modB_derivs(0);
             double dmodBdtheta = modB_derivs(1);
             double dmodBdzeta = modB_derivs(2);
-            double v_perp2 = 2*mu*modB;
-            double fak1 = m*v_par*v_par/modB + m*mu;
 
-            gc_boozer_vacuum_xdot(modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota,
+            gc_boozer_vacuum_xdot<double>(modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota,
                 mu, v_par,
                 &stzvdot[0], &stzvdot[1], &stzvdot[2], &stzvdot[3],
                 m, 1.0 / (q*psi0));
@@ -160,13 +158,15 @@ class GuidingCenterVacuumBoozerPerturbedRHS : public BaseRHS {
             auto psi0 = field->psi0;
             double modB = field->modB_ref()(0);
             double G = field->G_ref()(0);
+            double dGdpsi = field->dGds_ref()(0)/psi0;
+            double I = field->I_ref()(0)/psi0;
+            double dIdpsi = field->dIds_ref()(0)/psi0;
             double iota = field->iota_ref()(0);
             auto modB_derivs = field->modB_derivs_ref();
             double dmodBdpsi = modB_derivs(0)/psi0;
             double dmodBdtheta = modB_derivs(1);
             double dmodBdzeta = modB_derivs(2);
-            double v_perp2 = 2*mu*modB;
-            double fak1 = m*v_par*v_par/modB + m*mu;
+
             double dPhidpsi = perturbed_field->dPhidpsi_ref()(0);
             double dPhidtheta = perturbed_field->dPhidtheta_ref()(0);
             double dPhidzeta = perturbed_field->dPhidzeta_ref()(0);
@@ -174,13 +174,11 @@ class GuidingCenterVacuumBoozerPerturbedRHS : public BaseRHS {
             double dalphadpsi = perturbed_field->dalphadpsi_ref()(0);
             double dalphadtheta = perturbed_field->dalphadtheta_ref()(0);
 
-            stzvtdot[0] = (-dmodBdtheta*fak1/q + dalphadtheta*modB*v_par - dPhidtheta)/psi0;
-            stzvtdot[1] = dmodBdpsi*fak1/q + (iota - dalphadpsi*G)*v_par*modB/G + dPhidpsi;
-            stzvtdot[2] = v_par*modB/G;
-            stzvtdot[3] = -modB/(G*m) * (m*mu*(dmodBdzeta + dalphadtheta*dmodBdpsi*G \
-                    + dmodBdtheta*(iota - dalphadpsi*G)) + q*(alphadot*G \
-                    + dalphadtheta*G*dPhidpsi + (iota - dalphadpsi*G)*dPhidtheta + dPhidzeta)) \
-                    + v_par/modB * (dmodBdtheta*dPhidpsi - dmodBdpsi*dPhidtheta);
+            gc_boozer_vacuum_saw_xdot<double>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota,
+                mu, v_par, dPhidpsi, dPhidtheta, dPhidzeta, alphadot*G, dalphadpsi*G, dalphadtheta*G, 
+                &stzvtdot[0], &stzvtdot[1], &stzvtdot[2], &stzvtdot[3],
+                m, q, 1.0/psi0, 1.0/(psi0*q)
+            );
             stzvtdot[4] = 1;
 
             stzvtdot_to_ydot(stzvtdot, stzvt, dydt, axis, vnorm, tnorm);
@@ -269,15 +267,12 @@ class GuidingCenterNoKBoozerPerturbedRHS : public BaseRHS {
             double dGdpsi = field->dGds_ref()(0)/psi0;
             double dIdpsi = field->dIds_ref()(0)/psi0;
             double iota = field->iota_ref()(0);
-            double diotadpsi = field->diotads_ref()(0)/psi0;
+
             auto modB_derivs = field->modB_derivs_ref();
             double dmodBdpsi = modB_derivs(0)/psi0;
             double dmodBdtheta = modB_derivs(1);
             double dmodBdzeta = modB_derivs(2);
 
-
-            double v_perp2 = 2*mu*modB;
-            double fak1 = m*v_par*v_par/modB + m*mu;
             double dPhidpsi = perturbed_field->dPhidpsi_ref()(0);
             double dPhidtheta = perturbed_field->dPhidtheta_ref()(0);
             double dPhidzeta = perturbed_field->dPhidzeta_ref()(0);
@@ -286,25 +281,12 @@ class GuidingCenterNoKBoozerPerturbedRHS : public BaseRHS {
             double dalphadpsi = perturbed_field->dalphadpsi_ref()(0);
             double dalphadtheta = perturbed_field->dalphadtheta_ref()(0);
             double dalphadzeta = perturbed_field->dalphadzeta_ref()(0);
-            double denom = (q*(G + I*(-alpha*dGdpsi + iota) + alpha*G*dIdpsi)
-                + m*v_par/modB * (-dGdpsi*I + G*dIdpsi)); // q*G in vacuum
 
+            gc_boozer_nok_saw_xdot<double>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota,
+                mu, v_par, dPhidpsi, dPhidtheta, dPhidzeta, alpha, alphadot, dalphadpsi, dalphadtheta, dalphadzeta,
+                &stzvtdot[0], &stzvtdot[1], &stzvtdot[2], &stzvtdot[3],
+                m, q, 1.0/psi0, 1.0/(psi0*q));
 
-            stzvtdot[0] = (-G*dPhidtheta*q + I*dPhidzeta*q + modB*q*v_par*(dalphadtheta*G-dalphadzeta*I) + (-dmodBdtheta*G + dmodBdzeta*I)*fak1)/(denom*psi0);
-            stzvtdot[1] = (G*q*dPhidpsi + modB*q*v_par*(-dalphadpsi*G - alpha*dGdpsi + iota) - dGdpsi*m*v_par*v_par \
-                      + dmodBdpsi*G*fak1)/denom;
-            stzvtdot[2] = (-I*(dmodBdpsi*m*mu + dPhidpsi*q) + modB*q*v_par*(1 + dalphadpsi*I + alpha*dIdpsi) \
-                      + m*v_par*v_par/modB * (modB*dIdpsi - dmodBdpsi*I))/denom;
-            stzvtdot[3] = (modB*q/m * ( -m*mu * (dmodBdzeta*(1 + dalphadpsi*I + alpha*dIdpsi) \
-                      + dmodBdpsi*(dalphadtheta*G - dalphadzeta*I) + dmodBdtheta*(iota - alpha*dGdpsi - dalphadpsi*G)) \
-                      - q*(alphadot*(G + I*(iota - alpha*dGdpsi) + alpha*G*dIdpsi) \
-                      + (dalphadtheta*G - dalphadzeta*I)*dPhidpsi \
-                      + (iota - alpha*dGdpsi - dalphadpsi*G)*dPhidtheta \
-                      + (1 + alpha*dIdpsi + dalphadpsi*I)*dPhidzeta)) \
-                      + q*v_par/modB * ((dmodBdtheta*G - dmodBdzeta*I)*dPhidpsi \
-                      + dmodBdpsi*(I*dPhidzeta - G*dPhidtheta)) \
-                      + v_par*(m*mu*(dmodBdtheta*dGdpsi - dmodBdzeta*dIdpsi) \
-                      + q*(alphadot*(dGdpsi*I-G*dIdpsi) + dGdpsi*dPhidtheta - dIdpsi*dPhidzeta)))/denom;
             stzvtdot[4] = 1;
 
             stzvtdot_to_ydot(stzvtdot, stzvt, dydt, axis, vnorm, tnorm);
@@ -365,16 +347,15 @@ class GuidingCenterNoKBoozerRHS : public BaseRHS {
             double dmodBdpsi = modB_derivs(0)/psi0;
             double dmodBdtheta = modB_derivs(1);
             double dmodBdzeta = modB_derivs(2);
+
             double v_perp2 = 2*mu*modB;
             double fak1 = m*v_par*v_par/modB + m*mu;
             double D = ((q + m*v_par*dIdpsi/modB)*G - (-q*iota + m*v_par*dGdpsi/modB)*I)/iota;
             double F = (q + m*v_par*dIdpsi/modB);
             double C = (-q*iota + m*v_par*dGdpsi/modB);
 
-            stzvdot[0] = (I*dmodBdzeta - G*dmodBdtheta)*fak1/(D*iota*psi0);
-            stzvdot[1] = (G*dmodBdpsi*fak1 - (-q*iota + m*v_par*dGdpsi/modB)*v_par*modB)/(D*iota);
-            stzvdot[2] = ((q + m*v_par*dIdpsi/modB)*v_par*modB - dmodBdpsi*fak1*I)/(D*iota);
-            stzvdot[3] = modB*mu*(dmodBdtheta*C - dmodBdzeta*F)/(F*G-C*I);
+            gc_boozer_nok_xdot(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota,
+                mu, v_par, &stzvdot[0], &stzvdot[1], &stzvdot[2], &stzvdot[3], m, q, psi0);
 
             stzvtdot_to_ydot(stzvdot, stzv, dydt, axis, vnorm, tnorm);
         }
