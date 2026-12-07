@@ -23,7 +23,7 @@ traces in double.
 <!-- make_plots:summary -->
 | Machine | Runs | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 96.4 s / 5.4 s | 17.8× | 192.9 s / 10.0 s | 19.2× | 1 / 1 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 99.9 s / 4.4 s | 22.6× | 200.0 s / 8.0 s | 25.1× | 1 / 2 |
 
 Timings are each machine's medians over its runs of this benchmark (Runs), each of which
 times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing
@@ -36,8 +36,8 @@ Repeats of the same CPU work on an M4 MacBook Pro in use varied by up to 20%
 
 **Speedup not like for like** on MacBook Pro (Mac16,1) · Apple M4 · CPU 10
 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1: at tol 1e-6, the GPU's mean
-speed at tmax differs from the CPU's by -5.8e-04 v0 (95% CI -8.4e-04 to
--3.2e-04), beyond the sampling noise, so at this setting the two backends do
+speed at tmax differs from the CPU's by -5.7e-04 v0 (95% CI -8.4e-04 to
+-3.1e-04), beyond the sampling noise, so at this setting the two backends do
 not trace the same physics. The text below says why, where it is known.
 <!-- /make_plots:summary -->
 
@@ -88,7 +88,7 @@ p-values how unlikely chance alone makes that.
 <!-- make_plots:distributions -->
 | Machine | Traces | Paired | v / v0 | pitch | s |
 | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 9,998 | shift -5.8e-04 (-8.4e-04 to -3.2e-04); spread ×0.989; KS D 0.021, p 0.022; AD p 0.012 | shift +4.8e-04 (-2.5e-03 to +3.4e-03); spread ×0.998; KS D 0.008, p 0.91; AD p ≥ 0.25 | shift -2.8e-04 (-1.2e-03 to +6.3e-04); spread ×0.994; KS D 0.008, p 0.94; AD p ≥ 0.25 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 9,997 | shift -5.7e-04 (-8.4e-04 to -3.1e-04); spread ×0.993; KS D 0.023, p 0.0096; AD p 0.015 | shift +2.7e-03 (-2.3e-04 to +5.7e-03); spread ×0.998; KS D 0.008, p 0.94; AD p ≥ 0.25 | shift -8.4e-04 (-1.7e-03 to +7.6e-05); spread ×0.996; KS D 0.006, p 0.99; AD p ≥ 0.25 |
 <!-- /make_plots:distributions -->
 
 ## Upstream's CUDA run, for reference
@@ -108,7 +108,7 @@ be set against upstream's with the comparison above.
 | Machine | Traces | Paired | v / v0 | pitch | s |
 | --- | --- | --- | --- | --- | --- |
 | MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CUDA double vs CPU | 9,997 | shift +7.8e-04 (+5.2e-04 to +1.0e-03); spread ×1.015; KS D 0.025, p 0.0037; AD p ≤ 0.001 | shift -3.7e-04 (-3.4e-03 to +2.6e-03); spread ×1.002; KS D 0.007, p 0.97; AD p ≥ 0.25 | shift +2.5e-04 (-6.8e-04 to +1.2e-03); spread ×1.002; KS D 0.006, p 1; AD p ≥ 0.25 |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CUDA double vs GPU | 9,997 | shift +2.0e-04 (-5.9e-05 to +4.5e-04); spread ×1.005; KS D 0.013, p 0.42; AD p ≥ 0.25 | shift -1.9e-05 (-3.0e-03 to +2.9e-03); spread ×1.000; KS D 0.006, p 0.99; AD p ≥ 0.25 | shift +1.3e-05 (-9.1e-04 to +9.4e-04); spread ×0.997; KS D 0.008, p 0.93; AD p ≥ 0.25 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CUDA double vs GPU | 9,997 | shift +2.1e-04 (-5.1e-05 to +4.6e-04); spread ×1.009; KS D 0.012, p 0.44; AD p ≥ 0.25 | shift +2.3e-03 (-6.7e-04 to +5.2e-03); spread ×1.000; KS D 0.009, p 0.84; AD p ≥ 0.25 | shift -5.8e-04 (-1.5e-03 to +3.5e-04); spread ×0.998; KS D 0.006, p 1; AD p ≥ 0.25 |
 
 Reference: the first 10,000 particles of
 `gpu_boozer_collisional_tracing_particle_data.csv` (sha256 `fb646cd9ef13`),

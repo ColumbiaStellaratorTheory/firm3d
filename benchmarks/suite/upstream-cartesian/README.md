@@ -34,7 +34,7 @@ this benchmark.
 <!-- make_plots:summary -->
 | Machine | Runs | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 61.8 s / 8.5 s | 7.3× | 122.6 s / 16.0 s | 7.7× | 0 / 0 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 56.2 s / 5.8 s | 9.7× | 113.1 s / 10.6 s | 10.7× | 0 / 0 |
 
 Timings are each machine's medians over its runs of this benchmark (Runs), each of which
 times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing
@@ -77,7 +77,7 @@ mostly as both legs losing none.
 <!-- make_plots:survivors -->
 | Machine | Traces | Paired | depth inside boundary [m] | pitch | energy error |
 | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 10,000 | shift -2.7e-03 (-5.7e-03 to +2.2e-04); spread ×0.985; KS D 0.014, p 0.31; AD p 0.2 | shift +1.5e-04 (-3.2e-03 to +3.5e-03); spread ×1.005; KS D 0.006, p 0.99; AD p ≥ 0.25 | median abs 5.1e-04 (CPU) / 1.7e-03 (GPU); shift +3.1e-03 (+3.0e-03 to +3.2e-03) |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 10,000 | shift -2.3e-03 (-5.3e-03 to +7.0e-04); spread ×0.997; KS D 0.013, p 0.35; AD p ≥ 0.25 | shift +4.4e-04 (-2.9e-03 to +3.8e-03); spread ×1.004; KS D 0.007, p 0.97; AD p ≥ 0.25 | median abs 5.1e-04 (CPU) / 1.7e-03 (GPU); shift +3.1e-03 (+3.0e-03 to +3.2e-03) |
 <!-- /make_plots:survivors -->
 
 ![Radial label, pitch, and energy error at tmax](plots/survivors.png)

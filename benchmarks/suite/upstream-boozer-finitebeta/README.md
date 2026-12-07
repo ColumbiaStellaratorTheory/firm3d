@@ -29,7 +29,7 @@ the last bit.
 <!-- make_plots:summary -->
 | Machine | Runs | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 296.0 s / 7.9 s | 37.6× | 589.2 s / 14.8 s | 39.8× | 1071 / 1092 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 292.7 s / 5.9 s | 49.4× | 568.3 s / 11.2 s | 50.8× | 1071 / 1080 |
 
 Timings are each machine's medians over its runs of this benchmark (Runs), each of which
 times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing
@@ -58,7 +58,7 @@ Repeats of the same CPU work on an M4 MacBook Pro in use varied by up to 20%
 <!-- make_plots:physics -->
 | Machine | CPU vs GPU | Reference GPU vs GPU | Reference CPU vs CPU |
 | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 751 fates differ (365 / 386), p 0.47; losses +2% (95% CI -3% to +7%); loss time ×1.006, p 0.066 | reference | reference |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 745 fates differ (368 / 377), p 0.77; losses +1% (95% CI -4% to +6%); loss time ×1.003, p 0.53 | reference | reference |
 <!-- /make_plots:physics -->
 
 The comparisons are those described on the
@@ -75,7 +75,7 @@ scale: on one A100, its double- and single-precision traces of the same
 <!-- make_plots:survivors -->
 | Machine | Traces | Paired | s | pitch | energy error |
 | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 8,543 | shift -1.1e-03 (-2.8e-03 to +6.1e-04); spread ×1.002; KS D 0.008, p 0.96; AD p ≥ 0.25 | shift +1.1e-03 (-8.0e-04 to +3.0e-03); spread ×1.002; KS D 0.006, p 1; AD p ≥ 0.25 | median abs 3.4e-03 (CPU) / 3.2e-03 (GPU); shift +1.1e-03 (+9.3e-04 to +1.4e-03) |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | CPU vs GPU | 8,552 | shift -3.4e-04 (-2.0e-03 to +1.4e-03); spread ×1.001; KS D 0.007, p 0.97; AD p ≥ 0.25 | shift +5.3e-04 (-1.4e-03 to +2.4e-03); spread ×1.002; KS D 0.005, p 1; AD p ≥ 0.25 | median abs 3.4e-03 (CPU) / 3.2e-03 (GPU); shift +9.8e-04 (+7.6e-04 to +1.2e-03) |
 <!-- /make_plots:survivors -->
 
 ![Radial label, pitch, and energy error at tmax](plots/survivors.png)
@@ -111,7 +111,7 @@ disagreement, the scale to read the others against.
 <!-- make_plots:reference -->
 | Machine | CUDA double vs CPU | CUDA double vs GPU | CUDA single vs GPU |
 | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 759 fates differ (400 / 359), p 0.15; losses -4% (95% CI -8% to +1%); loss time ×0.997, p 0.91 | 738 fates differ (379 / 359), p 0.48; losses -2% (95% CI -6% to +3%); loss time ×1.000, p 0.94 | 751 fates differ (375 / 376), p 1; losses +0% (95% CI -5% to +5%); loss time ×1.000, p 0.28 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 759 fates differ (400 / 359), p 0.15; losses -4% (95% CI -8% to +1%); loss time ×0.997, p 0.91 | 728 fates differ (380 / 348), p 0.25; losses -3% (95% CI -8% to +2%); loss time ×1.000, p 0.54 | 727 fates differ (369 / 358), p 0.71; losses -1% (95% CI -6% to +4%); loss time ×1.000, p 0.57 |
 
 CUDA double vs CUDA single, the same 10,000 particles: 769 fates differ (395
 / 374), p 0.47; losses -2% (95% CI -7% to +3%); loss time ×0.999, p 0.081.
