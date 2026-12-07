@@ -12,21 +12,40 @@ separates the numerical error sources *inside* FIRM3D. This page plans
 the check from *outside*: the same equilibrium, markers, loss
 definition and tracing time, traced by an independent code.
 
-Nothing here has been installed or run. Install routes and input
-formats are as the codes documented them as of 2026; check each against
-the code's current manual before starting.
+This page is the plan; the
+[outside-code study](../../benchmarks/studies/outside-code/README.md)
+carries it out, and records how each code was built and run. Install
+routes and input formats below are as the codes documented them as of
+2026; check each against the code's current manual before starting.
 
 ## What any comparison needs
 
-1. **The same equilibrium, from its VMEC file.** For Wistell-A the
-   repository has the VMEC output `examples/inputs/wout_aten_rescaled.nc`
-   (nfp 4, mpol = ntor = 8, 201 surfaces, minor radius 1.70 m, major
-   radius 13.6 m) beside the booz_xform output FIRM3D reads
-   (`boozmn_aten_rescaled.nc`, mboz = nboz = 48, 51 surfaces). The
-   outside code should read the `wout` file itself, so that the check
-   also covers the Boozer transform and its truncation. ARIES-CS
-   (upstream-boozer-vacuum) has only `boozmn` files here, so it needs
-   its `wout` file from upstream first; start with Wistell-A.
+1. **The same equilibrium.** Ideally the outside code reads the VMEC
+   `wout` file itself, so that the check also covers the Boozer
+   transform and its truncation. **The repository has no `wout` file
+   of the equilibrium alpha-loss-wistell-a traces.**
+   - `examples/inputs/boozmn_aten_rescaled.nc`, the booz_xform output
+     the benchmark reads, is the aspect-6.7 Wistell-A: R₀₀ = 10.37 m,
+     51 VMEC surfaces, G = +70.5 T m, ι from 1.04 to 1.18, edge flux
+     34.5 Wb.
+   - `examples/inputs/wout_aten_rescaled.nc` is a different
+     equilibrium: the free-boundary VMEC run of the coil set
+     `coils.curves_22_7_21` (its `input_extension` is
+     `coils22_7_21_scaledCurrents`), with aspect 8.0, R = 13.6 m,
+     201 surfaces, G = −102 T m, ι ≈ −1.24 (almost shearless) and edge
+     flux −41.9 Wb. It was added on 2026-04-15 as the Cartesian
+     benchmarks' `wout_vmec.nc` and renamed ten days later. The
+     upstream-boozer-collisional and Cartesian benchmarks trace it.
+   - So an outside code can trace the benchmark's own field only from
+     the `boozmn` file (SIMPLE reads it as a Boozer chartmap, which
+     shares booz_xform's harmonics but none of FIRM3D's code), or from
+     the original `wout` file, if it is found. A code that needs a
+     `wout` file (ASCOT5's `vmec_sts`) checks FIRM3D on the coil
+     equilibrium instead, with FIRM3D running booz_xform on that same
+     `wout` file. The
+     [outside-code study](../../benchmarks/studies/outside-code/README.md)
+     does both.
+   - ARIES-CS (upstream-boozer-vacuum) has only `boozmn` files here.
 2. **The same markers.** The benchmarks' markers are seeded and
    reproducible: `tooling.common.sample_ensemble` gives the first n
    of `alpha-loss-wistell-a`'s ensemble (seed 42) as Boozer
@@ -149,9 +168,11 @@ studies, which makes published numbers a possible third reference.
 
 ## Recommendation
 
-Start with **SIMPLE** on Wistell-A, from `wout_aten_rescaled.nc`:
-it answers exactly the question the loss benchmarks ask, shares
-nothing with FIRM3D but the equilibrium, and installs from Homebrew.
+Start with **SIMPLE** on Wistell-A, from the benchmark's own
+`boozmn_aten_rescaled.nc` as a Boozer chartmap (not from
+`wout_aten_rescaled.nc`, a different equilibrium: see above): it
+answers exactly the question the loss benchmarks ask, shares nothing
+with FIRM3D's code, and builds with no installs.
 Trace the first 5,000 markers of the benchmark's ensemble for 10 ms
 and compare loss fractions and loss-time distributions with the CPU
 and Metal runs; then 100,000 markers to resolve 10% differences.

@@ -131,6 +131,7 @@ Studies go deeper on one question than a benchmark, outside
 | Study | Question |
 | --- | --- |
 | [Loss convergence](studies/loss-convergence/README.md) | which error source (field resolution, tolerance, float32) sets the CPU-vs-GPU loss difference |
+| [Outside code](studies/outside-code/README.md) | does a code sharing none of FIRM3D's code (SIMPLE, then ASCOT5) lose the same markers |
 
 The machine label in every table and legend reads: model (identifier) ·
 chip · CPU cores (performance + efficiency) · GPU cores · memory · macOS.
@@ -316,6 +317,7 @@ benchmarks/
     ├── fingerprints.py  hashes of a run's workload and Metal code
     ├── analysis/        marker-by-marker and distribution comparisons, reference runs
     ├── convergence/     the loss-convergence study: config, one run, report
+    ├── outside/         the outside-code study: SIMPLE inputs and outputs, comparisons
     └── plotting/        shared figure style; the conservation kind's figures
 ```
 

@@ -1,0 +1,44 @@
+# The outside-code study's case "coil-wout" as a loss benchmark, traced by
+# the suite's own legs (tooling.legs.metal_loss, tooling.legs.cpu_loss) by
+# hand, not by run_benchmark.py (it is not in suite/). The field is the
+# coil equilibrium examples/inputs/wout_aten_rescaled.nc (VMEC free boundary
+# of coils.curves_22_7_21; not the boozmn alpha-loss-wistell-a traces): the
+# one equilibrium in the repository whose wout file an outside code can
+# read, so FIRM3D, SIMPLE and ASCOT5 all start from the same VMEC file.
+# Everything else is alpha-loss-wistell-a's: particle, sampling, resolution,
+# tolerance, validation ensemble and time.
+
+kind: loss
+
+description: fusion-birth alphas, coil equilibrium wout_aten_rescaled (outside-code study)
+
+# a VMEC wout file: the radial interpolant runs booz_xform on it (default
+# 32 x 32 modes), as upstream-boozer-collisional reads the same file
+boozmn_file: examples/inputs/wout_aten_rescaled.nc # relative to the repository root
+enforce_vacuum: true # trace the vacuum (gc_vac) equations; the equilibrium has beta 0
+gpu_table_from: interpolated_field # the Metal table samples the CPU's interpolant, as alpha-loss-wistell-a
+
+particle: # alpha-loss-wistell-a's
+  mass_kg: 6.644657345e-27 # alpha particle mass [kg]
+  charge_C: 3.204353268e-19 # 2 e [C]
+  energy_J: 5.639661751679999e-13 # 3.52 MeV fusion birth energy [J]
+
+interpolation:
+  resolution: 48 # interpolation cells per dimension (ns = ntheta = nzeta), dimensionless
+  degree: 3 # degree of the 3D interpolant, dimensionless
+
+tracing:
+  tmax_s: 1.0e-3 # tracing time of the scaling ensembles [s]
+  tol: 1.0e-6 # ODE solver tolerance (abstol = reltol), dimensionless
+
+scaling_nparticles: [100] # the legs' timing ensembles: one small one, timing is not the point
+
+validation:
+  nparticles: 5000 # the ensemble compared with the outside codes, dimensionless
+  tmax_s: 1.0e-2 # tracing time [s]
+  tmin_s: 1.0e-5 # start of the loss-fraction curve [s]
+
+seed: 42 # RNG seed for position and velocity sampling
+
+execution: # how the legs run, not what they compute
+  cpu_rank_memory_gb: 1.0 # peak memory per CPU MPI rank [GB], as alpha-loss-wistell-a's

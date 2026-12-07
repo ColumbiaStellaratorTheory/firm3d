@@ -5,3 +5,10 @@ nparticles: 400 # markers in a synthetic loss trace, dimensionless
 lost_fraction: 0.1 # share of synthetic markers lost before tmax, dimensionless
 tmax_s: 1.0e-2 # tracing time of the synthetic loss traces [s]
 conservation_nparticles: 100 # markers per synthetic conservation cell, dimensionless
+outside_code: # tests of the outside-code study's conversions (tests/benchmarks/test_outside_code.py)
+  npoints: 200 # Boozer points the chartmap's geometry is checked at, dimensionless
+  geometry_atol_m: 1.0e-9 # chartmap vs FIRM3D position on a booz_xform surface [m]
+  jacobian_rtol: 2.0e-3 # sqrt(g) B^2 / G against psi0, radial-spline error, dimensionless
+  inversion_tol_m: 1.0e-10 # VMEC (R, Z) inversion: distance a point is found to [m]
+  inversion_s_atol: 1.0e-9 # its s against the point's own, dimensionless
+  inversion_theta_atol: 1.0e-8 # its theta, away from the axis (s > 0.01) [rad]
