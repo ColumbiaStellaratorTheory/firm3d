@@ -8,8 +8,8 @@ alpha-loss-wistell-a's first 5000 markers, 0.01 s; prompt losses: before 0.001 s
 
 | Trace | Markers | Unresolved | Lost | 95% interval | Lost from s < 0.01 | Smallest start s lost | Wall time |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| firm3d-cpu | 5000 | 0 | 43 (0.86%) | 0.62–1.16% | 0 of 152 | 0.176 |  |
-| firm3d-gpu | 5000 | 0 | 43 (0.86%) | 0.62–1.16% | 0 of 152 | 0.176 |  |
+| firm3d-cpu | 5000 | 0 | 43 (0.86%) | 0.62–1.16% | 0 of 152 | 0.176 | – |
+| firm3d-gpu | 5000 | 0 | 43 (0.86%) | 0.62–1.16% | 0 of 152 | 0.176 | – |
 | symplectic-pilot | 100 | 0 | 2 (2.00%) | 0.24–7.04% | 0 of 2 | 0.57 | 7 s |
 | rk45-pilot | 100 | 0 | 2 (2.00%) | 0.24–7.04% | 0 of 2 | 0.57 | 10 s |
 | symplectic | 5000 | 0 | 43 (0.86%) | 0.62–1.16% | 0 of 152 | 0.284 | 267 s |
@@ -234,16 +234,14 @@ Prompt losses, rk45-pilot vs firm3d-cpu (marker: start s; loss times [ms], survi
 | rk45 | 0.01-0.05 | 663 | 8.69e-04 / 8.69e-04 | 2.65e-04 / 2.63e-04 |
 | rk45 | 0.05-1 | 4144 | 5.67e-05 / 6.17e-05 | 7.10e-06 / 7.21e-06 |
 
-
-
 ## Case coil-wout
 
 studies/outside-code/coil-wout.yaml's first 5000 markers, 0.01 s; prompt losses: before 0.001 s.
 
 | Trace | Markers | Unresolved | Lost | 95% interval | Lost from s < 0.01 | Smallest start s lost | Wall time |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| firm3d-cpu | 5000 | 0 | 1 (0.02%) | 0.00–0.11% | 0 of 153 | 0.767 |  |
-| firm3d-gpu | 5000 | 0 | 1 (0.02%) | 0.00–0.11% | 0 of 153 | 0.767 |  |
+| firm3d-cpu | 5000 | 0 | 1 (0.02%) | 0.00–0.11% | 0 of 153 | 0.767 | – |
+| firm3d-gpu | 5000 | 0 | 1 (0.02%) | 0.00–0.11% | 0 of 153 | 0.767 | – |
 | symplectic-pilot | 100 | 0 | 0 (0.00%) | 0.00–3.62% | 0 of 2 | nan | 26 s |
 | symplectic | 5000 | 0 | 1 (0.02%) | 0.00–0.11% | 0 of 153 | 0.767 | 245 s |
 | rk45 | 5000 | 0 | 1 (0.02%) | 0.00–0.11% | 0 of 153 | 0.767 | 384 s |
