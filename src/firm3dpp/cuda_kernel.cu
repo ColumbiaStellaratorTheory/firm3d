@@ -14,6 +14,7 @@ namespace py = pybind11;
 #define PARTICLES_PER_BLOCK 8
 #define FULL_MASK 0xffffffff
 
+// this is a helper for throwing cuda errors
 #define gpuErrchk(ans) { gpuAssert((ans), __FILE__, __LINE__); }
 inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=true)
 {
@@ -23,6 +24,46 @@ inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=t
       if (abort) exit(code);
    }
 }
+
+// a helper struct to manage memory for device allocations
+template<typename T>
+struct DeviceArray {
+    T* ptr = nullptr;
+    size_t n = 0;
+
+    // instantiate a DeviceArray with N elements from host data
+    DeviceArray(const T* host, size_t n) : n(n) {
+        gpuErrchk(cudaMalloc(&ptr, n*sizeof(T)));
+        gpuErrchk(cudaMemcpy(ptr, host, n*sizeof(T), cudaMemcpyHostToDevice));
+    }
+
+    // size only instantiation, no host data to copy
+    explicit DeviceArray(size_t n) : n(n) {
+        gpuErrchk(cudaMalloc(&ptr, n*sizeof(T)));
+    }
+
+    // no copies allowed
+    DeviceArray(const DeviceArray&) = delete;
+    DeviceArray& operator=(const DeviceArray&) = delete;
+
+    // on destruction, free device memory
+    ~DeviceArray(){
+        gpuErrchk(cudaFree(ptr));
+    }
+
+    void set_all(T val){
+        gpuErrchk(cudaMemset(ptr, val, n*sizeof(T)));
+    }
+    // copy device memory back to host
+    std::vector<T> to_host() const {
+        std::vector<T> host_vec(n);
+        gpuErrchk(cudaMemcpy(host_vec.data(), ptr, n*sizeof(T), cudaMemcpyDeviceToHost));
+        return host_vec;
+    }
+    // allow implicit conversion to T* for passing to kernels
+    operator T*() { return ptr; }
+};
+
 
 // enum used for templating
 // https://stackoverflow.com/questions/9116267/how-can-i-use-an-enumeration-as-a-template-parameter
@@ -327,7 +368,6 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
     }
 
 }
-
 
 
 // calc_derivs implementation for general guiding center Boozer tracing (with K != 0)
@@ -1573,39 +1613,19 @@ vector<T> gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> x1_range, py:
     }
 
 
-
-    T* init_pos_d;
-    gpuErrchk(cudaMalloc((void**)&init_pos_d, n_state_elts * nparticles * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(init_pos_d, init_pos, n_state_elts * nparticles * sizeof(T), cudaMemcpyHostToDevice) );
-
-    T* quadpts_d;
-    gpuErrchk(cudaMalloc((void**)&quadpts_d, quad_pts.size() * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(quadpts_d, quadpts_arr, quad_pts.size() * sizeof(T), cudaMemcpyHostToDevice) );
-
-    T* dt_d;
-    gpuErrchk(cudaMalloc((void**)&dt_d, dt_in.size() * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(dt_d, dt_in_arr, dt_in.size() * sizeof(T), cudaMemcpyHostToDevice) );
-
-    // scratch spaces
-    T* mu_d;
-    gpuErrchk(cudaMalloc((void**)&mu_d, nparticles * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(mu_d, mu_in_arr, nparticles * sizeof(T), cudaMemcpyHostToDevice) );
-
-    T* t_d;
-    cudaMalloc((void**)&t_d, nparticles*sizeof(T));
-    cudaMemset(t_d, 0, nparticles*sizeof(T));
-
-    double* tmax_d;
-    gpuErrchk(cudaMalloc((void**)&tmax_d, nparticles * sizeof(double)) );
-    gpuErrchk(cudaMemcpy(tmax_d, tmax_arr, nparticles * sizeof(double), cudaMemcpyHostToDevice) );
-
-    T* dtmax_d;
-    gpuErrchk(cudaMalloc((void**)&dtmax_d, nparticles * sizeof(T)) );
+    DeviceArray<T> init_pos_d(init_pos, n_state_elts * nparticles);
+    DeviceArray<T> quadpts_d(quadpts_arr, quad_pts.size());
+    DeviceArray<T> dt_d(dt_in_arr, dt_in.size());
+    DeviceArray<T> mu_d(mu_in_arr, nparticles);
+    DeviceArray<double> tmax_d(tmax_arr, nparticles);
+    DeviceArray<T> dtmax_d(nparticles);
+    
+    DeviceArray<T> t_d(nparticles);
+    t_d.set_all(0);
 
     // a collisional launch appends the total speed, which the kick changes
     constexpr int ncols = 3 + n_state_elts + (coll ? 1 : 0);
-    T* out_d;
-    gpuErrchk(cudaMalloc((void**)&out_d, ncols * nparticles * sizeof(T)) );
+    DeviceArray<T> out_d(ncols * nparticles);
 
     // launch params
     int nthreads = THREADS_PER_BLOCK;
@@ -1633,22 +1653,7 @@ vector<T> gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> x1_range, py:
     gpuErrchk(cudaMemcpyToSymbol(next_particle_d, &n_total_threads, sizeof(int)) );
     particle_trace_kernel<T, id, coll><<<nblks, nthreads>>>(out_d, init_pos_d, quadpts_d, derivs_d, mu_d, tmax_d, t_d, dt_d, dtmax_d, args...);
 
-    T out[ncols*nparticles];
-    gpuErrchk(cudaMemcpy(out, out_d, ncols * nparticles * sizeof(T), cudaMemcpyDeviceToHost) );
-
-    gpuErrchk( cudaFree(quadpts_d) );
-    gpuErrchk( cudaFree(init_pos_d) );
-    gpuErrchk( cudaFree(out_d) );
-    gpuErrchk(cudaFree(derivs_d));
-    gpuErrchk(cudaFree(dt_d));
-    gpuErrchk(cudaFree(t_d));
-    gpuErrchk(cudaFree(tmax_d));
-    gpuErrchk(cudaFree(dtmax_d));
-    gpuErrchk(cudaFree(mu_d));
-    vector<T> particle_output(ncols*nparticles);
-    for(int i=0; i<ncols*nparticles; ++i){
-        particle_output[i] = out[i];
-    }
+    vector<T> particle_output = out_d.to_host();
 
     return particle_output;
 }
@@ -2903,5 +2908,4 @@ vector<double> test_timestep_saw_nok(py::array_t<double> quad_pts, py::array_t<d
     gpuErrchk( cudaFree(out_d) );
 
     return particle_output;
-
 };
