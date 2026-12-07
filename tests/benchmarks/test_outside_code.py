@@ -552,6 +552,11 @@ class Report(unittest.TestCase):
             self.assertTrue((out / "plots" / "wistell-a_loss_fraction.png").is_file())
         self.assertIn("| symplectic-pilot | 100 | 1 | 3 ", text)
         self.assertIn("Not filed yet: rk45-pilot, symplectic, rk45.", text)
+        # markdownlint: FIRM3D's traces have no wall time, yet no cell is
+        # empty (MD060), and the empty flux table leaves no blank run (MD012)
+        self.assertIn(f"| {report.NO_VALUE} |", text)
+        self.assertNotIn("|  |", text)
+        self.assertNotIn("\n\n\n", text)
         bands = summary["field_check"]["symplectic-pilot"]
         self.assertEqual(
             sum(b["vs_radial_interpolant"]["npoints"] for b in bands.values()),

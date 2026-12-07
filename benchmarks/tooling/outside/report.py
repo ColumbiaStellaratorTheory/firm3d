@@ -42,6 +42,7 @@ FIELD_CHECK_MAX_PITCH = 0.99
 FIELD_CHECK_BANDS = (0.0, 0.01, 0.05, 1.0)
 C_SIMPLE = pc.C_REFERENCE
 C_SIMPLE_RK = "#8a5cd0"  # validated with the three above (CVD dE >= 9)
+NO_VALUE = "–"  # an empty table cell fails markdownlint's table style (MD060)
 PILOT_SUFFIX = "-pilot"  # a run of the first 100 markers, sizing the full one
 COLOURS = {"firm3d-cpu": pc.C_CPU, "firm3d-gpu": pc.C_GPU, "rk45": C_SIMPLE_RK}
 
@@ -146,7 +147,8 @@ def case_report(case: st.Case, data: CaseData) -> tuple[str, dict[str, Any]]:
     }
     flux = {run: flux_check(s, s0) for run, s in data.s_outside.items()}
     text = "\n".join(
-        [
+        part
+        for part in [
             f"## Case {case.name}\n",
             f"{case.benchmark}'s first {case.nparticles} markers, "
             f"{case.tmax_s:g} s; prompt losses: before {case.prompt_s:g} s.\n",
@@ -157,6 +159,7 @@ def case_report(case: st.Case, data: CaseData) -> tuple[str, dict[str, Any]]:
             flux_table(flux),
             f"Not filed yet: {', '.join(data.missing)}.\n" if data.missing else "",
         ]
+        if part  # an empty part would leave a run of blank lines (MD012)
     )
     record = {
         "traces": [vars(s) for s in summaries],
@@ -183,7 +186,7 @@ def traces_table(summaries: list[cmp.TraceSummary], records: dict[str, Any]) -> 
             f"{100 * s.low:.2f}–{100 * s.high:.2f}% | "
             f"{s.n_lost_near_axis} of {s.n_near_axis} | "
             f"{s.min_start_s_lost:.3g} | "
-            f"{'' if wall is None else f'{wall:.0f} s'} |"
+            f"{NO_VALUE if wall is None else f'{wall:.0f} s'} |"
         )
     return "\n".join(rows) + "\n"
 
