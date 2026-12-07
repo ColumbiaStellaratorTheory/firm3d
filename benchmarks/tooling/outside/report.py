@@ -9,6 +9,7 @@ skipped and listed), and FIRM3D's filed traces the config names; writes
 OUT/summary.md, OUT/summary.json and OUT/plots/.
 """
 
+import itertools
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +24,7 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
 from tooling import common as bc
+from tooling.outside import ascot, ascot_run
 from tooling.outside import compare as cmp
 from tooling.outside import run as runner
 from tooling.outside import simple
@@ -35,6 +37,9 @@ CURVE_POINTS = 400  # times of the loss-fraction curve, log-spaced
 CURVE_TMIN_S = 1.0e-6  # start of the loss-fraction curve [s]
 # |B| from J_perp = (1 - lambda^2) / B loses precision as lambda^2 -> 1
 FIELD_CHECK_MAX_PITCH = 0.99
+# bands of starting s the field check reports apart: the axis region, where
+# the codes' near-axis continuations differ, and the rest
+FIELD_CHECK_BANDS = (0.0, 0.01, 0.05, 1.0)
 C_SIMPLE = pc.C_REFERENCE
 C_SIMPLE_RK = "#8a5cd0"  # validated with the three above (CVD dE >= 9)
 COLOURS = {"firm3d-cpu": pc.C_CPU, "firm3d-gpu": pc.C_GPU, "rk45": C_SIMPLE_RK}
@@ -63,23 +68,24 @@ def main(argv: list[str]) -> None:
         for name, fig in figures(case, data).items():
             fig.savefig(plots / f"{case.name}_{name}.png", dpi=PLOT_DPI)
             plt.close(fig)
-    (out_dir / "summary.md").write_text("\n".join(sections))
+    (out_dir / "summary.md").write_text("\n".join(sections).rstrip("\n") + "\n")
     bc.write_json(out_dir / "summary.json", summary)
 
 
 @dataclass(frozen=True)
 class CaseData:
-    """A case's markers, traces, and SIMPLE's |B| at the starts."""
+    """A case's markers, traces, and the outside codes' field at the starts."""
 
     markers: dict[str, np.ndarray]  # the filed markers.npz, by array
-    traces: dict[str, cmp.Trace]  # FIRM3D's and SIMPLE's, by label
-    b_simple: dict[str, np.ndarray]  # run -> (n,) |B| [T] SIMPLE had at each start
+    traces: dict[str, cmp.Trace]  # FIRM3D's, SIMPLE's and ASCOT5's, by label
+    b_outside: dict[str, np.ndarray]  # run -> (n,) |B| [T] the code had at each start
+    s_outside: dict[str, np.ndarray]  # ASCOT5 run -> (n,) its rho^2 at each start
     records: dict[str, dict[str, Any]]  # run -> its filed record
-    missing: list[str]  # SIMPLE runs not filed yet
+    missing: list[str]  # outside runs not filed yet
 
 
 def load_case(out_dir: Path, case: st.Case) -> CaseData:
-    """A case's filed markers, FIRM3D's traces, and the SIMPLE runs filed."""
+    """A case's filed markers, FIRM3D's traces, and the outside runs filed."""
     with np.load(out_dir / case.name / runner.MARKERS) as f:
         markers = {k: f[k] for k in f.files}
     traces = {}
@@ -88,7 +94,7 @@ def load_case(out_dir: Path, case: st.Case) -> CaseData:
             final = f["final_states"][: case.nparticles]
         traces[label] = cmp.Trace(label, final, np.ones(len(final), dtype=bool))
     speed = case.benchmark_config().particle.velocity
-    b_simple, records, missing = {}, {}, []
+    b_outside, records, missing = {}, {}, []
     for run in case.simple_runs.values():
         path = runner.simple_result_path(out_dir, case.name, run.name)
         if not path.exists():
@@ -104,8 +110,25 @@ def load_case(out_dir: Path, case: st.Case) -> CaseData:
         )
         pitch = markers["vpar"][: run.nparticles] / speed
         b = result.b_start_tesla(pitch)
-        b_simple[run.name] = np.where(np.abs(pitch) <= FIELD_CHECK_MAX_PITCH, b, np.nan)
-    return CaseData(markers, traces, b_simple, records, missing)
+        b_outside[run.name] = np.where(
+            np.abs(pitch) <= FIELD_CHECK_MAX_PITCH, b, np.nan
+        )
+    s_outside = {}
+    for name in [] if case.ascot is None else case.ascot.runs:
+        path = ascot_run.result_path(out_dir, case.name, name)
+        if not path.exists():
+            missing.append(name)
+            continue
+        records[name] = bc.load_config(path)
+        with np.load(path.with_suffix(".npz")) as f:
+            arrays = {k: f[k] for k in f.files}
+        end = ascot.AscotEnd(
+            arrays["endcond"], arrays["mileage"], arrays["rho"], arrays["errormsg"]
+        )
+        traces[name] = cmp.Trace(name, end.final_states(case.tmax_s), end.resolved())
+        b_outside[name] = arrays["bnorm_start"]
+        s_outside[name] = arrays["rho_start"] ** 2
+    return CaseData(markers, traces, b_outside, s_outside, records, missing)
 
 
 def case_report(case: st.Case, data: CaseData) -> tuple[str, dict[str, Any]]:
@@ -118,16 +141,9 @@ def case_report(case: st.Case, data: CaseData) -> tuple[str, dict[str, Any]]:
         if c.a in data.traces and c.b in data.traces
     ]
     fields = {
-        run: {
-            "vs_radial_interpolant": cmp.field_check(
-                b, data.markers["modB_exact"][: len(b)]
-            ),
-            "vs_traced_interpolant": cmp.field_check(
-                b, data.markers["modB_interp"][: len(b)]
-            ),
-        }
-        for run, b in data.b_simple.items()
+        run: field_bands(b, s0, data.markers) for run, b in data.b_outside.items()
     }
+    flux = {run: flux_check(s, s0) for run, s in data.s_outside.items()}
     text = "\n".join(
         [
             f"## Case {case.name}\n",
@@ -137,6 +153,7 @@ def case_report(case: st.Case, data: CaseData) -> tuple[str, dict[str, Any]]:
             pairs_table(pairs),
             prompt_tables(pairs, s0),
             fields_table(fields),
+            flux_table(flux),
             f"Not filed yet: {', '.join(data.missing)}.\n" if data.missing else "",
         ]
     )
@@ -144,6 +161,7 @@ def case_report(case: st.Case, data: CaseData) -> tuple[str, dict[str, Any]]:
         "traces": [vars(s) for s in summaries],
         "comparisons": [pair_record(p) for p in pairs],
         "field_check": fields,
+        "flux_check": flux,
         "missing": data.missing,
     }
     return text, record
@@ -210,21 +228,78 @@ def prompt_tables(pairs: list[cmp.PairResult], s0: np.ndarray) -> str:
     return "\n".join(out)
 
 
-def fields_table(fields: dict[str, dict[str, dict[str, float]]]) -> str:
+def field_bands(
+    b: np.ndarray, s0: np.ndarray, markers: dict[str, np.ndarray]
+) -> dict[str, dict[str, dict[str, float]]]:
+    """SIMPLE's |B| at the starts against FIRM3D's, per band of starting s.
+
+    The two codes continue the m >= 1 harmonics to the axis differently,
+    so the near-axis bands are reported apart from the rest. Bands with no
+    usable start are left out.
+    """
+    n = len(b)
+    out = {}
+    for low, high in itertools.pairwise(FIELD_CHECK_BANDS):
+        band = (s0[:n] >= low) & (s0[:n] < high) & np.isfinite(b)
+        if not band.any():
+            continue
+        out[f"{low:g}-{high:g}"] = {
+            "vs_radial_interpolant": cmp.field_check(
+                b[band], markers["modB_exact"][:n][band]
+            ),
+            "vs_traced_interpolant": cmp.field_check(
+                b[band], markers["modB_interp"][:n][band]
+            ),
+        }
+    return out
+
+
+def flux_check(s_outside: np.ndarray, s0: np.ndarray) -> dict[str, float]:
+    """An outside code's flux label at the starts against FIRM3D's s."""
+    n = len(s_outside)
+    ok = np.isfinite(s_outside)
+    diff = s_outside[ok] - s0[:n][ok]
+    return {
+        "npoints": int(ok.sum()),
+        "n_nan": int((~ok).sum()),
+        "max_abs_ds": float(np.max(np.abs(diff))) if diff.size else float("nan"),
+        "rms_ds": float(np.sqrt(np.mean(diff**2))) if diff.size else float("nan"),
+    }
+
+
+def flux_table(flux: dict[str, dict[str, float]]) -> str:
+    """Markdown table of ASCOT5's rho^2 at the starts against FIRM3D's s."""
+    if not flux:
+        return ""
+    rows = [
+        "rho^2 at the starts, ASCOT5 against FIRM3D's s:\n",
+        "| ASCOT5 run | Points | Not evaluated | Largest difference | rms |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    rows += [
+        f"| {run} | {f['npoints']} | {f['n_nan']} | {f['max_abs_ds']:.2e} "
+        f"| {f['rms_ds']:.2e} |"
+        for run, f in flux.items()
+    ]
+    return "\n".join(rows) + "\n"
+
+
+def fields_table(fields: dict[str, dict[str, dict[str, dict[str, float]]]]) -> str:
     """Markdown table of SIMPLE's |B| at the starts against FIRM3D's."""
     rows = [
-        f"|B| at the starts (|lambda| <= {FIELD_CHECK_MAX_PITCH}), SIMPLE against "
+        f"|B| at the starts (SIMPLE's at |lambda| <= {FIELD_CHECK_MAX_PITCH}) against "
         "FIRM3D's radial interpolant / its traced 48^3 interpolant:\n",
-        "| SIMPLE run | Points | Largest relative difference | rms |",
-        "| --- | --- | --- | --- |",
+        "| Run | Start s | Points | Largest relative difference | rms |",
+        "| --- | --- | --- | --- | --- |",
     ]
-    for run, f in fields.items():
-        a, b = f["vs_radial_interpolant"], f["vs_traced_interpolant"]
-        rows.append(
-            f"| {run} | {a['npoints']} | "
-            f"{a['max_abs_rel']:.2e} / {b['max_abs_rel']:.2e} "
-            f"| {a['rms_rel']:.2e} / {b['rms_rel']:.2e} |"
-        )
+    for run, bands in fields.items():
+        for band, f in bands.items():
+            a, b = f["vs_radial_interpolant"], f["vs_traced_interpolant"]
+            rows.append(
+                f"| {run} | {band} | {a['npoints']} | "
+                f"{a['max_abs_rel']:.2e} / {b['max_abs_rel']:.2e} "
+                f"| {a['rms_rel']:.2e} / {b['rms_rel']:.2e} |"
+            )
     return "\n".join(rows) + "\n"
 
 

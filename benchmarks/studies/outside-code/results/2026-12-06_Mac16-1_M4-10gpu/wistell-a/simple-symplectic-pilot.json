@@ -1,0 +1,178 @@
+{
+  "case": "wistell-a",
+  "run": "symplectic-pilot",
+  "nparticles": 100,
+  "tmax_s": 0.01,
+  "namelist": {
+    "integ_coords": 2,
+    "startmode": 2,
+    "chart_boundary_kind": "lcfs",
+    "contr_pp": -10000000000.0,
+    "notrace_passing": 0,
+    "tcut": -1.0,
+    "fast_class": false,
+    "class_plot": false,
+    "swcoll": false,
+    "ntimstep": 1000,
+    "ns_s": 5,
+    "ns_tp": 5,
+    "vmec_B_scale": 1.0,
+    "vmec_RZ_scale": 1.0,
+    "deterministic": true,
+    "output_results_netcdf": true,
+    "integmode": 1,
+    "npoiper2": 256,
+    "relerr": 1e-13,
+    "ntestpart": 100,
+    "trace_time": 0.01,
+    "n_d": 3.972599695656928,
+    "n_e": 2,
+    "particle_energy_eV": 3519999.9999999995,
+    "facE_al": 1.0,
+    "field_input": "wistell-a_50x48x96.nc",
+    "coord_input": "wistell-a_50x48x96.nc"
+  },
+  "field": {
+    "kind": "chartmap",
+    "chartmap_grid": {
+      "nrho": 50,
+      "ntheta": 48,
+      "nzeta": 96
+    },
+    "sha256": "34b38985c08498cfe98049a961754a15fb90ca577c2e459f5390a5913446b8c4"
+  },
+  "simple": {
+    "repository": "https://github.com/itpplasma/SIMPLE",
+    "commit": "c88ba9e2fdcd510477cf755258c057ad269466af",
+    "binary_sha256": "24f4d889bb78dba7489b88731d6c5bd0a648afca6d85afe0dff44749a7592c76",
+    "threads": 10
+  },
+  "exit_codes": {
+    "0": 98,
+    "1": 2
+  },
+  "n_lost": 2,
+  "n_unresolved": 0,
+  "time": {
+    "wall_s": 6.6,
+    "user_s": 48.02,
+    "max_rss_bytes": 2375204864.0,
+    "peak_footprint_bytes": 2370062472.0
+  },
+  "start_sha256": "d3615080174a64a40240667a870a1ea70b78d38c983265f282cfa96b07c108cc",
+  "start_inversion": null,
+  "study_config": {
+    "description": "FIRM3D's alpha losses against SIMPLE, same markers, field and loss",
+    "simple": {
+      "repository": "https://github.com/itpplasma/SIMPLE",
+      "commit": "c88ba9e2fdcd510477cf755258c057ad269466af",
+      "threads": 10,
+      "namelist": {
+        "integ_coords": 2,
+        "startmode": 2,
+        "chart_boundary_kind": "lcfs",
+        "contr_pp": -10000000000.0,
+        "notrace_passing": 0,
+        "tcut": -1.0,
+        "fast_class": false,
+        "class_plot": false,
+        "swcoll": false,
+        "ntimstep": 1000,
+        "ns_s": 5,
+        "ns_tp": 5,
+        "vmec_B_scale": 1.0,
+        "vmec_RZ_scale": 1.0,
+        "deterministic": true,
+        "output_results_netcdf": true
+      }
+    },
+    "cases": {
+      "wistell-a": {
+        "benchmark": "alpha-loss-wistell-a",
+        "nparticles": 5000,
+        "tmax_s": 0.01,
+        "prompt_s": 0.001,
+        "ensemble_sha256": "dd007f431dc751d3fb57544e8eb4b550bc2e9ad8f3d1baf909c954609bb63048",
+        "firm3d": {
+          "firm3d-cpu": "results/alpha-loss-wistell-a/2026-12-05-1649_Mac16-1_M4-10gpu_neildhir/cpu_final_states.npz",
+          "firm3d-gpu": "results/alpha-loss-wistell-a/2026-12-05-1649_Mac16-1_M4-10gpu_neildhir/metal_final_states.npz"
+        },
+        "simple_field": "chartmap",
+        "chartmap": {
+          "nrho": 50,
+          "ntheta": 48,
+          "nzeta": 96
+        },
+        "simple_runs": {
+          "symplectic-pilot": {
+            "nparticles": 100,
+            "namelist": {
+              "integmode": 1,
+              "npoiper2": 256,
+              "relerr": 1e-13
+            }
+          },
+          "rk45-pilot": {
+            "nparticles": 100,
+            "namelist": {
+              "integmode": 0,
+              "npoiper2": 256,
+              "relerr": 1e-08
+            }
+          },
+          "symplectic": {
+            "namelist": {
+              "integmode": 1,
+              "npoiper2": 256,
+              "relerr": 1e-13
+            }
+          },
+          "rk45": {
+            "namelist": {
+              "integmode": 0,
+              "npoiper2": 256,
+              "relerr": 1e-08
+            }
+          }
+        },
+        "comparisons": [
+          {
+            "a": "firm3d-cpu",
+            "b": "firm3d-gpu"
+          },
+          {
+            "a": "firm3d-cpu",
+            "b": "symplectic"
+          },
+          {
+            "a": "firm3d-gpu",
+            "b": "symplectic"
+          },
+          {
+            "a": "firm3d-cpu",
+            "b": "rk45"
+          },
+          {
+            "a": "symplectic",
+            "b": "rk45"
+          }
+        ]
+      }
+    }
+  },
+  "commit": "f6b6c35c2694043f68177760591b451bc0ec1f2c",
+  "dirty": false,
+  "machine": {
+    "model_name": "MacBook Pro",
+    "model_identifier": "Mac16,1",
+    "chip": "Apple M4",
+    "cpu_cores": 10,
+    "cpu_performance_cores": 4,
+    "cpu_efficiency_cores": 6,
+    "gpu_cores": 10,
+    "memory_gb": 16,
+    "macos": "27.2.1",
+    "macos_build": "26B131"
+  },
+  "filed": "2026-12-06T23:02:13-0800"
+}

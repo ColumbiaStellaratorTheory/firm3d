@@ -14,8 +14,46 @@ places, when it traces the same markers in the same field to the same
 loss surface (s = 1) for the same time? The plan is
 [docs/metal/outside-code-check.md](../../../docs/metal/outside-code-check.md).
 
-**Status (2026-12-06): code, config and tests in place; no outside
-trace run yet.** The runs wait for the machine (see [Running it](#running-it)).
+**Status (2026-12-07): SIMPLE agrees with FIRM3D on both cases; ASCOT5
+is unresolved.** Results below; the full tables are in
+[`results/2026-12-06_Mac16-1_M4-10gpu/summary.md`](results/2026-12-06_Mac16-1_M4-10gpu/summary.md).
+
+## Results (M4 MacBook Pro, 2026-12-06)
+
+**Case wistell-a** (alpha-loss-wistell-a's 5,000 markers, 10 ms, FIRM3D's
+traces from the suite run of 2026-12-06): every trace loses 43 markers
+(0.86%, exact 95% interval 0.62–1.16%).
+
+| b against a | Only a / only b | Change in lost (95%) | KS p of loss times |
+| --- | --- | --- | --- |
+| FIRM3D Metal vs FIRM3D CPU | 3 / 3 | +0% (−11% to +12%) | 0.94 |
+| SIMPLE symplectic vs FIRM3D CPU | 6 / 6 | +0% (−15% to +18%) | 0.8 |
+| SIMPLE RK45 vs FIRM3D CPU | 5 / 5 | +0% (−14% to +16%) | 0.99 |
+
+- No code loses any of the 152 markers that start at s < 0.01, so the
+  codes' different continuation of the field to the axis, where SIMPLE's
+  |B| at the starts differs from FIRM3D's by up to 1e-2, changes no loss.
+  For s ≥ 0.05 the two agree to 7e-6 rms.
+- SIMPLE's RK45 loss times of the prompt losses match FIRM3D CPU's to
+  0.1% (median ratio 1.001). Symplectic Euler at its default step runs
+  about 1% late and flips three prompt fates the other traces agree on.
+
+**Case coil-wout** (the coil free-boundary `wout`, 5,000 markers, 10 ms):
+FIRM3D CPU, FIRM3D Metal, SIMPLE symplectic and SIMPLE RK45 all lose the
+same single marker. With one loss this case resolves no loss statistics;
+it checks the fields and that no code loses markers the others keep.
+SIMPLE, reading the `wout` itself, matches FIRM3D's |B| at the starts to
+2e-6 rms for s ≥ 0.05.
+
+**ASCOT5: unresolved.** It builds against Homebrew HDF5 2.3.0 and its
+100-marker pilot on the coil-wout case runs with no aborts, but it loses
+marker 9 at 0.23 ms, which FIRM3D (both legs) and SIMPLE keep for the
+full 10 ms; FIRM3D's orbit of it reaches at most s = 0.905. The starts
+agree (ρ² against s to 2.5e-4 rms) and both codes trace the field with
+the same pitch convention. ASCOT5's |B| at the starts is off by 6.6e-5
+rms, about 30 times SIMPLE's, which fits its field grid (100 × 100 × 90,
+about 9 cm cells); a pilot on a finer grid would test that. Until then
+no 5,000-marker ASCOT5 run is made or compared.
 
 ## Which field: the benchmark's `boozmn` file, not the `wout` file
 
@@ -222,7 +260,7 @@ series (`tooling/outside/vmec.py`; the run folder's
 `start_inversion.json` gives the residual and the shift in s between
 booz_xform's and VMEC's radial labels).
 
-## ASCOT5 (planned, coil-wout case only)
+## ASCOT5 (coil-wout case only; pilot run, unresolved)
 
 ASCOT5's VMEC route (a5py's `vmec_sts`) needs a `wout` file, so it can
 check FIRM3D only on the coil equilibrium. Prepared, not yet built:

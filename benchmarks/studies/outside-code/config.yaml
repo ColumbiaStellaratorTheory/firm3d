@@ -31,6 +31,11 @@ simple: # SIMPLE, https://github.com/itpplasma/SIMPLE, built as the README says
     deterministic: true # seeds SIMPLE's generator (unused without collisions or sampling)
     output_results_netcdf: true # also results.nc, with Cartesian starts (read outside the repo)
 
+ascot: # ASCOT5, https://github.com/ascot4fusion/ascot5, built as the README says
+  repository: https://github.com/ascot4fusion/ascot5
+  commit: 24be846af2dd2088d39ef4eab4ae729d3cbc8e66 # main, tag 5.6.4
+  threads: 10 # OpenMP threads (execution only: markers are independent)
+
 cases:
   wistell-a:
     benchmark: alpha-loss-wistell-a # field (its boozmn), particle, markers: the suite's config
@@ -41,8 +46,8 @@ cases:
     # as the loss-convergence study filed it for its runs of this benchmark
     ensemble_sha256: dd007f431dc751d3fb57544e8eb4b550bc2e9ad8f3d1baf909c954609bb63048
     firm3d: # filed FIRM3D traces of these markers (relative to benchmarks/): 48^3, tol 1e-6
-      firm3d-cpu: results/alpha-loss-wistell-a/2026-12-05-1649_Mac16-1_M4-10gpu_neildhir/cpu_final_states.npz
-      firm3d-gpu: results/alpha-loss-wistell-a/2026-12-05-1649_Mac16-1_M4-10gpu_neildhir/metal_final_states.npz
+      firm3d-cpu: results/alpha-loss-wistell-a/2026-12-06-1225_Mac16-1_M4-10gpu_neildhir/cpu_final_states.npz
+      firm3d-gpu: results/alpha-loss-wistell-a/2026-12-06-1225_Mac16-1_M4-10gpu_neildhir/metal_final_states.npz
     simple_field: chartmap # SIMPLE reads the benchmark's boozmn as a Boozer chartmap
     chartmap: # SIMPLE's booz_xform converter grid (its defaults)
       nrho: 50 # uniform rho = sqrt(s) points on [1e-3, 1], dimensionless
@@ -78,3 +83,60 @@ cases:
       - {a: firm3d-gpu, b: symplectic}
       - {a: firm3d-cpu, b: rk45}
       - {a: symplectic, b: rk45}
+      - {a: firm3d-cpu, b: symplectic-pilot} # on the first 100 markers
+      - {a: firm3d-cpu, b: rk45-pilot}
+
+  coil-wout: # the coil equilibrium: the repository's only wout file, which every code can read
+    benchmark: studies/outside-code/coil-wout.yaml # a loss config of the study's own (relative to benchmarks/)
+    nparticles: 5000 # markers, dimensionless
+    tmax_s: 1.0e-2 # tracing time [s]
+    prompt_s: 1.0e-3 # losses before this are compared marker by marker [s]
+    firm3d: # FIRM3D's traces of these markers by the suite's legs (README): 48^3, tol 1e-6
+      firm3d-cpu: studies/outside-code/results/2026-12-06_Mac16-1_M4-10gpu/coil-wout/cpu_final_states.npz
+      firm3d-gpu: studies/outside-code/results/2026-12-06_Mac16-1_M4-10gpu/coil-wout/metal_final_states.npz
+    simple_field: wout # SIMPLE reads the wout file itself
+    vmec_inversion: # FIRM3D's (R, phi, Z) of each start -> VMEC (s, theta)
+      tol_m: 1.0e-9 # distance a start is found to [m]
+      max_iter: 50 # Newton iterations at most, dimensionless
+    simple_runs:
+      symplectic-pilot:
+        nparticles: 100 # markers, dimensionless
+        namelist: {integmode: 1, npoiper2: 256, relerr: 1.0e-13}
+      symplectic:
+        namelist: {integmode: 1, npoiper2: 256, relerr: 1.0e-13}
+      rk45:
+        namelist: {integmode: 0, npoiper2: 256, relerr: 1.0e-8}
+    ascot: # ASCOT5 from the same wout file
+      field: # a5py's vmec_sts: B and the toroidal flux on an (R, phi, z) grid
+        phimin: 0 # one field period [deg]
+        phimax: 90 # [deg]
+        nphi: 90 # toroidal planes per period, dimensionless
+        nr: 100 # R points over the boundary's bounding box, dimensionless
+        nz: 100 # z points, dimensionless
+        ntheta: 120 # VMEC poloidal points sampled per surface, dimensionless
+        psifill_factor: 1.02 # flux outside the boundary = 1.02 psi_edge, so rho > 1 there, dimensionless
+        psipad: 0.01 # added to the axis flux [Wb] (2.4e-4 of the edge flux): keeps the cubic flux off the axis value (ascot5#248)
+      options: # over a5py's defaults (every physics ENABLE off)
+        SIM_MODE: 2 # guiding centre
+        ENABLE_ADAPTIVE: 1 # Cash-Karp with adaptive step
+        ADAPTIVE_TOL_ORBIT: 1.0e-8 # relative tolerance, dimensionless
+        ENABLE_ORBIT_FOLLOWING: 1
+        ENDCOND_SIMTIMELIM: 1
+        ENDCOND_LIM_SIMTIME: 1.0e-2 # time limit [s]
+        ENDCOND_MAX_MILEAGE: 1.0e-2 # time traced limit [s] (a5py's default 1 s otherwise)
+        ENDCOND_RHOLIM: 1 # lose markers at rho = ENDCOND_MAX_RHO
+        ENDCOND_MAX_RHO: 1.0 # the last closed flux surface, dimensionless
+        ENDCOND_MIN_RHO: 0.0 # no inner limit, dimensionless
+        ENDCOND_WALLHIT: 0 # the dummy wall plays no part
+      runs: # nparticles defaults to the case's
+        ascot-pilot: {nparticles: 100}
+        ascot: {}
+    comparisons:
+      - {a: firm3d-cpu, b: firm3d-gpu}
+      - {a: firm3d-cpu, b: symplectic}
+      - {a: firm3d-cpu, b: rk45}
+      - {a: firm3d-cpu, b: ascot}
+      - {a: firm3d-gpu, b: ascot}
+      - {a: symplectic, b: ascot}
+      - {a: firm3d-cpu, b: symplectic-pilot}
+      - {a: firm3d-cpu, b: ascot-pilot}

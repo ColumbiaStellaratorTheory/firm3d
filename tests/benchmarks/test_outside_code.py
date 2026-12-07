@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from ruamel.yaml import YAML
 from scipy.io import netcdf_file
 
 from tooling import common as bc
+from tooling.outside import ascot
 from tooling.outside import compare as cmp
 from tooling.outside import report
 from tooling.outside import run as runner
@@ -300,6 +302,51 @@ class VmecInversion(unittest.TestCase):
             )
 
 
+class AscotMarkersAndEnds(unittest.TestCase):
+    def test_markers_in_ascot_units(self) -> None:
+        speed = 1.3e7
+        markers = ascot.gc_markers(
+            np.array([10.0, 11.0]),
+            np.array([0.0, np.pi / 2]),
+            np.array([0.5, -0.5]),
+            np.array([speed / 2, -speed]),
+            speed,
+            ALPHA.mass,
+            ALPHA.charge,
+            ALPHA.energy,
+        )
+        np.testing.assert_array_equal(markers["ids"], [1, 2])
+        np.testing.assert_array_equal(markers["phi"], [0.0, 90.0])
+        np.testing.assert_array_equal(markers["pitch"], [0.5, -1.0])
+        np.testing.assert_array_equal(markers["charge"], [2, 2])
+        # back to SI with ASCOT5's own constants, to float64 rounding
+        np.testing.assert_allclose(
+            markers["mass"] * ascot.ASCOT_AMU_KG, ALPHA.mass, rtol=1e-15
+        )
+        np.testing.assert_allclose(
+            markers["energy"] * ascot.ASCOT_E_C, ALPHA.energy, rtol=1e-15
+        )
+        self.assertAlmostEqual(float(markers["mass"][0]), 4.0015062, places=6)
+
+    def test_end_states_decoded_and_ordered(self) -> None:
+        shift = ascot.A5PY_ENDCOND_SHIFT
+        arrays = {
+            # out of order, as a5py may return them
+            "ids": np.array([3, 1, 2]),
+            "endcond": np.array([ascot.ENDCOND_RHOMAX, ascot.ENDCOND_TLIM, 0]) << shift,
+            "mileage": np.array([1e-4, 1e-2, 5e-6]),
+            "rho": np.array([1.0, 0.5, 0.01]),
+            "errormsg": np.array([0, 0, 7]),
+        }
+        end = ascot.read_end(arrays, 3)
+        np.testing.assert_array_equal(end.lost(), [False, False, True])
+        np.testing.assert_array_equal(end.resolved(), [True, False, True])
+        final = end.final_states(1e-2)
+        np.testing.assert_array_equal(final[:, 0], [1e-2, 1e-2, 1e-4])
+        with self.assertRaises(ValueError):
+            ascot.read_end(arrays, 4)
+
+
 class StudyConfig(unittest.TestCase):
     def raw(self) -> dict[str, Any]:
         return bc.load_config(STUDY_CONFIG)
@@ -338,8 +385,21 @@ class StudyConfig(unittest.TestCase):
         values = st.simple_namelist(study, parsed, run, ALPHA)
         self.assertEqual(values["field_input"], "wout_aten_rescaled.nc")
         self.assertEqual(values["coord_input"], "wout_aten_rescaled.nc")
-        # a wout field takes no chartmap grid, and needs the inversion
+        self.assertIsNone(parsed.ascot)
+        case["ascot"] = {
+            "field": {"phimin": 0, "phimax": 90},
+            "options": {"SIM_MODE": 2},
+            "runs": {"pilot": {"nparticles": 100}, "full": {}},
+        }
+        ascot_case = st.Study.from_config(raw).cases["wistell-a"].ascot
+        self.assertIsNotNone(ascot_case)
+        if ascot_case is not None:
+            self.assertEqual(ascot_case.runs, {"pilot": 100, "full": parsed.nparticles})
+        # a wout field takes no chartmap grid, and needs the inversion; ASCOT5
+        # runs need distinct names and the case's markers at most
         for edit in (
+            lambda c: c["ascot"]["runs"].update(symplectic={}),
+            lambda c: c["ascot"]["runs"].update(big={"nparticles": 10**9}),
             lambda c: c.update(chartmap={"nrho": 50, "ntheta": 48, "nzeta": 96}),
             lambda c: c.pop("vmec_inversion"),
             lambda c: c["simple_runs"]["symplectic"].update(
@@ -434,14 +494,17 @@ class Plan(unittest.TestCase):
                 STUDY_CONFIG, study, Path(tmp) / "out", Path(tmp) / "work"
             )
         self.assertIn(" markers ", lines[0])
-        n_runs = len(study.cases["wistell-a"].simple_runs)
+        n_runs = sum(len(c.simple_runs) for c in study.cases.values())
         self.assertEqual(sum(" collect " in line for line in lines), n_runs)
+        n_cases = len(study.cases)
+        self.assertEqual(sum(" markers " in line for line in lines), n_cases)
         self.assertEqual(sum("simple.x simple.in" in line for line in lines), n_runs)
 
 
 class Report(unittest.TestCase):
-    """The report on the committed config, with synthetic markers and one
-    synthetic SIMPLE run filed (the FIRM3D traces are the committed ones)."""
+    """The report on the committed config's wistell-a case, with synthetic
+    markers and one synthetic SIMPLE run filed (the FIRM3D traces are the
+    committed ones)."""
 
     def test_report_writes_tables_and_plots(self) -> None:
         study = st.Study.from_config(bc.load_config(STUDY_CONFIG))
@@ -479,17 +542,28 @@ class Report(unittest.TestCase):
                 end=np.ones((run.nparticles, simple.END_COLUMNS)),
             )
             bc.write_json(path, {"time": {"wall_s": 12.0}})
-            report.main([str(STUDY_CONFIG), str(out)])
+            raw = bc.load_config(STUDY_CONFIG)
+            raw["cases"] = {"wistell-a": raw["cases"]["wistell-a"]}
+            config_path = out / "config.yaml"
+            YAML().dump(raw, config_path)
+            report.main([str(config_path), str(out)])
             text = (out / "summary.md").read_text()
             summary = bc.load_config(out / "summary.json")["wistell-a"]
             self.assertTrue((out / "plots" / "wistell-a_loss_fraction.png").is_file())
         self.assertIn("| symplectic-pilot | 100 | 1 | 3 ", text)
         self.assertIn("Not filed yet: rk45-pilot, symplectic, rk45.", text)
-        check = summary["field_check"]["symplectic-pilot"]["vs_radial_interpolant"]
+        bands = summary["field_check"]["symplectic-pilot"]
+        self.assertEqual(
+            sum(b["vs_radial_interpolant"]["npoints"] for b in bands.values()),
+            100 - int(np.sum(np.abs(pitch) > report.FIELD_CHECK_MAX_PITCH)),
+        )
+        check = bands["0.05-1"]["vs_radial_interpolant"]
         # 1.0001 - 1, up to float64 rounding of the synthetic J_perp
         self.assertAlmostEqual(check["max_abs_rel"], 1e-4, places=10)
-        # of the configured comparisons, only FIRM3D's own pair has both traces
-        self.assertEqual([c["b"] for c in summary["comparisons"]], ["firm3d-gpu"])
+        # of the configured comparisons, only these have both traces filed
+        self.assertEqual(
+            [c["b"] for c in summary["comparisons"]], ["firm3d-gpu", "symplectic-pilot"]
+        )
 
 
 if __name__ == "__main__":
