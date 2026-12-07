@@ -68,7 +68,7 @@ def main(argv: list[str]) -> None:
         for name, fig in figures(case, data).items():
             fig.savefig(plots / f"{case.name}_{name}.png", dpi=PLOT_DPI)
             plt.close(fig)
-    (out_dir / "summary.md").write_text("\n".join(sections))
+    (out_dir / "summary.md").write_text("\n".join(sections).rstrip("\n") + "\n")
     bc.write_json(out_dir / "summary.json", summary)
 
 
