@@ -74,7 +74,7 @@ def write_inputs(spec: dict[str, Any], h5: Path) -> None:
     a5py = importlib.import_module("a5py")
     options_module = importlib.import_module("a5py.ascot5io.options")
     a5 = a5py.Ascot(str(h5), create=True)
-    a5.data.create_input("vmec_sts", spec["wout"], desc="FIELD", **spec["field"])
+    a5.data.create_input("vmec_sts", ncfile=spec["wout"], desc="FIELD", **spec["field"])
     with np.load(spec["markers"]) as f:
         markers = {k: f[k] for k in f.files}
     a5.data.create_input("gc", n=len(markers["ids"]), desc="MARKERS", **markers)
