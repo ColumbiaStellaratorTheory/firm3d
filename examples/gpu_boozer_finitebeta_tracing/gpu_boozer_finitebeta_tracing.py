@@ -18,9 +18,21 @@ from firm3d.util.constants import (
     ALPHA_PARTICLE_MASS,
     FUSION_ALPHA_PARTICLE_ENERGY,
 )
-from firm3d.util.functions import in_github_actions, in_gpu_benchmark, sigmav
+from firm3d.util.functions import (
+    PRECISION_SUFFIX,
+    gpu_example_precisions,
+    in_github_actions,
+    in_gpu_benchmark,
+    sigmav,
+)
 import json
 import time
+
+# double then single precision by default, to compare them; on the Metal
+# backend (Apple GPUs, no float64) run with --precision single
+precisions = gpu_example_precisions(
+    "Trace alphas in the ARIES-CS finite-beta field on the GPU.", compare=True
+)
 
 if in_gpu_benchmark:
     resolution, nparticles, tol, tmax = 15, 100000, 1e-6, 1e-2
@@ -66,92 +78,79 @@ charge = ALPHA_PARTICLE_CHARGE
 v0 = np.sqrt(2 * Ekin / mass)
 vpar_inits = initialize_velocity_uniform(v0, nparticles, seed=1)
 
-# The field is tabulated for the GPU once, at the resolution and precision to
-# trace in; the tracing calls then need neither.
-start_setup = time.perf_counter()
-field_dbl = CatapultBoozerField(bri, resolution, resolution, resolution)
-setup_time_dbl = time.perf_counter() - start_setup
+# The field is tabulated for the GPU once per precision, at the resolution and
+# precision to trace in; the tracing calls then need neither.
+fields, setup_times = {}, {}
+for precision in precisions:
+    start_setup = time.perf_counter()
+    fields[precision] = CatapultBoozerField(
+        bri, resolution, resolution, resolution, precision=precision
+    )
+    setup_times[precision] = time.perf_counter() - start_setup
 
-field_flt = CatapultBoozerField(
-    bri, resolution, resolution, resolution, precision="single"
-)
+# Trace in each precision; the inputs are cast to the field's precision. As for
+# the CPU tracer, res_tys holds each particle's (t, s, theta, zeta, vpar) rows
+# and res_hits its boundary crossing, so the same post-processing serves both.
+results, trace_times = {}, {}
+for precision in precisions:
+    start_trace = time.perf_counter()
+    results[precision] = trace_particles_boozer_gpu(
+        fields[precision],
+        stz_inits,
+        vpar_inits,
+        tmax=tmax,
+        mass=mass,
+        charge=charge,
+        Ekin=Ekin,
+        tol=tol,
+        forget_exact_path=True,
+    )
+    trace_times[precision] = time.perf_counter() - start_trace
 
-# Trace in double precision. As for the CPU tracer, res_tys holds each
-# particle's (t, s, theta, zeta, vpar) rows and res_hits its boundary crossing,
-# so the same post-processing serves both.
-start_dbl = time.perf_counter()
-res_tys_dbl, res_hits_dbl = trace_particles_boozer_gpu(
-    field_dbl,
-    stz_inits,
-    vpar_inits,
-    tmax=tmax,
-    mass=mass,
-    charge=charge,
-    Ekin=Ekin,
-    tol=tol,
-    forget_exact_path=True,
-)
-dbl_time = time.perf_counter() - start_dbl
+columns = {
+    "s_start": stz_inits[:, 0],
+    "t_start": stz_inits[:, 1],
+    "z_start": stz_inits[:, 2],
+    "vpar_start": vpar_inits,
+}
+loss_fractions = {}
+for precision in precisions:
+    sfx = PRECISION_SUFFIX[precision]
+    res_tys, res_hits = results[precision]
+    final = np.array([traj[-1] for traj in res_tys])
+    columns.update(
+        {
+            f"last_time_{sfx}": final[:, 0],
+            f"s_end_{sfx}": final[:, 1],
+            f"t_end_{sfx}": final[:, 2],
+            f"z_end_{sfx}": final[:, 3],
+            f"vpar_end_{sfx}": final[:, 4],
+        }
+    )
+    loss_fractions[sfx] = float(np.mean([len(hits) > 0 for hits in res_hits]))
 
-# trace in single precision: the inputs are cast to the field's precision
-start_flt = time.perf_counter()
-res_tys_flt, res_hits_flt = trace_particles_boozer_gpu(
-    field_flt,
-    stz_inits,
-    vpar_inits,
-    tmax=tmax,
-    mass=mass,
-    charge=charge,
-    Ekin=Ekin,
-    tol=tol,
-    forget_exact_path=True,
-)
-flt_time = time.perf_counter() - start_flt
-
-final_dbl = np.array([traj[-1] for traj in res_tys_dbl])
-final_flt = np.array([traj[-1] for traj in res_tys_flt])
-particle_data = pd.DataFrame(
-    {
-        "s_start": stz_inits[:, 0],
-        "t_start": stz_inits[:, 1],
-        "z_start": stz_inits[:, 2],
-        "vpar_start": vpar_inits,
-        "last_time_dbl": final_dbl[:, 0],
-        "s_end_dbl": final_dbl[:, 1],
-        "t_end_dbl": final_dbl[:, 2],
-        "z_end_dbl": final_dbl[:, 3],
-        "vpar_end_dbl": final_dbl[:, 4],
-        "last_time_flt": final_flt[:, 0],
-        "s_end_flt": final_flt[:, 1],
-        "t_end_flt": final_flt[:, 2],
-        "z_end_flt": final_flt[:, 3],
-        "vpar_end_flt": final_flt[:, 4],
-    }
-)
-
-particle_data.to_csv("./particle_data.csv")
-loss_fraction_flt = float(np.mean([len(hits) > 0 for hits in res_hits_flt]))
-loss_fraction_dbl = float(np.mean([len(hits) > 0 for hits in res_hits_dbl]))
+pd.DataFrame(columns).to_csv("./particle_data.csv")
 
 print(f"tmax= {tmax}")
 print(f"Number of particles= {nparticles}")
-print(f"Flt. Loss fraction: {loss_fraction_flt:.3f}")
-print(f"Dbl. Loss fraction: {loss_fraction_dbl:.3f}")
+for sfx in ("flt", "dbl"):
+    if sfx in loss_fractions:
+        print(f"{sfx.capitalize()}. Loss fraction: {loss_fractions[sfx]:.3f}")
 
 ### record for regression testing
+# catapult_setup times the first field built: the double one, unless only
+# single precision is traced
 timing_result = {
     "nparticles": nparticles,
     "tolerance": tol,
     "resolution": resolution,
-    "loss_fraction_dbl": loss_fraction_dbl,
-    "loss_fraction_flt": loss_fraction_flt,
+    **{f"loss_fraction_{sfx}": lf for sfx, lf in loss_fractions.items()},
     "tmax": tmax,
     "times": {
         "bri_setup": bri_time,
         "field_interpolation": ibf_time,
-        "catapult_setup": setup_time_dbl,
-        "tracing_dbl": dbl_time,
-        "tracing_flt": flt_time,
+        "catapult_setup": setup_times[precisions[0]],
+        **{f"tracing_{PRECISION_SUFFIX[p]}": t for p, t in trace_times.items()},
     },
 }
 with open("gpu_boozer_finitebeta_tracing_results.json", "w") as f:

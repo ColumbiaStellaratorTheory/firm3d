@@ -20,7 +20,13 @@ from firm3d.catapult.tracing import trace_particles_cartesian_gpu
 from firm3d.field.tracing_helpers import (
     initialize_velocity_uniform,
 )
-from firm3d.util.functions import in_github_actions
+from firm3d.util.functions import gpu_example_precisions, in_github_actions
+
+# trace in double precision by default; on the Metal backend (Apple GPUs, no
+# float64) run with --precision single
+(precision,) = gpu_example_precisions(
+    "Save GPU trajectories of alphas in the ATEN coil field."
+)
 
 degree = 3  # degree of interpolant
 n = 30  # resolution of interpolant
@@ -72,9 +78,9 @@ vpar_inits = initialize_velocity_uniform(vpar0, nparticles)
 # holds each particle's (t, x, y, z, vpar) rows every dt_save, from the initial
 # state to the state where tracing stopped, and res_hits is non-empty for a
 # particle that crossed the surface.
-# tabulate the field and the boundary distance for the GPU once; the tracing
-# and the check share it
-field_gpu = CatapultCartesianField(bsh, sc_particle)
+# tabulate the field and the boundary distance for the GPU once, in the
+# precision to trace in; the tracing and the check share it
+field_gpu = CatapultCartesianField(bsh, sc_particle, precision=precision)
 
 res_tys, res_hits = trace_particles_cartesian_gpu(
     field_gpu,
@@ -92,6 +98,7 @@ with h5py.File("trajectories.h5", "w") as f:
     f.attrs["dt_save"] = dt_save
     f.attrs["tmax"] = tmax
     f.attrs["wout"] = wout_filename
+    f.attrs["precision"] = precision
     f.attrs["n_particles"] = len(res_tys)
     for i, traj in enumerate(res_tys):
         f.create_dataset(f"particle_{i:06d}", data=traj)

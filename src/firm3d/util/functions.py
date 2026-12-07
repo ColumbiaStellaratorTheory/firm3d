@@ -1,3 +1,4 @@
+import argparse
 import builtins
 import logging
 import math
@@ -8,6 +9,51 @@ from .mpi import verbose
 
 in_github_actions = os.getenv("GITHUB_ACTIONS") == "true"
 in_gpu_benchmark = os.getenv("FIRM3D_GPU_BENCHMARK") == "1"
+
+# file-name and result-key suffixes the GPU examples use for each precision
+PRECISION_SUFFIX = {"double": "dbl", "single": "flt"}
+
+
+def gpu_example_precisions(description, compare=False):
+    r"""
+    The precisions a GPU example traces in, from its ``--precision`` argument.
+
+    Args:
+        description: The example's one-line description, for ``--help``.
+        compare: Whether the example compares the two precisions. If so,
+            ``--precision`` takes ``both`` (the default, which traces in double
+            and then in single), ``double`` or ``single``; otherwise ``double``
+            (the default) or ``single``.
+
+    Returns:
+        The precisions to trace in, in order: a list of ``"double"`` and/or
+        ``"single"``.
+
+    The Metal backend (Apple GPUs) has no float64, so on it any choice that
+    includes double precision ends the example with a usage error that asks for
+    ``--precision single``, before any field is built.
+    """
+    choices = ("both", "double", "single") if compare else ("double", "single")
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument(
+        "--precision",
+        choices=choices,
+        default=choices[0],
+        help=f"precision to trace in (default: {choices[0]}); the Metal backend "
+        "(Apple GPUs) has no float64 and needs single",
+    )
+    args = parser.parse_args()
+    precisions = ["double", "single"] if args.precision == "both" else [args.precision]
+    # imported here so that importing this module never loads the extension
+    from firm3d.catapult.utils import on_metal
+
+    if "double" in precisions and on_metal():
+        parser.error(
+            f"--precision {args.precision} includes double precision, which the "
+            "Metal backend (Apple GPUs, no float64) cannot trace in; pass "
+            "--precision single"
+        )
+    return precisions
 
 
 def print(*args, **kwargs):

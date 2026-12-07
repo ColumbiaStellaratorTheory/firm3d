@@ -20,9 +20,21 @@ from firm3d.catapult.tracing import trace_particles_cartesian_gpu
 from firm3d.field.tracing_helpers import (
     initialize_velocity_uniform,
 )
-from firm3d.util.functions import in_github_actions, in_gpu_benchmark
+from firm3d.util.functions import (
+    PRECISION_SUFFIX,
+    gpu_example_precisions,
+    in_github_actions,
+    in_gpu_benchmark,
+)
 import json
 import time
+
+# double then single precision by default, to compare them; on the Metal
+# backend (Apple GPUs, no float64) run with --precision single
+precisions = gpu_example_precisions(
+    "Trace alphas in the ATEN coil field in Cartesian coordinates on the GPU.",
+    compare=True,
+)
 
 degree = 3  # degree of interpolant
 resolution = 16  # resolution of interpolant
@@ -78,85 +90,71 @@ xyz, _ = draw_uniform_on_surface(surf_launch, nparticles, safetyfactor=10)
 v0 = np.sqrt(2 * FUSION_ALPHA_PARTICLE_ENERGY / ALPHA_PARTICLE_MASS)
 vpar_inits = initialize_velocity_uniform(v0, nparticles)
 
-# tabulate the field and the boundary distance for the GPU once
-start_setup = time.perf_counter()
-field_dbl = CatapultCartesianField(bsh, sc_particle, precision="double")
-setup_time_dbl = time.perf_counter() - start_setup
+# Tabulate the field and the boundary distance for the GPU in each precision,
+# then trace in it. As upstream does, each precision's table is built just
+# before its trace, and catapult_setup times the first one built.
+setup_times, results, trace_times = {}, {}, {}
+for precision in precisions:
+    start_setup = time.perf_counter()
+    field_gpu = CatapultCartesianField(bsh, sc_particle, precision=precision)
+    setup_times[precision] = time.perf_counter() - start_setup
 
-start_dbl = time.perf_counter()
-res_tys_dbl, res_hits_dbl = trace_particles_cartesian_gpu(
-    field_dbl,
-    xyz,
-    vpar_inits,
-    tmax=tmax,
-    mass=ALPHA_PARTICLE_MASS,
-    charge=ALPHA_PARTICLE_CHARGE,
-    Ekin=FUSION_ALPHA_PARTICLE_ENERGY,
-    tol=tol,
-    forget_exact_path=True,
-)
-dbl_time = time.perf_counter() - start_dbl
+    start_trace = time.perf_counter()
+    results[precision] = trace_particles_cartesian_gpu(
+        field_gpu,
+        xyz,
+        vpar_inits,
+        tmax=tmax,
+        mass=ALPHA_PARTICLE_MASS,
+        charge=ALPHA_PARTICLE_CHARGE,
+        Ekin=FUSION_ALPHA_PARTICLE_ENERGY,
+        tol=tol,
+        forget_exact_path=True,
+    )
+    trace_times[precision] = time.perf_counter() - start_trace
 
+columns = {
+    "x_start": xyz[:, 0],
+    "y_start": xyz[:, 1],
+    "z_start": xyz[:, 2],
+    "vpar_start": vpar_inits,
+}
+loss_fractions = {}
+for precision in precisions:
+    sfx = PRECISION_SUFFIX[precision]
+    res_tys, res_hits = results[precision]
+    final = np.array([traj[-1] for traj in res_tys])
+    columns.update(
+        {
+            f"last_time_{sfx}": final[:, 0],
+            f"x_end_{sfx}": final[:, 1],
+            f"y_end_{sfx}": final[:, 2],
+            f"z_end_{sfx}": final[:, 3],
+            f"vpar_end_{sfx}": final[:, 4],
+        }
+    )
+    loss_fractions[sfx] = float(np.mean([len(hits) > 0 for hits in res_hits]))
 
-field_flt = CatapultCartesianField(bsh, sc_particle, precision="single")
-start_flt = time.perf_counter()
-res_tys_flt, res_hits_flt = trace_particles_cartesian_gpu(
-    field_flt,
-    xyz,
-    vpar_inits,
-    tmax=tmax,
-    mass=ALPHA_PARTICLE_MASS,
-    charge=ALPHA_PARTICLE_CHARGE,
-    Ekin=FUSION_ALPHA_PARTICLE_ENERGY,
-    tol=tol,
-    forget_exact_path=True,
-)
-flt_time = time.perf_counter() - start_flt
-
-final_dbl = np.array([traj[-1] for traj in res_tys_dbl])
-final_flt = np.array([traj[-1] for traj in res_tys_flt])
-particle_data = pd.DataFrame(
-    {
-        "x_start": xyz[:, 0],
-        "y_start": xyz[:, 1],
-        "z_start": xyz[:, 2],
-        "vpar_start": vpar_inits,
-        "last_time_dbl": final_dbl[:, 0],
-        "x_end_dbl": final_dbl[:, 1],
-        "y_end_dbl": final_dbl[:, 2],
-        "z_end_dbl": final_dbl[:, 3],
-        "vpar_end_dbl": final_dbl[:, 4],
-        "last_time_flt": final_flt[:, 0],
-        "x_end_flt": final_flt[:, 1],
-        "y_end_flt": final_flt[:, 2],
-        "z_end_flt": final_flt[:, 3],
-        "vpar_end_flt": final_flt[:, 4],
-    }
-)
-particle_data.to_csv("./particle_data.csv")
-
-loss_fraction_flt = float(np.mean([len(hits) > 0 for hits in res_hits_flt]))
-loss_fraction_dbl = float(np.mean([len(hits) > 0 for hits in res_hits_dbl]))
+pd.DataFrame(columns).to_csv("./particle_data.csv")
 
 print(f"tmax= {tmax}")
 print(f"Number of particles= {nparticles}")
-print(f"Flt. Loss fraction: {loss_fraction_flt:.3f}")
-print(f"Dbl. Loss fraction: {loss_fraction_dbl:.3f}")
+for sfx in ("flt", "dbl"):
+    if sfx in loss_fractions:
+        print(f"{sfx.capitalize()}. Loss fraction: {loss_fractions[sfx]:.3f}")
 
 ### record for regression testing
 timing_result = {
     "nparticles": nparticles,
     "tolerance": tol,
     "resolution": resolution,
-    "loss_fraction_dbl": loss_fraction_dbl,
-    "loss_fraction_flt": loss_fraction_flt,
+    **{f"loss_fraction_{sfx}": lf for sfx, lf in loss_fractions.items()},
     "tmax": tmax,
     "times": {
         "field_setup": field_time,
         "field_interpolation": if_time,
-        "catapult_setup": setup_time_dbl,
-        "tracing_dbl": dbl_time,
-        "tracing_flt": flt_time,
+        "catapult_setup": setup_times[precisions[0]],
+        **{f"tracing_{PRECISION_SUFFIX[p]}": t for p, t in trace_times.items()},
     },
 }
 with open("gpu_cartesian_tracing_results.json", "w") as f:

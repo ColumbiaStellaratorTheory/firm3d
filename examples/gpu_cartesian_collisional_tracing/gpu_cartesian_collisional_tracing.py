@@ -30,9 +30,22 @@ from firm3d.util.constants import (
     FUSION_ALPHA_PARTICLE_ENERGY,
     PROTON_MASS,
 )
-from firm3d.util.functions import in_github_actions, in_gpu_benchmark
+from firm3d.util.functions import (
+    PRECISION_SUFFIX,
+    gpu_example_precisions,
+    in_github_actions,
+    in_gpu_benchmark,
+)
 import json
 import time
+
+# Collisions are traced in double precision by default; the Metal backend
+# (Apple GPUs, no float64) traces them in single, with --precision single.
+(precision,) = gpu_example_precisions(
+    "Trace alphas with collisions in the ATEN coil field in Cartesian "
+    "coordinates on the GPU."
+)
+sfx = PRECISION_SUFFIX[precision]
 
 degree = 3  # degree of interpolant
 order = 12  # order of coil curves
@@ -170,13 +183,16 @@ v0 = np.sqrt(2 * FUSION_ALPHA_PARTICLE_ENERGY / ALPHA_PARTICLE_MASS)
 vpar_inits = initialize_velocity_uniform(v0, nparticles)
 
 # The field, the boundary distance and the flux label are tabulated for the
-# GPU once; the label is what the collision kick evaluates the thermal
-# profiles at, since the Cartesian state does not carry it.
+# GPU once, in the precision collisions are traced in; the label is what the
+# collision kick evaluates the thermal profiles at, since the Cartesian state
+# does not carry it.
 start_setup = time.perf_counter()
-field_gpu = CatapultCartesianField(bsh, sc_particle, flux_label=flux_label)
-setup_time_dbl = time.perf_counter() - start_setup
+field_gpu = CatapultCartesianField(
+    bsh, sc_particle, precision=precision, flux_label=flux_label
+)
+setup_time = time.perf_counter() - start_setup
 
-start_dbl = time.perf_counter()
+start_trace = time.perf_counter()
 last_time = trace_particles_cartesian_with_collisions_gpu(
     field_gpu,
     xyz,
@@ -189,10 +205,10 @@ last_time = trace_particles_cartesian_with_collisions_gpu(
     tol=tol,
     rng_seed=0,
 )
-dbl_time = time.perf_counter() - start_dbl
+trace_time = time.perf_counter() - start_trace
 
 loss_times = last_time[:, 0]
-loss_fraction_dbl = float(np.mean(loss_times < tmax))
+loss_fraction = float(np.mean(loss_times < tmax))
 
 particle_data = pd.DataFrame(
     {
@@ -228,12 +244,12 @@ timing_result = {
     "nparticles": nparticles,
     "tolerance": tol,
     "resolution": resolution,
-    "loss_fraction_dbl": loss_fraction_dbl,
+    f"loss_fraction_{sfx}": loss_fraction,
     "tmax": tmax,
     "times": {
         "field_interpolation": if_time,
-        "catapult_setup": setup_time_dbl,
-        "tracing_dbl": dbl_time,
+        "catapult_setup": setup_time,
+        f"tracing_{sfx}": trace_time,
     },
 }
 with open("gpu_cartesian_collisional_tracing_results.json", "w") as f:

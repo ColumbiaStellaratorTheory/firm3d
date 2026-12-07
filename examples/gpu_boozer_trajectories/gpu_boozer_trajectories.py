@@ -17,7 +17,13 @@ from firm3d.util.constants import (
     ALPHA_PARTICLE_MASS,
     FUSION_ALPHA_PARTICLE_ENERGY,
 )
-from firm3d.util.functions import in_github_actions, sigmav
+from firm3d.util.functions import gpu_example_precisions, in_github_actions, sigmav
+
+# trace in double precision by default; on the Metal backend (Apple GPUs, no
+# float64) run with --precision single
+(precision,) = gpu_example_precisions(
+    "Save GPU trajectories of alphas in the ATEN vacuum field."
+)
 
 resolution = 5 if in_github_actions else 15  # Resolution for field interpolation
 nparticles = 100 if in_github_actions else 10000  # Number of particles to trace
@@ -62,8 +68,11 @@ vpar_inits = initialize_velocity_uniform(vpar0, nparticles)
 # res_tys holds each particle's (t, s, theta, zeta, vpar) rows every dt_save,
 # from the initial state to the state where tracing stopped, and res_hits is
 # non-empty for a particle that was lost.
-# tabulate the field for the GPU once; the tracing and the check share it
-field_gpu = CatapultBoozerField(bri, resolution, resolution, resolution)
+# tabulate the field for the GPU once, in the precision to trace in; the
+# tracing and the check share it
+field_gpu = CatapultBoozerField(
+    bri, resolution, resolution, resolution, precision=precision
+)
 
 res_tys, res_hits = trace_particles_boozer_gpu(
     field_gpu,
@@ -81,6 +90,7 @@ with h5py.File("trajectories.h5", "w") as f:
     f.attrs["dt_save"] = dt_save
     f.attrs["tmax"] = tmax
     f.attrs["boozmn"] = boozmn_filename
+    f.attrs["precision"] = precision
     f.attrs["n_particles"] = len(res_tys)
     for i, traj in enumerate(res_tys):
         f.create_dataset(f"particle_{i:06d}", data=traj)
