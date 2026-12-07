@@ -56,9 +56,8 @@ __forceinline__ __host__ __device__ void gc_boozer_vacuum_xdot(T modB, T dmodBds
 
 
 template<typename T>
-__forceinline__ __host__ __device__ void gc_boozer_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota, T K, T dKdtheta, T dKdzeta,
-                                            T mu, T x1, T x2, T v_par,
-                                            T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
+__forceinline__ __host__ __device__ void gc_boozer_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota, T K, T dKdtheta, T dKdzeta, T mu, T v_par,
+                                            T* __restrict__ s_dot, T* __restrict__ theta_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
                                             T mass, T charge, T inv_psi0, T inv_psi0_charge){
 
     // General guiding center equations (mode='gc')
@@ -86,9 +85,8 @@ __forceinline__ __host__ __device__ void gc_boozer_xdot(T modB, T dmodBdpsi, T d
     // v||dot = (C |B|,theta - F |B|,zeta) mu |B| / (iota D)
     T vpardot = (C * dmodBdtheta - F * dmodBdzeta) * mu * modB * inv_D_iota;
 
-    T inv_s = hd_rhypot(x1, x2);
-    x1_dot[0] = sdot*x1*inv_s - x2*tdot;
-    x2_dot[0] = sdot*x2*inv_s + x1*tdot;
+    s_dot[0] = sdot;
+    theta_dot[0] = tdot;
     zeta_dot[0] = zetadot;
     v_par_dot[0] = vpardot;
 }

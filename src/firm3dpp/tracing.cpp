@@ -421,17 +421,10 @@ class GuidingCenterBoozerRHS : public BaseRHS {
             double dmodBdpsi = modB_derivs(0)/psi0;
             double dmodBdtheta = modB_derivs(1);
             double dmodBdzeta = modB_derivs(2);
-            double v_perp2 = 2*mu*modB;
-            double fak1 = m*v_par*v_par/modB + m*mu; // dHdB
-            double C = -m*v_par*(dKdzeta-dGdpsi)/modB - q*iota;
-            double F = -m*v_par*(dKdtheta-dIdpsi)/modB + q;
-            double D = (F*G-C*I)/iota;
 
-            stzvdot[0] = (I*dmodBdzeta - G*dmodBdtheta)*fak1/(D*iota*psi0);
-            stzvdot[1] = (G*dmodBdpsi*fak1 - C*v_par*modB - K*fak1*dmodBdzeta)/(D*iota);
-            stzvdot[2] = (F*v_par*modB - dmodBdpsi*fak1*I + K*fak1*dmodBdtheta)/(D*iota);
-            // dydt[3] = - (mu / v_par) * (dmodBdpsi * sdot * psi0 + dmodBdtheta * tdot + dmodBdzeta * dydt[2]);
-            stzvdot[3] = modB*mu*(dmodBdtheta*C - dmodBdzeta*F)/(F*G-C*I);
+            gc_boozer_xdot<double>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota, K, dKdtheta, dKdzeta, mu, v_par,
+                                            &stzvdot[0], &stzvdot[1], &stzvdot[2], &stzvdot[3],
+                                            m, q, 1.0/psi0, 1.0/(psi0*q));
 
             stzvtdot_to_ydot(stzvdot, stzv, dydt, axis, vnorm, tnorm);
         }
