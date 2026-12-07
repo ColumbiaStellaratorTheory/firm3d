@@ -1343,9 +1343,6 @@ void particle_guiding_center_saw_derivs(
 
 vector<double> simsopt_derivs_saw(shared_ptr<ShearAlfvenWave> perturbed_field, vector<double> loc, double m, double q, double vtotal, double vtang, double time, std::string rhs){
 
-    // py::buffer_info loc_buf = loc.request();
-    // double* loc_arr = static_cast<double*>(loc_buf.ptr);
-
     vector<double> out(4);
     array<double, 5> stzvt = {loc[0], loc[1], loc[2], vtang, time};
 
@@ -1357,6 +1354,5 @@ vector<double> simsopt_derivs_saw(shared_ptr<ShearAlfvenWave> perturbed_field, v
         out[i] = derivs[i];
     }
 
-    // auto result = py::array_t<double>(4, out);
     return out;
 }
