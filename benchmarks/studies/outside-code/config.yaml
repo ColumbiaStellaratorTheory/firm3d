@@ -31,6 +31,11 @@ simple: # SIMPLE, https://github.com/itpplasma/SIMPLE, built as the README says
     deterministic: true # seeds SIMPLE's generator (unused without collisions or sampling)
     output_results_netcdf: true # also results.nc, with Cartesian starts (read outside the repo)
 
+ascot: # ASCOT5, https://github.com/ascot4fusion/ascot5, built as the README says
+  repository: https://github.com/ascot4fusion/ascot5
+  commit: 24be846af2dd2088d39ef4eab4ae729d3cbc8e66 # main, tag 5.6.4
+  threads: 10 # OpenMP threads (execution only: markers are independent)
+
 cases:
   wistell-a:
     benchmark: alpha-loss-wistell-a # field (its boozmn), particle, markers: the suite's config
@@ -78,3 +83,5 @@ cases:
       - {a: firm3d-gpu, b: symplectic}
       - {a: firm3d-cpu, b: rk45}
       - {a: symplectic, b: rk45}
+      - {a: firm3d-cpu, b: symplectic-pilot} # on the first 100 markers
+      - {a: firm3d-cpu, b: rk45-pilot}

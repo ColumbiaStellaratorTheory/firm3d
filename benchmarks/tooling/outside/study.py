@@ -22,7 +22,8 @@ from tooling import common as bc
 from tooling import config
 from tooling.outside import simple
 
-STUDY_KEYS = {"description", "simple", "cases"}
+STUDY_KEYS = {"description", "simple", "ascot", "cases"}
+ASCOT_KEYS = {"repository", "commit", "threads"}
 SIMPLE_KEYS = {"repository", "commit", "threads", "namelist"}
 CASE_KEYS = {
     "benchmark",
@@ -35,9 +36,12 @@ CASE_KEYS = {
     "chartmap",
     "vmec_inversion",
     "simple_runs",
+    "ascot",
     "comparisons",
 }
-CASE_REQUIRED = CASE_KEYS - {"ensemble_sha256", "chartmap", "vmec_inversion"}
+CASE_REQUIRED = CASE_KEYS - {"ensemble_sha256", "chartmap", "vmec_inversion", "ascot"}
+CASE_ASCOT_KEYS = {"field", "options", "runs"}
+ASCOT_RUN_KEYS = {"nparticles"}
 SIMPLE_FIELDS = ("chartmap", "wout")
 CHARTMAP_KEYS = {"nrho", "ntheta", "nzeta"}
 INVERSION_KEYS = {"tol_m", "max_iter"}
@@ -132,6 +136,7 @@ class Case:
     simple_field: str  # one of SIMPLE_FIELDS
     vmec_inversion: VmecInversion | None  # for a wout field
     simple_runs: dict[str, SimpleRun]
+    ascot: "AscotCase | None"  # ASCOT5's field, options and runs, if it traces the case
     comparisons: list[Comparison]
 
     @classmethod
@@ -178,12 +183,15 @@ class Case:
             str(k): simple_run(f"{where} run {k}", str(k), v, grid, nparticles, tmax_s)
             for k, v in entry["simple_runs"].items()
         }
-        if clash := set(runs) & set(firm3d):
-            raise StudyConfigError(f"{where}: {sorted(clash)} name both kinds of trace")
+        ascot = None if "ascot" not in entry else ascot_case(where, entry, nparticles)
+        ascot_runs = set() if ascot is None else set(ascot.runs)
+        names = [*firm3d, *runs, *ascot_runs]
+        if len(names) != len(set(names)):
+            raise StudyConfigError(f"{where}: a trace name is used twice in {names}")
         comparisons = []
         for i, c in enumerate(entry["comparisons"]):
             check_keys(f"{where} comparison {i}", c, COMPARISON_KEYS, COMPARISON_KEYS)
-            traces = set(firm3d) | set(runs)
+            traces = set(names)
             if c["a"] not in traces or c["b"] not in traces or c["a"] == c["b"]:
                 raise StudyConfigError(
                     f"{where} comparison {i}: needs two of its traces, got "
@@ -202,6 +210,7 @@ class Case:
             simple_field=field,
             vmec_inversion=inversion,
             simple_runs=runs,
+            ascot=ascot,
             comparisons=comparisons,
         )
 
@@ -273,6 +282,49 @@ def simple_run(
 
 
 @dataclass(frozen=True)
+class AscotCase:
+    """How ASCOT5 traces a case: a5py's vmec_sts field from the case's wout
+    file, the options over a5py's defaults, and runs of the first markers."""
+
+    field: dict[str, Any]  # vmec_sts keyword arguments (grid, psipad, psifill_factor)
+    options: dict[str, Any]  # ASCOT5 options over a5py's defaults
+    runs: dict[str, int]  # run name -> markers, dimensionless
+
+
+def ascot_case(where: str, entry: dict[str, Any], nparticles: int) -> AscotCase:
+    """A case's ``ascot`` section.
+
+    Raises
+    ------
+    StudyConfigError
+        On a missing or unknown key, a chartmap field (ASCOT5 reads a wout
+        file), or a run of more markers than the case's.
+    """
+    section = entry["ascot"]
+    check_keys(f"{where} ascot", section, CASE_ASCOT_KEYS, CASE_ASCOT_KEYS)
+    if entry["simple_field"] != "wout":
+        raise StudyConfigError(f"{where} ascot: ASCOT5 needs the case's wout file")
+    runs = {}
+    for name, run in section["runs"].items():
+        check_keys(f"{where} ascot run {name}", run, ASCOT_RUN_KEYS, set())
+        runs[str(name)] = int(run.get("nparticles", nparticles))
+        if not 0 < runs[str(name)] <= nparticles:
+            raise StudyConfigError(
+                f"{where} ascot run {name}: 0 < markers <= the case's"
+            )
+    return AscotCase(dict(section["field"]), dict(section["options"]), runs)
+
+
+@dataclass(frozen=True)
+class AscotCode:
+    """ASCOT5, pinned."""
+
+    repository: str
+    commit: str  # the commit ascot5_main and libascot were built from
+    threads: int  # OpenMP threads: execution only
+
+
+@dataclass(frozen=True)
 class SimpleCode:
     """SIMPLE, pinned, and the settings every run shares."""
 
@@ -288,6 +340,7 @@ class Study:
 
     description: str
     simple: SimpleCode
+    ascot: AscotCode
     cases: dict[str, Case]
 
     @classmethod
@@ -311,9 +364,14 @@ class Study:
             threads=int(sc["threads"]),
             namelist=dict(sc["namelist"]),
         )
+        ac = cfg["ascot"]
+        check_keys("ascot", ac, ASCOT_KEYS, ASCOT_KEYS)
         return cls(
             description=str(cfg["description"]),
             simple=code,
+            ascot=AscotCode(
+                str(ac["repository"]), str(ac["commit"]), int(ac["threads"])
+            ),
             cases={str(k): Case.from_entry(str(k), v) for k, v in cfg["cases"].items()},
         )
 
