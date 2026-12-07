@@ -42,6 +42,7 @@ FIELD_CHECK_MAX_PITCH = 0.99
 FIELD_CHECK_BANDS = (0.0, 0.01, 0.05, 1.0)
 C_SIMPLE = pc.C_REFERENCE
 C_SIMPLE_RK = "#8a5cd0"  # validated with the three above (CVD dE >= 9)
+PILOT_SUFFIX = "-pilot"  # a run of the first 100 markers, sizing the full one
 COLOURS = {"firm3d-cpu": pc.C_CPU, "firm3d-gpu": pc.C_GPU, "rk45": C_SIMPLE_RK}
 
 
@@ -327,6 +328,12 @@ def figures(case: st.Case, data: CaseData) -> dict[str, Figure]:
     }
 
 
+def plotted(traces: dict[str, cmp.Trace]) -> dict[str, cmp.Trace]:
+    """The traces the figures draw: not the pilots, whose 100 markers give
+    bands wide enough to hide the rest (the tables list them)."""
+    return {k: v for k, v in traces.items() if not k.endswith(PILOT_SUFFIX)}
+
+
 def colour(label: str) -> str:
     """A trace's colour: FIRM3D's legs as the suite draws them, SIMPLE's
     integrators in their own; a pilot as its full run."""
@@ -343,7 +350,7 @@ def plot_loss_fraction(case: st.Case, data: CaseData) -> Figure:
     fig, ax = plt.subplots(figsize=FIGURE_SIZE_IN, layout="constrained")
     times = np.geomspace(CURVE_TMIN_S, case.tmax_s, CURVE_POINTS)
     entries = []
-    for label, trace in data.traces.items():
+    for label, trace in plotted(data.traces).items():
         frac, low, high = cmp.loss_curve(trace, times, case.tmax_s)
         kw = {"color": colour(label), "alpha": pc.ALPHA}
         ax.step(
@@ -377,7 +384,7 @@ def plot_loss_times(case: st.Case, data: CaseData) -> Figure:
     """Cumulative distribution of the loss times of each trace's lost markers."""
     fig, ax = plt.subplots(figsize=FIGURE_SIZE_IN, layout="constrained")
     entries = []
-    for label, trace in data.traces.items():
+    for label, trace in plotted(data.traces).items():
         t = np.sort(trace.final[trace.lost(case.tmax_s), 0])
         if not t.size:
             continue
@@ -406,7 +413,7 @@ def plot_start_s(case: st.Case, data: CaseData) -> Figure:
     all_kw = {"color": pc.TEXT, "alpha": 0.5, "lw": 1.0, "ls": ":"}
     ax.step(np.sort(s0), np.arange(1, s0.size + 1) / s0.size, where="post", **all_kw)
     entries.append((Line2D([], [], **all_kw), f"all {s0.size} markers"))
-    for label, trace in data.traces.items():
+    for label, trace in plotted(data.traces).items():
         s = np.sort(s0[: trace.n][trace.lost(case.tmax_s)])
         if not s.size:
             continue
