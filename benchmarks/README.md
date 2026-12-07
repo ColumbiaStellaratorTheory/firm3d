@@ -137,6 +137,7 @@ Studies go deeper on one question than a benchmark, outside
 | --- | --- |
 | [Loss convergence](studies/loss-convergence/README.md) | which error source (field resolution, tolerance, float32) sets the CPU-vs-GPU loss difference |
 | [Outside code](studies/outside-code/README.md) | does a code sharing none of FIRM3D's code (SIMPLE, then ASCOT5) lose the same markers |
+| [saw-nok fresh sample](studies/saw-nok-fresh-sample/README.md) | is upstream-saw-nok's CPU-vs-GPU loss difference sample scatter (20,000 other alphas) |
 
 The machine label in every table and legend reads: model (identifier) ·
 chip · CPU cores (performance + efficiency) · GPU cores · memory · macOS.

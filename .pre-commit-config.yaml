@@ -13,12 +13,13 @@ repos:
       - id: end-of-file-fixer
       - id: check-yaml
       - id: check-added-large-files
-        exclude: ^benchmarks/studies/loss-convergence/results/
-      # the convergence study's 50,000-marker final states are about 0.93 MB
-      # each; everywhere else the default 500 KB holds
+        exclude: ^benchmarks/studies/[^/]+/results/
+      # a study's final states run larger than a benchmark's (the convergence
+      # study's 50,000 markers about 0.93 MB each, the saw-nok fresh sample's
+      # 20,000 about 0.65 MB); everywhere else the default 500 KB holds
       - id: check-added-large-files
-        name: check for added large files (convergence study results, 2 MB)
-        files: ^benchmarks/studies/loss-convergence/results/
+        name: check for added large files (study results, 2 MB)
+        files: ^benchmarks/studies/[^/]+/results/
         args: [--maxkb=2048]
       - id: check-merge-conflict
       - id: check-case-conflict
