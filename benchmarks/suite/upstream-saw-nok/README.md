@@ -82,7 +82,10 @@ between (compensated state, regrouped particles), and with its float32
 rounding the fates of about 1,000 alphas. Against upstream's CUDA double
 trace of the same alphas (table below) the CPU loses 4% more and the GPU 2%
 fewer, on either side of it: the CPU-vs-GPU change is the two scatters
-added, not the GPU moving away from CUDA.
+added, not the GPU moving away from CUDA. A fresh sample bears this out:
+20,000 other alphas (this config with seed 1801, traced once on the same
+M4 and code on 2026-12-06, not filed) give +1% (95% CI -1% to +4%; 961 /
+999 fates differ, p 0.4).
 
 ## Markers at tmax
 
