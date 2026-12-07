@@ -52,7 +52,7 @@ Two differences remain, both small:
 <!-- make_plots:summary -->
 | Machine | Runs | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 7 | 75.3 s / 8.8 s | 8.5× | 150.4 s / 15.9 s | 9.4× | 3 / 2 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 2 | 7 | 76.1 s / 9.3 s | 8.2× | 151.6 s / 17.2 s | 8.8× | 3 / 2 |
 
 Timings are each machine's medians over its runs of this benchmark (Runs), each of which
 times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing

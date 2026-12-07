@@ -45,7 +45,7 @@ Two workloads, defined once in `config.yaml`:
 <!-- make_plots:summary -->
 | Machine | Runs | CPU ranks | 10,000 × 1 ms: CPU / GPU | Speedup | 5,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 31.8 s / 2.5 s | 12.8× | 156.7 s / 13.0 s | 12.1× | 43 / 43 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 2 | 10 | 31.7 s / 2.5 s | 12.8× | 156.7 s / 13.0 s | 12.0× | 43 / 43 |
 
 Timings are each machine's medians over its runs of this benchmark (Runs), each of which
 times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing

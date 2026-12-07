@@ -1,0 +1,138 @@
+{
+  "backend": "metal",
+  "resolution": 15,
+  "tol": 1e-07,
+  "field_build_s": 7.2636878490448,
+  "table_build_s": 5.320446014404297,
+  "scaling": [
+    {
+      "nparticles": 100,
+      "tmax_s": 0.01,
+      "n_lost": 0,
+      "wall_s": 4.976404905319214,
+      "repeats": [
+        {
+          "wall_s": 4.976404905319214,
+          "others_cores": 0.6207622656758502,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 4.941348075866699,
+          "others_cores": 0.637206483832445,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 4.991329908370972,
+          "others_cores": 0.6567394772794681,
+          "thermal_state": "nominal"
+        }
+      ]
+    },
+    {
+      "nparticles": 500,
+      "tmax_s": 0.01,
+      "n_lost": 0,
+      "wall_s": 5.195868730545044,
+      "repeats": [
+        {
+          "wall_s": 5.19588303565979,
+          "others_cores": 0.5696727958797441,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 5.164616107940674,
+          "others_cores": 0.5807632194950935,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 5.195868730545044,
+          "others_cores": 0.6424107491472308,
+          "thermal_state": "nominal"
+        }
+      ]
+    },
+    {
+      "nparticles": 1000,
+      "tmax_s": 0.01,
+      "n_lost": 0,
+      "wall_s": 5.700232982635498,
+      "repeats": [
+        {
+          "wall_s": 5.69511079788208,
+          "others_cores": 0.6144599545679281,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 5.708336114883423,
+          "others_cores": 0.6251733133796041,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 5.700232982635498,
+          "others_cores": 0.6260174015362981,
+          "thermal_state": "nominal"
+        }
+      ]
+    },
+    {
+      "nparticles": 5000,
+      "tmax_s": 0.01,
+      "n_lost": 5,
+      "wall_s": 16.225332975387573,
+      "repeats": [
+        {
+          "wall_s": 16.208802938461304,
+          "others_cores": 0.591001578541336,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 16.225332975387573,
+          "others_cores": 0.5910076717811319,
+          "thermal_state": "nominal"
+        },
+        {
+          "wall_s": 16.62545609474182,
+          "others_cores": 0.6242550125935723,
+          "thermal_state": "nominal"
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "nparticles": 10000,
+    "tmax_s": 0.01,
+    "n_lost": 8,
+    "moments": {
+      "v": {
+        "mean": 0.9652762570571732,
+        "std": 0.016092323161195347
+      },
+      "xi": {
+        "mean": -0.02039052827138124,
+        "std": 0.5761042090069192
+      },
+      "s": {
+        "mean": 0.21209814660238832,
+        "std": 0.1617327036516437
+      }
+    },
+    "wall_s": 31.49739909172058,
+    "repeats": [
+      {
+        "wall_s": 30.08509397506714,
+        "others_cores": 0.5580920684426048,
+        "thermal_state": "nominal"
+      },
+      {
+        "wall_s": 31.49739909172058,
+        "others_cores": 0.5387919549787941,
+        "thermal_state": "nominal"
+      },
+      {
+        "wall_s": 31.937996864318848,
+        "others_cores": 0.5388679332786602,
+        "thermal_state": "nominal"
+      }
+    ]
+  }
+}

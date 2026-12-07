@@ -34,7 +34,7 @@ benchmark.
 <!-- make_plots:summary -->
 | Machine | Runs | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 7 | 123.1 s / 16.2 s | 7.6× | 245.7 s / 31.5 s | 7.8× | 2 / 8 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 2 | 7 | 124.2 s / 16.2 s | 7.7× | 247.7 s / 31.5 s | 7.9× | 2 / 8 |
 
 Timings are each machine's medians over its runs of this benchmark (Runs), each of which
 times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing

@@ -26,7 +26,7 @@ the CPU's double-precision trace at 1e-8.
 <!-- make_plots:summary -->
 | Machine | Runs | CPU ranks | 5,000 × 1 ms: CPU / GPU | Speedup | 10,000 × 1 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 44.8 s / 6.3 s | 7.1× | 91.7 s / 9.9 s | 9.3× | 80 / 81 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 2 | 10 | 45.1 s / 5.7 s | 8.0× | 92.4 s / 9.5 s | 9.7× | 80 / 81 |
 
 Timings are each machine's medians over its runs of this benchmark (Runs), each of which
 times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing

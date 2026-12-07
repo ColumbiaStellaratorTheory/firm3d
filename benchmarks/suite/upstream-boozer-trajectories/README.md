@@ -24,7 +24,7 @@ traces the Metal leg at 1e-7 instead, the finest tolerance float32 honours.
 <!-- make_plots:summary -->
 | Machine | Runs | CPU ranks | 5,000 × 1 ms: CPU / GPU | Speedup | 10,000 × 1 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 45.3 s / 6.4 s | 7.1× | 89.9 s / 10.8 s | 8.3× | 80 / 82 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 2 | 10 | 46.0 s / 6.4 s | 7.1× | 91.9 s / 10.8 s | 8.5× | 80 / 82 |
 
 Timings are each machine's medians over its runs of this benchmark (Runs), each of which
 times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing

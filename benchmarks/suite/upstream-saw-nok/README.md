@@ -35,7 +35,7 @@ estimate not yet measured: roughly 40–50% of the figures below.
 <!-- make_plots:summary -->
 | Machine | Runs | CPU ranks | 5,000 × 10 ms: CPU / GPU | Speedup | 10,000 × 10 ms: CPU / GPU | Speedup | Lost, CPU / GPU |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 1 | 10 | 492.1 s / 6.3 s | 77.7× | 1004.7 s / 10.4 s | 97.0× | 1728 / 1631 |
+| MacBook Pro (Mac16,1) · Apple M4 · CPU 10 (4P+6E) · GPU 10-core · 16 GB · macOS 27.2.1 | 2 | 10 | 501.4 s / 6.7 s | 75.4× | 1016.1 s / 11.0 s | 92.5× | 1728 / 1631 |
 
 Timings are each machine's medians over its runs of this benchmark (Runs), each of which
 times the GPU's ensembles 3 times, and the CPU's of up to 1,000 particles. A timing
@@ -75,7 +75,8 @@ the scale: on one A100, its double- and single-precision traces of the same
 100,000 alphas end differently for 9,987 of them, split almost evenly
 (5,018 / 4,969). What matters is whether the split stays even.
 
-On the M4 the split is not even in the 2026-12-06 run: the GPU loses 6%
+On the M4 the split is not even in the runs of 2026-12-06 and 2026-12-07
+(whose traces are bitwise the same on both backends): the GPU loses 6%
 fewer alphas than the CPU. The CPU's trace is bitwise that of the run of
 2026-12-05, which found -1% (95% CI -5% to +2%); the GPU kernel changed in
 between (compensated state, regrouped particles), and with its float32
