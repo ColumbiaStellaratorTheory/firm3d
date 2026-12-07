@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from ruamel.yaml import YAML
 from scipy.io import netcdf_file
 
 from tooling import common as bc
@@ -493,14 +494,17 @@ class Plan(unittest.TestCase):
                 STUDY_CONFIG, study, Path(tmp) / "out", Path(tmp) / "work"
             )
         self.assertIn(" markers ", lines[0])
-        n_runs = len(study.cases["wistell-a"].simple_runs)
+        n_runs = sum(len(c.simple_runs) for c in study.cases.values())
         self.assertEqual(sum(" collect " in line for line in lines), n_runs)
+        n_cases = len(study.cases)
+        self.assertEqual(sum(" markers " in line for line in lines), n_cases)
         self.assertEqual(sum("simple.x simple.in" in line for line in lines), n_runs)
 
 
 class Report(unittest.TestCase):
-    """The report on the committed config, with synthetic markers and one
-    synthetic SIMPLE run filed (the FIRM3D traces are the committed ones)."""
+    """The report on the committed config's wistell-a case, with synthetic
+    markers and one synthetic SIMPLE run filed (the FIRM3D traces are the
+    committed ones)."""
 
     def test_report_writes_tables_and_plots(self) -> None:
         study = st.Study.from_config(bc.load_config(STUDY_CONFIG))
@@ -538,7 +542,11 @@ class Report(unittest.TestCase):
                 end=np.ones((run.nparticles, simple.END_COLUMNS)),
             )
             bc.write_json(path, {"time": {"wall_s": 12.0}})
-            report.main([str(STUDY_CONFIG), str(out)])
+            raw = bc.load_config(STUDY_CONFIG)
+            raw["cases"] = {"wistell-a": raw["cases"]["wistell-a"]}
+            config_path = out / "config.yaml"
+            YAML().dump(raw, config_path)
+            report.main([str(config_path), str(out)])
             text = (out / "summary.md").read_text()
             summary = bc.load_config(out / "summary.json")["wistell-a"]
             self.assertTrue((out / "plots" / "wistell-a_loss_fraction.png").is_file())
