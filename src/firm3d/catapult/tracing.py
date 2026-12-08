@@ -180,6 +180,15 @@ def _per_particle(value, nparticles, dtype, default):
     return np.ascontiguousarray(value, dtype=dtype)
 
 
+def _left_boozer(rows):
+    """
+    Which of a Boozer launch's (nparticles, 7) rows the kernel counted as
+    lost: its own test (check_has_left_boozer), s = hypot(x1, x2) >= 1, on
+    the pseudo-Cartesian state it returned, in its precision.
+    """
+    return np.hypot(rows[:, 1], rows[:, 2]) >= 1
+
+
 def _to_pseudo_cartesian(stz_inits, dtype):
     """
     A copy of (s, theta, zeta) initial conditions as (s cos theta, s sin theta,
@@ -214,7 +223,7 @@ def _collision_columns(result):
 
 
 def _save_trajectories(
-    trace_chunk, inits, parallel_speeds, tmax, dt_save, dt=None, mu=None
+    trace_chunk, inits, parallel_speeds, tmax, dt_save, dt=None, mu=None, left=None
 ):
     """
     Trace particles in chunks of dt_save, recording the state at the end of
@@ -225,6 +234,12 @@ def _save_trajectories(
     particles from t=0 for up to tmax (per particle) and return an
     (nparticles, 7) array (t, x1, x2, x3, vpar, dt, mu); the wrappers in this
     module do that once their interpolant is prebuilt.
+
+    left(rows), if given, must say which of those rows the kernel counted as
+    lost, as an (nparticles,) bool array. The step on which a particle
+    leaves can also reach the end of its chunk, and its time alone then
+    reads as a survivor's; without left, such a particle is launched once
+    more, and its trajectory gets one row after its loss.
 
     Between chunks the returned dt and mu are fed back in, so the chunked
     integration continues the same adaptive step sequence as a single
@@ -260,6 +275,8 @@ def _save_trajectories(
         # in a long trace through as survivors, which were then launched again
         # from outside the plasma.
         keep = step_data[:, 0] >= local_tmax
+        if left is not None:
+            keep &= ~left(step_data)
         step_data[:, 0] += current_time
         current_time = step_data[:, 0]
 
@@ -345,7 +362,7 @@ def save_trajectories_boozer_gpu(
         )
 
     trajectories = _save_trajectories(
-        trace_chunk, inits, parallel_speeds, tmax, dt_save, dt, mu
+        trace_chunk, inits, parallel_speeds, tmax, dt_save, dt, mu, _left_boozer
     )
     return [_to_boozer(traj) for traj in trajectories]
 
@@ -404,6 +421,9 @@ def save_trajectories_cartesian_gpu(
             tol,
         )
 
+    # no left: the kernel's loss test reads the interpolated distance to the
+    # boundary, which it does not return, so a particle lost on the step that
+    # ends a chunk is launched once more and gets one row after its loss
     return _save_trajectories(
         trace_chunk, inits, parallel_speeds, tmax, dt_save, dt, mu
     )
