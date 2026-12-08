@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=firm3d-gpu-ci
-#SBATCH -C a100&hbm80g
+#SBATCH -C gpu&hbm80g
 #SBATCH -q debug
 #SBATCH --gpus-per-node=4
 #SBATCH -n 1
