@@ -1,10 +1,10 @@
 #!/bin/bash
 #SBATCH --job-name=firm3d-gpu-ci
-#SBATCH -C gpu&hbm80g
+#SBATCH -C a100&hbm80g
 #SBATCH -q debug
-#SBATCH --gpus-per-task=1
+#SBATCH --gpus-per-node=4
 #SBATCH -n 1
-#SBATCH -c 32
+#SBATCH -c 128
 #SBATCH --time=00:30:00
 
 # Usage: sbatch run_gpu_tests.sh <work_dir> <firm3d_dir>
@@ -38,6 +38,7 @@ conda activate firm3d-ci
 # ── Build firm3d with CUDA ────────────────────────────────────────────────────
 cd "$FIRM3D_DIR"
 echo "--- Installing firm3d ---"
+export CMAKE_BUILD_PARALLEL_LEVEL=${SLURM_CPUS_PER_TASK:-32}
 env CC=cc CXX=CC CUDAARCHS=native pip install -v --no-build-isolation -e ".[dev]" 2>&1 | tee "$WORK_DIR/build.log"
 
 if ! grep -q "GPU bindings will be compiled with" "$WORK_DIR/build.log"; then
@@ -70,56 +71,32 @@ fi
 # if the correctness tests were successful, run the regression tests
 export FIRM3D_GPU_BENCHMARK=1
 
+run_example() {
+    local rc=0
+    (cd "examples/$1" && CUDA_VISIBLE_DEVICES=$3 OMP_NUM_THREADS=32 python "$1.py") > "$WORK_DIR/$1.log" 2>&1 || rc=$?
+    cp "examples/$1/$2" "$WORK_DIR/$2" || rc=1
+    echo "$rc" > "$WORK_DIR/$1.exit"
+}
+
 set +e
-(cd examples/gpu_boozer_vacuum_tracing && python gpu_boozer_vacuum_tracing.py)
-BOOZER_VACUUM_EXIT=$?
-cp examples/gpu_boozer_vacuum_tracing/gpu_boozer_vacuum_tracing_results.json "$WORK_DIR/gpu_boozer_vacuum_tracing_results.json"
-
-(cd examples/gpu_boozer_finitebeta_tracing && python gpu_boozer_finitebeta_tracing.py)
-BOOZER_FINITEBETA_EXIT=$?
-cp examples/gpu_boozer_finitebeta_tracing/gpu_boozer_finitebeta_tracing_results.json "$WORK_DIR/gpu_boozer_finitebeta_tracing_results.json"
-
-(cd examples/gpu_saw_tracing && python gpu_saw_tracing.py)
-SAW_VACUUM_EXIT=$?
-cp examples/gpu_saw_tracing/gpu_boozer_saw_tracing_results.json "$WORK_DIR/gpu_boozer_saw_tracing_results.json"
-
-(cd examples/gpu_saw_nok_tracing && python gpu_saw_nok_tracing.py)
-SAW_NOK_EXIT=$?
-cp examples/gpu_saw_nok_tracing/gpu_saw_nok_tracing_results.json "$WORK_DIR/gpu_saw_nok_tracing_results.json"
-
-(cd examples/gpu_cartesian_tracing && python gpu_cartesian_tracing.py)
-CARTESIAN_EXIT=$?
-cp examples/gpu_cartesian_tracing/gpu_cartesian_tracing_results.json "$WORK_DIR/gpu_cartesian_tracing_results.json"
-
-(cd examples/gpu_cartesian_collisional_tracing && python gpu_cartesian_collisional_tracing.py)
-CARTESIAN_COLLISIONS_EXIT=$?
-cp examples/gpu_cartesian_collisional_tracing/gpu_cartesian_collisional_tracing_results.json "$WORK_DIR/gpu_cartesian_collisional_tracing_results.json"
-
-(cd examples/gpu_boozer_collisional_tracing && python gpu_boozer_collisional_tracing.py)
-BOOZER_COLLISONS_EXIT=$?
-cp examples/gpu_boozer_collisional_tracing/gpu_boozer_collisional_tracing_results.json "$WORK_DIR/gpu_boozer_collisional_tracing_results.json"
+(run_example gpu_boozer_vacuum_tracing         gpu_boozer_vacuum_tracing_results.json         0
+ run_example gpu_boozer_finitebeta_tracing     gpu_boozer_finitebeta_tracing_results.json     0) &
+(run_example gpu_saw_tracing                   gpu_boozer_saw_tracing_results.json            1
+ run_example gpu_saw_nok_tracing               gpu_saw_nok_tracing_results.json               1) &
+(run_example gpu_cartesian_tracing             gpu_cartesian_tracing_results.json             2
+ run_example gpu_cartesian_collisional_tracing gpu_cartesian_collisional_tracing_results.json 2) &
+(run_example gpu_boozer_collisional_tracing    gpu_boozer_collisional_tracing_results.json    3
+ run_example gpu_fullorbit_tracing             gpu_fullorbit_tracing_results.json             3) &
+wait
 set -e
 
-(cd examples/gpu_fullorbit_tracing && python gpu_fullorbit_tracing.py)
-FULLORBIT_EXIT=$?
-cp examples/gpu_fullorbit_tracing/gpu_fullorbit_tracing_results.json "$WORK_DIR/gpu_fullorbit_tracing_results.json"
-set -e
-
-
-echo "boozer_vacuum_tracing exit    : $BOOZER_VACUUM_EXIT"
-echo "boozer_finitebeta_tracing exit: $BOOZER_FINITEBETA_EXIT"
-echo "saw_vacuum_tracing exit       : $SAW_VACUUM_EXIT"
-echo "saw_nok_tracing exit          : $SAW_NOK_EXIT"
-echo "cartesian_tracing exit : $CARTESIAN_EXIT"
-echo "cartesian_collisions_tracing exit : $CARTESIAN_COLLISIONS_EXIT"
-echo "boozer_collisions_tracing exit : $BOOZER_COLLISONS_EXIT"
-echo "fullorbit_tracing exit : $FULLORBIT_EXIT"
-
-if [ "$FULLORBIT_EXIT" -ne 0 ] || [ "$BOOZER_VACUUM_EXIT" -ne 0 ] || [ "$BOOZER_FINITEBETA_EXIT" -ne 0 ] || [ "$SAW_VACUUM_EXIT" -ne 0 ] || [ "$CARTESIAN_EXIT" -ne 0 ] || [ "$CARTESIAN_COLLISIONS_EXIT" -ne 0 ] || [ "$BOOZER_COLLISONS_EXIT" -ne 0 ] || [ "$SAW_NOK_EXIT" -ne 0 ] ; then
-  EXAMPLES_EXIT=1
-else
-  EXAMPLES_EXIT=0
-fi
+EXAMPLES_EXIT=0
+for f in "$WORK_DIR"/*.exit; do
+    name=$(basename "$f" .exit)
+    echo "===== $name (exit $(cat "$f")) ====="
+    cat "$WORK_DIR/$name.log"
+    [ "$(cat "$f")" -eq 0 ] || EXAMPLES_EXIT=1
+done
 
 echo "$EXAMPLES_EXIT" > "$EXIT_CODE_FILE"
 echo "Finished: $(date)  (exit $EXAMPLES_EXIT)"
