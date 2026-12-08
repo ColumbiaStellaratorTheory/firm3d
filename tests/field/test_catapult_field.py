@@ -121,9 +121,18 @@ class TestCatapultBoozerField(unittest.TestCase):
         )
         whole = boozer_interpolant(field, field.nfp, *RESOLUTION, vacuum=True)
         npoints = np.prod([3 * n + 1 for n in RESOLUTION])
-        with patch.object(utils, "_TABLE_BLOCK_POINTS", 100):
+        with (
+            patch.object(utils, "_TABLE_BLOCK_POINTS", 100),
+            patch.object(field, "set_points", wraps=field.set_points) as set_points,
+        ):
             self.assertGreater(npoints, 3 * utils._TABLE_BLOCK_POINTS)
             blocks = boozer_interpolant(field, field.nfp, *RESOLUTION, vacuum=True)
+        # the grid went to the field in blocks of at most 100 points, so the
+        # field never held it whole
+        sizes = [len(call.args[0]) for call in set_points.call_args_list]
+        self.assertEqual(sum(sizes), npoints)
+        self.assertGreater(len(sizes), 3)
+        self.assertLessEqual(max(sizes), 100)
         self.assertEqual(blocks[:3], whole[:3])
         np.testing.assert_array_equal(blocks[3], whole[3])
         self.assertEqual(blocks[4], whole[4])
