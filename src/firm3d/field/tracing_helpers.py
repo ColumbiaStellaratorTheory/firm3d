@@ -1,3 +1,4 @@
+import pickle
 from typing import Any
 
 import numpy as np
@@ -170,16 +171,22 @@ def initialize_position_profile(
     # normalisation, so only it evaluates the field on the grid; an error
     # there is raised on every rank, as when every rank evaluated it.
     root = comm.rank == 0 if comm is not None else True
+    if comm is not None:
+        _build_jacobian_quantities(field)
     outcome: Any = None  # (sign, prob_max), or the error, from rank 0
+    error = None  # rank 0's own error, raised there with its traceback
     if root:
         try:
             outcome = _profile_normalization(
                 field, profile, ns_max, ntheta_max, nzeta_max
             )
         except Exception as e:  # raised below, on every rank
-            outcome = e
+            error = e
+            outcome = _sendable(e)
     if comm is not None:
         outcome = comm.bcast(outcome, root=0)
+    if error is not None:
+        raise error
     if isinstance(outcome, Exception):
         raise outcome
     sign, prob_max = outcome
@@ -248,6 +255,38 @@ def _jacobian(field, points):
         modB = field.modB()
         J[chunk] = ((G + iota * I) / (modB**2))[:, 0]
     return J
+
+
+def _build_jacobian_quantities(field):
+    r"""
+    Evaluate the quantities of the Jacobian, G, :math:`\iota`, I and
+    :math:`|B|`, at one point on every rank, before rank 0 alone evaluates
+    them on the normalisation grid. An :class:`InterpolatedBoozerField` built
+    with a communicator builds a quantity it was not asked to initialise (I,
+    for a vacuum field) on first use, across all ranks; were that first use on
+    rank 0 alone, it would wait for ranks that wait in the broadcast.
+    """
+    field.set_points(np.array([[0.5, 0.0, 0.0]]))
+    field.G()
+    field.iota()
+    field.I()
+    field.modB()
+
+
+def _sendable(error):
+    """
+    ``error`` if it survives pickling, so that ``comm.bcast`` can carry it to
+    the other ranks; otherwise a RuntimeError naming it, as an error that
+    fails to pickle would fail rank 0 in the broadcast and leave the other
+    ranks waiting there.
+    """
+    try:
+        pickle.loads(pickle.dumps(error))
+    except (pickle.PicklingError, TypeError, AttributeError):
+        return RuntimeError(
+            f"normalising the profile failed on rank 0: {type(error).__name__}: {error}"
+        )
+    return error
 
 
 def _profile_normalization(field, profile, ns_max, ntheta_max, nzeta_max):

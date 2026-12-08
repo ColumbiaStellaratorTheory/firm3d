@@ -6,7 +6,12 @@ The rank assertions only have force under more than one rank, e.g.
 mpirun -n 2 python -m pytest tests/field/test_tracing_helpers.py
 """
 
+import os
+import shutil
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -26,6 +31,7 @@ except ImportError:
     comm = None
 
 NPARTICLES = 32
+MPI_WORKER = Path(__file__).with_name("tracing_helpers_mpi_worker.py")
 
 # An analytic field keeps these tests about the sampling and communication
 # structure: no equilibrium file to read and no interpolant to build.
@@ -141,12 +147,17 @@ class NormalizationGridTests(unittest.TestCase):
                 comm=comm,
                 seed=0,
             )
+        # given a communicator, every rank first evaluates one point, so
+        # that a quantity built on first use is built on all ranks together
+        first = [1] if comm is not None else []
+        sizes = field.set_sizes[len(first) :]
+        self.assertEqual(field.set_sizes[: len(first)], first)
         if comm is not None and comm.rank != 0:
-            self.assertEqual(field.set_sizes, [])
+            self.assertEqual(sizes, [])
         else:
             # 125 grid points in chunks of 7, then one point per proposal
-            self.assertEqual(field.set_sizes[:18], [7] * 17 + [6])
-            self.assertEqual(set(field.set_sizes[18:]), {1})
+            self.assertEqual(sizes[:18], [7] * 17 + [6])
+            self.assertEqual(set(sizes[18:]), {1})
 
     def test_a_failure_on_rank_0_is_raised_on_every_rank(self):
         def bad_profile(s):
@@ -163,6 +174,37 @@ class NormalizationGridTests(unittest.TestCase):
                 comm=comm,
                 seed=0,
             )
+
+
+@unittest.skipIf(shutil.which("mpiexec") is None, "mpiexec not available")
+@unittest.skipIf(comm is None, "mpi4py not available")
+@unittest.skipIf(comm is not None and comm.size > 1, "already under mpiexec")
+class RankZeroNormalizationUnderMpiexecTests(unittest.TestCase):
+    """
+    Rank 0 alone evaluating the normalisation grid must not hang the other
+    ranks, nor leave them without its error: checked in
+    tracing_helpers_mpi_worker.py on two ranks, whatever ranks run this test.
+    """
+
+    def test_two_ranks(self):
+        env = {
+            **os.environ,
+            "OMP_NUM_THREADS": "1",
+            "VECLIB_MAXIMUM_THREADS": "1",
+            # let Open MPI (4: OMPI_, 5: PRTE_) start more ranks than the
+            # machine has cores, as on two-core CI runners; others ignore them
+            "OMPI_MCA_rmaps_base_oversubscribe": "1",
+            "PRTE_MCA_rmaps_default_mapping_policy": ":oversubscribe",
+        }
+        run = subprocess.run(
+            ["mpiexec", "-n", "2", sys.executable, "-m", "mpi4py", MPI_WORKER],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=120,  # a hang in the sampler runs into this
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(run.stdout.split().count("ok"), 2, run.stdout)
 
 
 if __name__ == "__main__":

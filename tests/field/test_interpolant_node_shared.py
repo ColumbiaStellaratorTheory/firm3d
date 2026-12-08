@@ -6,6 +6,7 @@ build does. The MPI checks run in interpolant_node_shared_worker.py under
 mpiexec with two ranks.
 """
 
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -30,6 +31,7 @@ class TestSerial(unittest.TestCase):
 
 
 @unittest.skipIf(shutil.which("mpiexec") is None, "mpiexec not available")
+@unittest.skipIf(importlib.util.find_spec("mpi4py") is None, "mpi4py not available")
 @unittest.skipIf(
     "comm_fortran"
     not in (sopp.RegularGridInterpolant3D.interpolate_batch.__doc__ or ""),
