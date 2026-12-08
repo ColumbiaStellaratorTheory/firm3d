@@ -1,4 +1,5 @@
 #include <cuda_runtime.h>
+#include <tracing_rhs.h>
 #include "tracing.h"
 #include <math.h>
 using std::shared_ptr;
@@ -13,6 +14,7 @@ namespace py = pybind11;
 #define PARTICLES_PER_BLOCK 8
 #define FULL_MASK 0xffffffff
 
+// this is a helper for throwing cuda errors
 #define gpuErrchk(ans) { gpuAssert((ans), __FILE__, __LINE__); }
 inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=true)
 {
@@ -22,6 +24,49 @@ inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=t
       if (abort) exit(code);
    }
 }
+
+// a helper struct to manage memory for device allocations
+template<typename T>
+struct DeviceArray {
+    T* ptr = nullptr;
+    size_t n = 0;
+
+    // instantiate a DeviceArray with N elements from host data
+    DeviceArray(const T* host, size_t n) : n(n) {
+        gpuErrchk(cudaMalloc(&ptr, n*sizeof(T)));
+        gpuErrchk(cudaMemcpy(ptr, host, n*sizeof(T), cudaMemcpyHostToDevice));
+    }
+
+    // size only instantiation, no host data to copy
+    explicit DeviceArray(size_t n) : n(n) {
+        gpuErrchk(cudaMalloc(&ptr, n*sizeof(T)));
+    }
+
+    // no copies allowed
+    DeviceArray(const DeviceArray&) = delete;
+    DeviceArray& operator=(const DeviceArray&) = delete;
+
+    T* release() { T* p = ptr; ptr = nullptr; n = 0; return p; }
+
+    // on destruction, free device memory
+    ~DeviceArray(){
+        gpuErrchk(cudaFree(ptr));
+    }
+
+    void set_all(T val){
+        std::vector<T> host(n, val);
+        gpuErrchk(cudaMemcpy(ptr, host.data(), n*sizeof(T), cudaMemcpyHostToDevice));
+    }
+    // copy device memory back to host
+    std::vector<T> to_host() const {
+        std::vector<T> host_vec(n);
+        gpuErrchk(cudaMemcpy(host_vec.data(), ptr, n*sizeof(T), cudaMemcpyDeviceToHost));
+        return host_vec;
+    }
+    // allow implicit conversion to T* for passing to kernels
+    operator T*() { return ptr; }
+};
+
 
 // enum used for templating
 // https://stackoverflow.com/questions/9116267/how-can-i-use-an-enumeration-as-a-template-parameter
@@ -271,17 +316,10 @@ __device__ void rhs_GC_CartesianVacuum(T* __restrict__ derivs, const T* __restri
     T GradAbsB_y = sin_phi * GradAbsB_r + cos_phi * GradAbsB_phi;
 
     T AbsB = sqrt(B_x*B_x + B_y*B_y + B_z*B_z);
-    T half_v_perp2 = mu[0]*AbsB;
-    T fak1 = (v_par/AbsB);
-    T fak2 = (T(mass_d)/(T(charge_d)*pow(AbsB, 3)))*(half_v_perp2 + v_par*v_par);
-
-    T BcrossGradAbsB_elt = B_y*GradAbsB_z - B_z*GradAbsB_y;
-    derivs[0*PARTICLES_PER_BLOCK] = fak1*B_x + fak2*BcrossGradAbsB_elt;
-    BcrossGradAbsB_elt = B_z*GradAbsB_x - B_x*GradAbsB_z;
-    derivs[1*PARTICLES_PER_BLOCK] = fak1*B_y + fak2*BcrossGradAbsB_elt;
-    BcrossGradAbsB_elt = B_x*GradAbsB_y - B_y*GradAbsB_x;
-    derivs[2*PARTICLES_PER_BLOCK] = fak1*B_z + fak2*BcrossGradAbsB_elt;
-    derivs[3*PARTICLES_PER_BLOCK] = -mu[0]*(B_x*GradAbsB_x + B_y*GradAbsB_y + B_z*GradAbsB_z)/AbsB;
+    gc_cartesian_vacuum_xdot<T>(B_x, B_y, B_z, GradAbsB_x, GradAbsB_y, GradAbsB_z, AbsB, mu[0], x, y, z, v_par,
+        &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK], &derivs[3*PARTICLES_PER_BLOCK],
+        charge_d, mass_d
+    );
     derivs[4*PARTICLES_PER_BLOCK] = block_interpolants[6*PARTICLES_PER_BLOCK]; // boundary dist fn
 
     // if collisions are turned on, write out AbsB and the flux label interpolant
@@ -312,22 +350,20 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
     T iota = block_interpolants[5*PARTICLES_PER_BLOCK];
     T mu_val = mu[0];
 
-    T modB_inv_G = modB / G;
-
     T sign = symmetry_exploited[0] ? (T)-1.0 : (T)1.0;
     dmodBdtheta *= sign;
     dmodBdzeta *= sign;
 
-
-    T fak1 = T(mass_d)*(v_par*v_par/modB + mu_val) * T(inv_psi0_charge_d);
-    T sdot = -dmodBdtheta*fak1;
-    T zetadot = v_par*modB_inv_G;
-    T tdot = dmodBds*fak1 + iota*zetadot;
-
-    derivs[0*PARTICLES_PER_BLOCK] = sdot*x1*inv_s - x2*tdot;
-    derivs[1*PARTICLES_PER_BLOCK] = sdot*x2*inv_s + x1*tdot;
-    derivs[2*PARTICLES_PER_BLOCK] = zetadot;
-    derivs[3*PARTICLES_PER_BLOCK] = -(iota*dmodBdtheta + dmodBdzeta)*mu_val*modB_inv_G;
+    gc_boozer_vacuum_xdot<T>(modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota,
+        mu_val, v_par,
+        &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK], &derivs[3*PARTICLES_PER_BLOCK],
+        mass_d, inv_psi0_charge_d);
+    // derivs now contains [s_dot, theta_dot, zeta_dot, v_par_dot] in Boozer coordinates
+    // map back to tracing coordinates (x1, x2, zeta, v_par)
+    T s_dot = derivs[0*PARTICLES_PER_BLOCK];
+    T theta_dot = derivs[1*PARTICLES_PER_BLOCK];
+    derivs[0*PARTICLES_PER_BLOCK] = s_dot*x1*inv_s - x2*theta_dot;
+    derivs[1*PARTICLES_PER_BLOCK] = s_dot*x2*inv_s + x1*theta_dot;
 
     // if collisions are turned on, write out the magnetic field magnitude
     if constexpr (coll){
@@ -371,41 +407,24 @@ __device__ void rhs_GC_Boozer(T* __restrict__ derivs, const T* __restrict__ x_te
     dmodBdzeta *= sign;
     K *= sign;
 
-    // General guiding center equations (mode='gc')
-    // C = - m v|| K,zeta /|B| - q iota + m v|| G' / |B|
-    // F = - m v|| K,theta /|B| + q + m v|| I' / |B|
-    // D = (F G - C I) / iota
+    gc_boozer_xdot<T>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota, K, dKdtheta, dKdzeta,
+        mu_val, v_par,
+        &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK], &derivs[3*PARTICLES_PER_BLOCK],
+        mass_d, charge_d, inv_psi0_d, inv_psi0_charge_d);
 
-    T mass_vpar_modB = T(mass_d) * v_par / modB;
-
-    T C = mass_vpar_modB * (-dKdzeta  + dGdpsi) - T(charge_d) * iota;
-    T F = mass_vpar_modB * (-dKdtheta + dIdpsi) + T(charge_d) ;
-    T inv_D_iota = 1 / (F * G - C * I);
-
-    T fak1 = mass_vpar_modB * v_par + T(mass_d) * mu_val;
-
-    // sdot = (I |B|,zeta - G |B|,theta) m (v||^2/|B| + mu) / (iota D psi0)
-    T sdot = (I * dmodBdzeta - G * dmodBdtheta) * fak1 * inv_D_iota * T(inv_psi0_d);
-
-    // tdot = ((G |B|,psi - K |B|,zeta) m (v||^2/|B| + mu) - C v|| |B|) / (iota D)
-    T tdot = ((G * dmodBdpsi - K * dmodBdzeta) * fak1 - C * v_par * modB) * inv_D_iota;
-
-    // zetadot = (F v|| |B| - (|B|,psi I - |B|,theta K) m (v||^2/|B| + mu)) / (iota D)
-    T zetadot = (F * v_par * modB - (dmodBdpsi * I - dmodBdtheta * K) * fak1) * inv_D_iota;
-
-    // v||dot = (C |B|,theta - F |B|,zeta) mu |B| / (iota D)
-    T vpardot = (C * dmodBdtheta - F * dmodBdzeta) * mu_val * modB * inv_D_iota;
-
-    derivs[0*PARTICLES_PER_BLOCK] = sdot*x1*inv_s - x2*tdot;
-    derivs[1*PARTICLES_PER_BLOCK] = sdot*x2*inv_s + x1*tdot;
-    derivs[2*PARTICLES_PER_BLOCK] = zetadot;
-    derivs[3*PARTICLES_PER_BLOCK] = vpardot;
-
+    // derivs now contains [s_dot, theta_dot, zeta_dot, v_par_dot] in Boozer coordinates
+    // map back to tracing coordinates (x1, x2, zeta, v_par)
+    T s_dot = derivs[0*PARTICLES_PER_BLOCK];
+    T theta_dot = derivs[1*PARTICLES_PER_BLOCK];
+    derivs[0*PARTICLES_PER_BLOCK] = s_dot*x1*inv_s - x2*theta_dot;
+    derivs[1*PARTICLES_PER_BLOCK] = s_dot*x2*inv_s + x1*theta_dot;
+    
     // if collisions are turned on, write out the magnitude of the magnetic field
     if constexpr (coll){
         derivs[4*PARTICLES_PER_BLOCK] = modB;
     }
 };
+
 
 
 // calc_derivs implementation for guiding center boozer vacuum tracing with Shear Alfven Waves
@@ -514,22 +533,17 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
 
         if(tid == 0 && is_valid[p]){
 
-            T vpar_over_modB = v_par / modB;
-            T vpar_modB_over_G = v_par*modB / G;
-            T fak1_over_q = T(mass_d) * (v_par*vpar_over_modB + mu_val) / T(charge_d);
+            gc_boozer_vacuum_saw_xdot<T>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota,
+                mu_val, v_par, dphidpsi, dphidtheta, dphidzeta, alphadot_G, dalphadpsi_G, dalphadtheta_G,
+                &derivs[0*PARTICLES_PER_BLOCK + p], &derivs[1*PARTICLES_PER_BLOCK + p], &derivs[2*PARTICLES_PER_BLOCK + p], &derivs[3*PARTICLES_PER_BLOCK + p],
+                mass_d, charge_d, inv_psi0_d, inv_psi0_charge_d);
 
-            T iota_minus_dalphadpsi_G = iota - dalphadpsi_G;
-
-            T sdot = (-dmodBdtheta*fak1_over_q + dalphadtheta_G*vpar_modB_over_G - dphidtheta) * T(inv_psi0_d);
-            T tdot = (dmodBdpsi*fak1_over_q) + iota_minus_dalphadpsi_G*vpar_modB_over_G + dphidpsi;
-
-            derivs[0*PARTICLES_PER_BLOCK + p] = sdot*cos_theta - (x2 * tdot);
-            derivs[1*PARTICLES_PER_BLOCK + p] = sdot*sin_theta + (x1 * tdot);
-            derivs[2*PARTICLES_PER_BLOCK + p] = vpar_modB_over_G;
-            derivs[3*PARTICLES_PER_BLOCK + p] = -modB/(G*T(mass_d)) * (T(mass_d)*mu_val*(dmodBdzeta + dalphadtheta_G*dmodBdpsi \
-                        + dmodBdtheta*iota_minus_dalphadpsi_G) + T(charge_d)*(alphadot_G \
-                        + dalphadtheta_G*dphidpsi + iota_minus_dalphadpsi_G*dphidtheta + dphidzeta)) \
-                        + vpar_over_modB * (dmodBdtheta*dphidpsi - dmodBdpsi*dphidtheta);
+            // derivs now contains [s_dot, theta_dot, zeta_dot, v_par_dot] in Boozer coordinates
+            // map back to tracing coordinates (x1, x2, zeta, v_par)
+            T s_dot = derivs[0*PARTICLES_PER_BLOCK + p];
+            T theta_dot = derivs[1*PARTICLES_PER_BLOCK + p];
+            derivs[0*PARTICLES_PER_BLOCK + p] = s_dot*x1*inv_s - x2*theta_dot;
+            derivs[1*PARTICLES_PER_BLOCK + p] = s_dot*x2*inv_s + x1*theta_dot;
 
             // if collisions are turned on, write out the magnitude of the magnetic field
             if constexpr (coll){
@@ -539,7 +553,6 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
 
     }
 };
-
 
 // calc_derivs implementation for guiding center boozer NoK tracing with Shear Alfven Waves
 template <typename T, RHS id, bool coll>
@@ -651,45 +664,28 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
         // we have now accumulated the contributions from all harmonics
         // reduce across the 4 threads working together on the same particle
         for (int offset = 2; offset > 0; offset /= 2) {
-            dphidpsi += __shfl_down_sync(FULL_MASK, dphidpsi, offset);
-            dphidtheta += __shfl_down_sync(FULL_MASK, dphidtheta, offset);
-            dphidzeta += __shfl_down_sync(FULL_MASK, dphidzeta, offset);
-            alpha += __shfl_down_sync(FULL_MASK, alpha, offset);
-            alphadot += __shfl_down_sync(FULL_MASK, alphadot, offset);
-            dalphadpsi += __shfl_down_sync(FULL_MASK, dalphadpsi, offset);
-            dalphadtheta += __shfl_down_sync(FULL_MASK, dalphadtheta, offset);
-            dalphadzeta += __shfl_down_sync(FULL_MASK, dalphadzeta, offset);
+                dphidpsi += __shfl_down_sync(FULL_MASK, dphidpsi, offset);
+                dphidtheta += __shfl_down_sync(FULL_MASK, dphidtheta, offset);
+                dphidzeta += __shfl_down_sync(FULL_MASK, dphidzeta, offset);
+                alpha += __shfl_down_sync(FULL_MASK, alpha, offset);
+                alphadot += __shfl_down_sync(FULL_MASK, alphadot, offset);
+                dalphadpsi += __shfl_down_sync(FULL_MASK, dalphadpsi, offset);
+                dalphadtheta += __shfl_down_sync(FULL_MASK, dalphadtheta, offset);
+                dalphadzeta += __shfl_down_sync(FULL_MASK, dalphadzeta, offset);
         }
 
         if(tid == 0 && is_valid[p]){
-            T vpar_over_modB = v_par / modB;
-            T fak1 = T(mass_d)*(v_par*vpar_over_modB + mu_val);
-            T iota_minus_alpha_dGdpsi = iota - alpha*dGdpsi;
-            T alpha_dIdpsi = alpha*dIdpsi;
+            gc_boozer_nok_saw_xdot<T>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota,
+                mu_val, v_par, dphidpsi, dphidtheta, dphidzeta, alpha, alphadot, dalphadpsi, dalphadtheta,  dalphadzeta,
+                &derivs[0*PARTICLES_PER_BLOCK+p], &derivs[1*PARTICLES_PER_BLOCK+p], &derivs[2*PARTICLES_PER_BLOCK+p], &derivs[3*PARTICLES_PER_BLOCK+p],
+                mass_d, charge_d, inv_psi0_d, inv_psi0_charge_d);
 
-            T denom = 1 / (T(charge_d)*(G + I*iota_minus_alpha_dGdpsi + alpha*G*dIdpsi)
-                    + T(mass_d)*vpar_over_modB * (-dGdpsi*I + G*dIdpsi));
-
-            T sdot = (-G*dphidtheta*T(charge_d) + I*dphidzeta*T(charge_d) + modB*T(charge_d)*v_par*(dalphadtheta*G-dalphadzeta*I) + (-dmodBdtheta*G + dmodBdzeta*I)*fak1)*T(inv_psi0_d)*denom;
-            T tdot = (G*T(charge_d)*dphidpsi + modB*T(charge_d)*v_par*(-dalphadpsi*G + iota_minus_alpha_dGdpsi) - dGdpsi*T(mass_d)*v_par*v_par \
-                            + dmodBdpsi*G*fak1)*denom;
-
-            derivs[0*PARTICLES_PER_BLOCK+p] = sdot*cos_theta - x2*tdot;
-            derivs[1*PARTICLES_PER_BLOCK+p] = sdot*sin_theta + x1*tdot;
-
-            T one_dalphadpsiI_alphadIdpsi = 1 + dalphadpsi*I + alpha_dIdpsi;
-            derivs[2*PARTICLES_PER_BLOCK+p] = (-I*(dmodBdpsi*T(mass_d)*mu_val + dphidpsi*T(charge_d)) + modB*T(charge_d)*v_par*one_dalphadpsiI_alphadIdpsi \
-                            + T(mass_d)*v_par*vpar_over_modB * (modB*dIdpsi - dmodBdpsi*I))*denom;
-            derivs[3*PARTICLES_PER_BLOCK+p] = (modB*T(charge_d)/T(mass_d) * ( -T(mass_d)*mu_val * (dmodBdzeta*one_dalphadpsiI_alphadIdpsi \
-                            + dmodBdpsi*(dalphadtheta*G - dalphadzeta*I) + dmodBdtheta*(iota_minus_alpha_dGdpsi - dalphadpsi*G)) \
-                            - T(charge_d)*(alphadot*(G + I*iota_minus_alpha_dGdpsi + G*alpha_dIdpsi) \
-                            + (dalphadtheta*G - dalphadzeta*I)*dphidpsi \
-                            + (iota_minus_alpha_dGdpsi - dalphadpsi*G)*dphidtheta \
-                            + one_dalphadpsiI_alphadIdpsi*dphidzeta)) \
-                            + T(charge_d)*vpar_over_modB * ((dmodBdtheta*G - dmodBdzeta*I)*dphidpsi \
-                            + dmodBdpsi*(I*dphidzeta - G*dphidtheta)) \
-                            + v_par*(T(mass_d)*mu_val*(dmodBdtheta*dGdpsi - dmodBdzeta*dIdpsi) \
-                            + T(charge_d)*(alphadot*(dGdpsi*I-G*dIdpsi) + dGdpsi*dphidtheta - dIdpsi*dphidzeta)))*denom;
+            // derivs now contains [s_dot, theta_dot, zeta_dot, v_par_dot] in Boozer coordinates
+            // map back to tracing coordinates (x1, x2, zeta, v_par)
+            T s_dot = derivs[0*PARTICLES_PER_BLOCK + p];
+            T theta_dot = derivs[1*PARTICLES_PER_BLOCK + p];
+            derivs[0*PARTICLES_PER_BLOCK + p] = s_dot*x1*inv_s - x2*theta_dot;
+            derivs[1*PARTICLES_PER_BLOCK + p] = s_dot*x2*inv_s + x1*theta_dot;
 
             // if collisions are turned on, write out the magnitude of the magnetic field
             if constexpr (coll){
@@ -698,6 +694,8 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
         }
     }
 };
+
+
 
 template <typename T, RHS id, bool coll>
 __device__ void rhs_FO_Cartesian(T* __restrict__ derivs, const T* __restrict__ x_temp, const T* __restrict__ block_interpolants, const bool* __restrict__ symmetry_exploited, const T* __restrict__ mu){
@@ -711,28 +709,18 @@ __device__ void rhs_FO_Cartesian(T* __restrict__ derivs, const T* __restrict__ x
     T v2 = x_temp[5*PARTICLES_PER_BLOCK];
     T v3 = x_temp[6*PARTICLES_PER_BLOCK];
 
-    // copy velocity to position derivs
-    derivs[0*PARTICLES_PER_BLOCK] = v1;
-    derivs[1*PARTICLES_PER_BLOCK] = v2;
-    derivs[2*PARTICLES_PER_BLOCK] = v3;
-
-    // compute velocity derivs
     T B_r = block_interpolants[0*PARTICLES_PER_BLOCK];
     T B_phi = block_interpolants[1*PARTICLES_PER_BLOCK];
     T B_z = block_interpolants[2*PARTICLES_PER_BLOCK];
 
     T sign = symmetry_exploited[0] ? (T)-1.0 : (T)1.0;
     B_r *= sign;
-    T inv_r = rhypot(x1, x2);
-    T cos_phi = x1*inv_r;
-    T sin_phi = x2*inv_r;
-    T B_x = cos_phi * B_r - sin_phi * B_phi;
-    T B_y = sin_phi * B_r + cos_phi * B_phi;
-    
-    T charge_over_mass = T(charge_d)/T(mass_d);
-    derivs[3*PARTICLES_PER_BLOCK] = charge_over_mass * (v2*B_z - v3*B_y);
-    derivs[4*PARTICLES_PER_BLOCK] = charge_over_mass * (v3*B_x - v1*B_z);
-    derivs[5*PARTICLES_PER_BLOCK] = charge_over_mass * (v1*B_y - v2*B_x);
+
+    fo_cartesian_xdot<T>(x1, x2, x3, v1, v2, v3, B_r, B_phi, B_z,
+        &derivs[0*PARTICLES_PER_BLOCK], &derivs[1*PARTICLES_PER_BLOCK], &derivs[2*PARTICLES_PER_BLOCK],
+        &derivs[3*PARTICLES_PER_BLOCK], &derivs[4*PARTICLES_PER_BLOCK], &derivs[5*PARTICLES_PER_BLOCK],
+        mass_d, charge_d);
+
     derivs[6*PARTICLES_PER_BLOCK] = block_interpolants[3*PARTICLES_PER_BLOCK]; // boundary dist fn
 
 };
@@ -1516,12 +1504,8 @@ static double* upload_collision_backgrounds(
         }
     }
 
-    double* nT_d; // stores n and T in device memory
-    gpuErrchk(cudaMalloc(&nT_d, all_backgrounds.size() * sizeof(double)));
-    gpuErrchk(cudaMemcpy(nT_d, all_backgrounds.data(),
-                         all_backgrounds.size() * sizeof(double),
-                         cudaMemcpyHostToDevice));
-
+    // stores n and T in device memory
+    DeviceArray<double> nT_d(all_backgrounds.data(), all_backgrounds.size());
 
     ThermalBackgroundView views[COLL_MAX_SPECIES];
     for (int i = 0; i < n; ++i) {
@@ -1537,7 +1521,7 @@ static double* upload_collision_backgrounds(
     }
     gpuErrchk(cudaMemcpyToSymbol(coll_backgrounds_d, views, n * sizeof(ThermalBackgroundView)));
     gpuErrchk(cudaMemcpyToSymbol(coll_n_backgrounds_d, &n, sizeof(int)));
-    return nT_d;
+    return nT_d.release();
 }
 
 // Switch the kick back off and release the profile buffers, so a later
@@ -1628,39 +1612,19 @@ vector<T> gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> x1_range, py:
     }
 
 
-
-    T* init_pos_d;
-    gpuErrchk(cudaMalloc((void**)&init_pos_d, n_state_elts * nparticles * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(init_pos_d, init_pos, n_state_elts * nparticles * sizeof(T), cudaMemcpyHostToDevice) );
-
-    T* quadpts_d;
-    gpuErrchk(cudaMalloc((void**)&quadpts_d, quad_pts.size() * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(quadpts_d, quadpts_arr, quad_pts.size() * sizeof(T), cudaMemcpyHostToDevice) );
-
-    T* dt_d;
-    gpuErrchk(cudaMalloc((void**)&dt_d, dt_in.size() * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(dt_d, dt_in_arr, dt_in.size() * sizeof(T), cudaMemcpyHostToDevice) );
-
-    // scratch spaces
-    T* mu_d;
-    gpuErrchk(cudaMalloc((void**)&mu_d, nparticles * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(mu_d, mu_in_arr, nparticles * sizeof(T), cudaMemcpyHostToDevice) );
-
-    T* t_d;
-    cudaMalloc((void**)&t_d, nparticles*sizeof(T));
-    cudaMemset(t_d, 0, nparticles*sizeof(T));
-
-    double* tmax_d;
-    gpuErrchk(cudaMalloc((void**)&tmax_d, nparticles * sizeof(double)) );
-    gpuErrchk(cudaMemcpy(tmax_d, tmax_arr, nparticles * sizeof(double), cudaMemcpyHostToDevice) );
-
-    T* dtmax_d;
-    gpuErrchk(cudaMalloc((void**)&dtmax_d, nparticles * sizeof(T)) );
+    DeviceArray<T> init_pos_d(init_pos, n_state_elts * nparticles);
+    DeviceArray<T> quadpts_d(quadpts_arr, quad_pts.size());
+    DeviceArray<T> dt_d(dt_in_arr, dt_in.size());
+    DeviceArray<T> mu_d(mu_in_arr, nparticles);
+    DeviceArray<double> tmax_d(tmax_arr, nparticles);
+    DeviceArray<T> dtmax_d(nparticles);
+    
+    DeviceArray<T> t_d(nparticles);
+    t_d.set_all(0);
 
     // a collisional launch appends the total speed, which the kick changes
     constexpr int ncols = 3 + n_state_elts + (coll ? 1 : 0);
-    T* out_d;
-    gpuErrchk(cudaMalloc((void**)&out_d, ncols * nparticles * sizeof(T)) );
+    DeviceArray<T> out_d(ncols * nparticles);
 
     // launch params
     int nthreads = THREADS_PER_BLOCK;
@@ -1675,36 +1639,17 @@ vector<T> gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> x1_range, py:
     int nblks = blocks_per_sm * numSMs;
 
     int scratch_nblks = max(setup_nblks, nblks);
-    T* derivs_d;
-    cudaMalloc((void**)&derivs_d, 7*map_rhs_to_n_deriv_outputs<id, coll>()*scratch_nblks*PARTICLES_PER_BLOCK*sizeof(T));
-
-
+    DeviceArray<T> derivs_d(7*map_rhs_to_n_deriv_outputs<id, coll>()*scratch_nblks*PARTICLES_PER_BLOCK);
+    
     setup_kernel<T, id, coll><<<setup_nblks, nthreads>>>(init_pos_d, quadpts_d, mu_d, dt_d, dtmax_d,
                                             t_d, derivs_d, nparticles, args...);
-
 
     // initialize global counter
     int n_total_threads = nblks*PARTICLES_PER_BLOCK;
     gpuErrchk(cudaMemcpyToSymbol(next_particle_d, &n_total_threads, sizeof(int)) );
     particle_trace_kernel<T, id, coll><<<nblks, nthreads>>>(out_d, init_pos_d, quadpts_d, derivs_d, mu_d, tmax_d, t_d, dt_d, dtmax_d, args...);
 
-    T out[ncols*nparticles];
-    gpuErrchk(cudaMemcpy(out, out_d, ncols * nparticles * sizeof(T), cudaMemcpyDeviceToHost) );
-
-    gpuErrchk( cudaFree(quadpts_d) );
-    gpuErrchk( cudaFree(init_pos_d) );
-    gpuErrchk( cudaFree(out_d) );
-    gpuErrchk(cudaFree(derivs_d));
-    gpuErrchk(cudaFree(dt_d));
-    gpuErrchk(cudaFree(t_d));
-    gpuErrchk(cudaFree(tmax_d));
-    gpuErrchk(cudaFree(dtmax_d));
-    gpuErrchk(cudaFree(mu_d));
-    vector<T> particle_output(ncols*nparticles);
-    for(int i=0; i<ncols*nparticles; ++i){
-        particle_output[i] = out[i];
-    }
-
+    vector<T> particle_output = out_d.to_host();
     return particle_output;
 }
 
@@ -1743,16 +1688,6 @@ vector<T> boozer_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> srange
         py::array_t<double> trange, py::array_t<double> zrange, py::array_t<T> stz_init, double m, double q, double vtotal, py::array_t<T> vtang,
         py::array_t<double> tmax, double tol, py::array_t<T> dt_in, py::array_t<T> mu_in, double psi0, int nparticles, bool vacuum){
 
-    // read data in from python
-    // T* stz_init_arr = create_array(stz_init);
-
-    // for(int i=0; i<nparticles; ++i){
-    //     T s = stz_init_arr[3*i];
-    //     T theta = stz_init_arr[3*i+1];
-
-    //     stz_init_arr[3*i] = s*cos(theta);
-    //     stz_init_arr[3*i+1] = s*sin(theta);
-    // }
     double inv_psi0_charge = 1.0 / (psi0*q);
     gpuErrchk(cudaMemcpyToSymbol(psi0_d, &psi0, sizeof(double)));
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_charge_d, &inv_psi0_charge, sizeof(double)));
@@ -1765,14 +1700,6 @@ vector<T> boozer_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> srange
     } else {
         results = gpu_tracing<T, RHS::GC_Boozer, false>(quad_pts, srange, trange, zrange, stz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles);
     }
-
-    // for(int i=0; i<nparticles; ++i){
-    //     T x1 = results[7*i+1];
-    //     T x2 = results[7*i+2];
-
-    //     results[7*i+1] = sqrt(x1*x1 + x2*x2);
-    //     results[7*i+2] = atan2(x2, x1);
-    // }
 
     return results;
 }
@@ -1848,25 +1775,10 @@ vector<T> boozer_saw_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> sr
     int* saw_n_arr = create_array(saw_n);
     T* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    gpuErrchk( cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int)) );
-    gpuErrchk( cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice) );
-
-    int* saw_n_d;
-    gpuErrchk( cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int)) );
-    gpuErrchk( cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice) );
-
-    T* saw_phihats_d;
-    gpuErrchk( cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T)) );
-    gpuErrchk( cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice) );
-
-    // for(int i=0; i<nparticles; ++i){
-    //     T s = stz_init_arr[3*i];
-    //     T theta = stz_init_arr[3*i+1];
-
-    //     stz_init_arr[3*i] = s*cos(theta);
-    //     stz_init_arr[3*i+1] = s*sin(theta);
-    // }
+    DeviceArray<int> saw_m_d(saw_m_arr, saw_m.size());
+    DeviceArray<int> saw_n_d(saw_n_arr, saw_n.size());
+    DeviceArray<T> saw_phihats_d(saw_phihats_arr, saw_phihats.size());
+   
     // copy saw s_range to constant memory
     double saw_srange_ext[4];
     for(int i=0; i<3; ++i){
@@ -1881,19 +1793,7 @@ vector<T> boozer_saw_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> sr
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
 
     std::vector<T> results =  gpu_tracing<T, RHS::GC_BoozerVacuumSAW, false>(quad_pts, srange, trange, zrange, stz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
-
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
-
-    // for(int i=0; i<nparticles; ++i){
-    //     T x1 = results[7*i+1];
-    //     T x2 = results[7*i+2];
-
-    //     results[7*i+1] = sqrt(x1*x1 + x2*x2);
-    //     results[7*i+2] = atan2(x2, x1);
-    // }
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
 
     return results;
 }
@@ -1918,25 +1818,10 @@ vector<T> boozer_saw_nok_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double
     int* saw_n_arr = create_array(saw_n);
     T* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
+    DeviceArray<int> saw_m_d(saw_m_arr, saw_m.size());
+    DeviceArray<int> saw_n_d(saw_n_arr, saw_n.size());
+    DeviceArray<T> saw_phihats_d(saw_phihats_arr, saw_phihats.size());
 
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    T* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice);
-
-    // for(int i=0; i<nparticles; ++i){
-    //     T s = stz_init_arr[3*i];
-    //     T theta = stz_init_arr[3*i+1];
-
-    //     stz_init_arr[3*i] = s*cos(theta);
-    //     stz_init_arr[3*i+1] = s*sin(theta);
-    // }
     // copy saw s_range to constant memory
     double saw_srange_ext[4];
     for(int i=0; i<3; ++i){
@@ -1950,20 +1835,8 @@ vector<T> boozer_saw_nok_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double
     double inv_psi0 = 1.0 / psi0;
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
 
-    std::vector<T> results =  gpu_tracing<T, RHS::GC_BoozerNoKSAW, false>(quad_pts, srange, trange, zrange, stz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
-
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
-
-    // for(int i=0; i<nparticles; ++i){
-    //     T x1 = results[7*i+1];
-    //     T x2 = results[7*i+2];
-
-    //     results[7*i+1] = sqrt(x1*x1 + x2*x2);
-    //     results[7*i+2] = atan2(x2, x1);
-    // }
+    std::vector<T> results = gpu_tracing<T, RHS::GC_BoozerNoKSAW, false>(quad_pts, srange, trange, zrange, stz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles,
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
     return results;
 }
 
@@ -1974,39 +1847,6 @@ template vector<double> boozer_saw_nok_gpu_tracing<double>(py::array_t<double> q
 template vector<float> boozer_saw_nok_gpu_tracing<float>(py::array_t<float> quad_pts, py::array_t<double> srange, py::array_t<double> trange, py::array_t<double> zrange,
         double saw_omega, py::array_t<double> saw_srange, py::array_t<int> saw_m, py::array_t<int> saw_n, py::array_t<float> saw_phihats, int saw_nharmonics,
         py::array_t<float> stz_init, double m, double q, double vtotal, py::array_t<float> vtang, py::array_t<double> tmax, double tol, py::array_t<float> dt_in, py::array_t<float> mu_in, double psi0, int nparticles);
-
-/*
- * This function accounts for exploiting stellarator symmetry
- * It is only used in the interpolant test.
- */
-template<typename T>
-__device__ void account_for_symmetry_cartesian(T* interpolants, bool* symmetry_exploited){
-    if(symmetry_exploited[threadIdx.x]){
-        interpolants[0] *= T(-1.0);
-        interpolants[4] *= T(-1.0);
-        interpolants[5] *= T(-1.0);
-    }
-}
-
-template<typename T, RHS id>
-__device__ void account_for_symmetry_boozer(T* interpolants, bool* symmetry_exploited){
-    // modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota
-    if(symmetry_exploited[threadIdx.x]){
-        interpolants[2] *= T(-1.0);
-        interpolants[3] *= T(-1.0);
-    }
-}
-template<typename T, CoordSys coord>
-__device__ void account_for_symmetry(T* interpolants, bool* symmetry_exploited){
-    if constexpr(coord == CoordSys::Cartesian ){
-        account_for_symmetry_cartesian(interpolants, symmetry_exploited);
-    } else if constexpr(coord == CoordSys::Boozer){
-        account_for_symmetry_boozer(interpolants, symmetry_exploited);
-    } else{
-        printf("default account_for_symmetry not implemented\n");
-    }
-};
-
 
 
 // RHS-aware symmetry correction used by the interpolation test helper
@@ -2071,7 +1911,6 @@ __global__ void test_gpu_interpolation_kernel(T* quad_pts, T* loc, T* out, T* de
         }
         block_t[threadIdx.x] = 0.0; // dummy time value
 
-
         for(int i=0; i<n; ++i){
             block_interpolants[i*PARTICLES_PER_BLOCK + threadIdx.x] = 0.0;
         }
@@ -2087,7 +1926,6 @@ __global__ void test_gpu_interpolation_kernel(T* quad_pts, T* loc, T* out, T* de
     if(is_valid){
         for(int i=0; i<n; ++i){
             out_arr[i] = block_interpolants[i*PARTICLES_PER_BLOCK + threadIdx.x];
-
         }
         // Apply symmetry fixes with RHS/layout awareness
         account_for_symmetry_rhs<T, id, n>(out_arr, symmetry_exploited);
@@ -2175,24 +2013,12 @@ py::array_t<T> test_gpu_interpolation(py::array_t<T> quad_pts, py::array_t<doubl
     gpuErrchk(cudaMemcpyToSymbol(n_x3_d, &n_x3, sizeof(int)) );
     gpuErrchk(cudaMemcpyToSymbol(n_x23_d, &n_x23, sizeof(int)) );
 
-    T* quadpts_d;
-    cudaMalloc((void**)&quadpts_d, quad_pts.size() * sizeof(T));
-    cudaMemcpy(quadpts_d, quadpts_arr, quad_pts.size() * sizeof(T), cudaMemcpyHostToDevice);
-
-    T* loc_d;
-    cudaMalloc((void**)&loc_d, loc.size() * sizeof(T));
-    cudaMemcpy(loc_d, loc_arr, loc.size() * sizeof(T), cudaMemcpyHostToDevice);
-
-    T* derivs_d;
-    cudaMalloc((void**)&derivs_d, 7*5*n_points * sizeof(T));
-    T* dt_d;
-    cudaMalloc((void**)&dt_d, n_points * sizeof(T));
-
-    T* t_d;
-    cudaMalloc((void**)&t_d, n_points * sizeof(T));
-
-    T* out_d;
-    cudaMalloc((void**)&out_d, n*n_points * sizeof(T));
+    DeviceArray<T> quadpts_d(quadpts_arr, quad_pts.size());
+    DeviceArray<T> loc_d(loc_arr, loc.size());
+    DeviceArray<T> derivs_d(7*5*n_points);
+    DeviceArray<T> dt_d(n_points);
+    DeviceArray<T> t_d(n_points);
+    DeviceArray<T> out_d(n*n_points);
 
     int nthreads = THREADS_PER_BLOCK;
     int nblks = n_points / PARTICLES_PER_BLOCK + 1;
@@ -2208,17 +2034,9 @@ py::array_t<T> test_gpu_interpolation(py::array_t<T> quad_pts, py::array_t<doubl
     } else if(rhs == "fo_cartesian_vacuum") {
         test_gpu_interpolation_kernel<T, RHS::FO_Cartesian, 4><<<nblks, nthreads>>>(quadpts_d, loc_d, out_d, derivs_d, dt_d, t_d, n_points);
     }
-    T out[n*n_points];
-    gpuErrchk( cudaMemcpy(&out, out_d, n*n_points * sizeof(T), cudaMemcpyDeviceToHost) );
 
-    auto result = py::array_t<T>(n*n_points, out);
-
-    gpuErrchk( cudaFree(quadpts_d) );
-    gpuErrchk( cudaFree(loc_d) );
-    gpuErrchk( cudaFree(out_d) );
-
-    return result;
-
+    auto result = out_d.to_host();
+    return py::array_t<T>(result.size(), result.data());
 }
 
 // compile for desired types
@@ -2307,37 +2125,18 @@ py::array_t<T> test_gpu_derivatives(py::array_t<T> quad_pts, py::array_t<double>
         }
     }
 
-    T* quadpts_d;
-    cudaMalloc((void**)&quadpts_d, quad_pts.size() * sizeof(T));
-    cudaMemcpy(quadpts_d, quadpts_arr, quad_pts.size() * sizeof(T), cudaMemcpyHostToDevice);
-
-    T* init_pos_d;
-    cudaMalloc((void**)&init_pos_d, n_state_elts*n_points * sizeof(T));
-    cudaMemcpy(init_pos_d, init_pos, n_state_elts*n_points * sizeof(T), cudaMemcpyHostToDevice);
-
-    T* time_d;
-    cudaMalloc((void**)&time_d, n_points*sizeof(T));
-    cudaMemcpy(time_d, time_arr, n_points * sizeof(T), cudaMemcpyHostToDevice);
+    DeviceArray<T> quadpts_d(quadpts_arr, quad_pts.size());
+    DeviceArray<T> init_pos_d(init_pos, n_state_elts*n_points);
+    DeviceArray<T> time_d(time_arr, n_points);
 
     // scratch spaces
-    T* derivs_d;
-    cudaMalloc((void**)&derivs_d, 7*map_rhs_to_n_deriv_outputs<id, false>()*n_points*sizeof(T));
-
-    std::vector<T> dt_init(n_points, T(-1.0));
-    T* dt_d;
-    cudaMalloc((void**)&dt_d, n_points*sizeof(T));
-    cudaMemcpy(dt_d, dt_init.data(), n_points*sizeof(T), cudaMemcpyHostToDevice);
-
-    T* dtmax_d;
-    cudaMalloc((void**)&dtmax_d, n_points*sizeof(T));
-
-    std::vector<T> mu_init(n_points, T(-1.0));
-    T* mu_d;
-    cudaMalloc((void**)&mu_d, n_points*sizeof(T));
-    cudaMemcpy(mu_d, mu_init.data(), n_points*sizeof(T), cudaMemcpyHostToDevice);
-
-    T* out_d;
-    cudaMalloc((void**)&out_d, n_state_elts*n_points * sizeof(T));
+    DeviceArray<T> derivs_d(7*map_rhs_to_n_deriv_outputs<id, false>()*n_points);
+    DeviceArray<T> dt_d(n_points);
+    dt_d.set_all(T(-1.0));
+    DeviceArray<T> dtmax_d(n_points);
+    DeviceArray<T> mu_d(n_points);
+    mu_d.set_all(T(-1.0));
+    DeviceArray<T> out_d(n_state_elts*n_points);
 
     // allocate and copy to device memory
     double x1_range_ext[4];
@@ -2387,20 +2186,8 @@ py::array_t<T> test_gpu_derivatives(py::array_t<T> quad_pts, py::array_t<double>
     test_gpu_derivs_kernel<T, id><<<nblks, nthreads>>>(quadpts_d, init_pos_d, time_d, out_d, derivs_d, mu_d,
                                                              dt_d, dtmax_d, n_points, args...);
 
-    T out[n_state_elts*n_points];
-    gpuErrchk( cudaMemcpy(&out, out_d, n_state_elts*n_points * sizeof(T), cudaMemcpyDeviceToHost) );
-    auto result = py::array_t<T>(n_state_elts*n_points, out);
-
-    gpuErrchk( cudaFree(quadpts_d) );
-    gpuErrchk( cudaFree(init_pos_d) );
-    gpuErrchk( cudaFree(time_d) );
-    gpuErrchk( cudaFree(derivs_d) );
-    gpuErrchk( cudaFree(mu_d) );
-    gpuErrchk( cudaFree(dt_d) );
-    gpuErrchk( cudaFree(dtmax_d) );
-    gpuErrchk( cudaFree(out_d) );
-
-    return result;
+    auto result = out_d.to_host();
+    return py::array_t<T>(result.size(), result.data());
 }
 
 
@@ -2457,17 +2244,9 @@ py::array_t<T> test_derivatives_saw(py::array_t<T> quad_pts, py::array_t<double>
     int* saw_n_arr = create_array(saw_n);
     T* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    T* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice);
+    DeviceArray<int> saw_m_d(saw_m_arr, saw_m.size());
+    DeviceArray<int> saw_n_d(saw_n_arr, saw_n.size());
+    DeviceArray<T> saw_phihats_d(saw_phihats_arr, saw_phihats.size());
 
     // allocate and copy to device memory
     double saw_srange_ext[4];
@@ -2483,11 +2262,7 @@ py::array_t<T> test_derivatives_saw(py::array_t<T> quad_pts, py::array_t<double>
     gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
 
     py::array_t<T> out = test_gpu_derivatives<T, RHS::GC_BoozerVacuumSAW>(quad_pts, x1_range, x2_range, x3_range, loc, vpar, time, v_total, m, q, n_points,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
-
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
     return out;
 }
 
@@ -2508,17 +2283,9 @@ py::array_t<T> test_derivatives_saw_nok(py::array_t<T> quad_pts, py::array_t<dou
     int* saw_n_arr = create_array(saw_n);
     T* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    T* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice);
+    DeviceArray<int> saw_m_d(saw_m_arr, saw_m.size());
+    DeviceArray<int> saw_n_d(saw_n_arr, saw_n.size());
+    DeviceArray<T> saw_phihats_d(saw_phihats_arr, saw_phihats.size());
 
     // allocate and copy to device memory
     double saw_srange_ext[4];
@@ -2533,11 +2300,7 @@ py::array_t<T> test_derivatives_saw_nok(py::array_t<T> quad_pts, py::array_t<dou
     gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
 
     py::array_t<T> out = test_gpu_derivatives<T, RHS::GC_BoozerNoKSAW>(quad_pts, x1_range, x2_range, x3_range, loc, vpar, time, v_total, m, q, n_points,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
-
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
     return out;
 }
 
@@ -2712,39 +2475,19 @@ vector<double> test_gpu_timestep(py::array_t<double> quad_pts, py::array_t<doubl
     gpuErrchk(cudaMemcpyToSymbol(n_x3_d, &n_x3, sizeof(int)) );
     gpuErrchk(cudaMemcpyToSymbol(n_x23_d, &n_x23, sizeof(int)) );
 
-    double* init_pos_d;
-    gpuErrchk(cudaMalloc((void**)&init_pos_d, n_state_elts * nparticles * sizeof(double)) );
-    gpuErrchk(cudaMemcpy(init_pos_d, init_pos, n_state_elts * nparticles * sizeof(double), cudaMemcpyHostToDevice) );
-
-    double* quadpts_d;
-    gpuErrchk( cudaMalloc((void**)&quadpts_d, quad_pts.size() * sizeof(double)) );
-    gpuErrchk( cudaMemcpy(quadpts_d, quadpts_arr, quad_pts.size() * sizeof(double), cudaMemcpyHostToDevice) );
-
-    std::vector<double> mu_init(nparticles, -1.0);
-    double* mu_d;
-    cudaMalloc((void**)&mu_d, nparticles*sizeof(double));
-    cudaMemcpy(mu_d, mu_init.data(), nparticles*sizeof(double), cudaMemcpyHostToDevice);
-
-    double* t_d;
-    cudaMalloc((void**)&t_d, nparticles*sizeof(double));
-    cudaMemset(t_d, 0, nparticles*sizeof(double));
-
-    // scratch workspaces
-    std::vector<double> dt_init(nparticles, double(-1.0));
-    double* dt_d;
-    cudaMalloc((void**)&dt_d, nparticles*sizeof(double));
-    cudaMemcpy(dt_d, dt_init.data(), nparticles*sizeof(double), cudaMemcpyHostToDevice);
-
-    std::vector<double> tmax_init(nparticles, double(1e-2));
-    double* tmax_d;
-    cudaMalloc((void**)&tmax_d, nparticles*sizeof(double));
-    cudaMemcpy(tmax_d, tmax_init.data(), nparticles*sizeof(double), cudaMemcpyHostToDevice);
-
-    double* dtmax_d;
-    cudaMalloc((void**)&dtmax_d, nparticles*sizeof(double));
-
-    double* out_d;
-    gpuErrchk( cudaMalloc((void**)&out_d, (n_state_elts+1) * nparticles * sizeof(double)) );
+    DeviceArray<double> quadpts_d(quadpts_arr, quad_pts.size());
+    DeviceArray<double> init_pos_d(init_pos, n_state_elts*nparticles);
+    DeviceArray<double> mu_d(nparticles);
+    mu_d.set_all(-1.0);
+    DeviceArray<double> t_d(nparticles);
+    
+    // scratch spaces
+    DeviceArray<double> dt_d(nparticles);
+    dt_d.set_all(-1.0);
+    DeviceArray<double> tmax_d(nparticles);
+    tmax_d.set_all(tmax); // this is a dummy value
+    DeviceArray<double> dtmax_d(nparticles);
+    DeviceArray<double> out_d((n_state_elts+1)*nparticles);
 
     // launch params
     int nthreads = THREADS_PER_BLOCK;
@@ -2774,24 +2517,7 @@ vector<double> test_gpu_timestep(py::array_t<double> quad_pts, py::array_t<doubl
     gpuErrchk( cudaPeekAtLastError() );
     gpuErrchk( cudaDeviceSynchronize() );
 
-    double out[(n_state_elts+1)*nparticles];
-    gpuErrchk( cudaMemcpy(out, out_d, (n_state_elts+1) * nparticles * sizeof(double), cudaMemcpyDeviceToHost) );
-
-    vector<double> particle_output((n_state_elts+1)*nparticles);
-    for(int i=0; i<(n_state_elts+1)*nparticles; ++i){
-        particle_output[i] = out[i];
-    }
-
-    gpuErrchk( cudaFree(init_pos_d) );
-    gpuErrchk( cudaFree(quadpts_d) );
-    gpuErrchk( cudaFree(out_d) );
-    gpuErrchk( cudaFree(derivs_d));
-    gpuErrchk( cudaFree(mu_d));
-    gpuErrchk( cudaFree(dt_d));
-    gpuErrchk( cudaFree(t_d));
-    gpuErrchk( cudaFree(dtmax_d));
-
-    return particle_output;
+    return out_d.to_host();
 }
 
 vector<double> test_timestep_gc_cartesian(py::array_t<double> quad_pts, py::array_t<double> x1_range,
@@ -2853,20 +2579,10 @@ vector<double> test_timestep_saw(py::array_t<double> quad_pts, py::array_t<doubl
     int* saw_n_arr = create_array(saw_n);
     double* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    double* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(double));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(double), cudaMemcpyHostToDevice);
-
-    double* out_d;
-    gpuErrchk( cudaMalloc((void**)&out_d, 5 * nparticles * sizeof(double)) );
+    DeviceArray<int> saw_m_d(saw_m_arr, saw_m.size());
+    DeviceArray<int> saw_n_d(saw_n_arr, saw_n.size());
+    DeviceArray<double> saw_phihats_d(saw_phihats_arr, saw_phihats.size());
+    DeviceArray<double> out_d(5 * nparticles);
 
     // allocate and copy to device memory
     double saw_srange_ext[4];
@@ -2880,7 +2596,7 @@ vector<double> test_timestep_saw(py::array_t<double> quad_pts, py::array_t<doubl
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
     gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
     vector<double> particle_output = test_gpu_timestep<RHS::GC_BoozerVacuumSAW>(quad_pts, x1_range, x2_range, x3_range, loc_init, m, q, v_total, vtang, tol, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
     for(int i=0; i<nparticles; ++i){
         double x1 = particle_output[5*i + 1];
         double x2 = particle_output[5*i + 2];
@@ -2893,13 +2609,8 @@ vector<double> test_timestep_saw(py::array_t<double> quad_pts, py::array_t<doubl
         particle_output[5*i+3] = particle_output[5*i+3];
         particle_output[5*i+4] = particle_output[5*i+4];
     }
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
-    gpuErrchk( cudaFree(out_d) );
 
     return particle_output;
-
 };
 
 vector<double> test_timestep_saw_nok(py::array_t<double> quad_pts, py::array_t<double> x1_range, py::array_t<double> x2_range, py::array_t<double> x3_range,
@@ -2912,20 +2623,10 @@ vector<double> test_timestep_saw_nok(py::array_t<double> quad_pts, py::array_t<d
     int* saw_n_arr = create_array(saw_n);
     double* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
-
-    double* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(double));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(double), cudaMemcpyHostToDevice);
-
-    double* out_d;
-    gpuErrchk( cudaMalloc((void**)&out_d, 5 * nparticles * sizeof(double)) );
+    DeviceArray<int> saw_m_d(saw_m_arr, saw_m.size());
+    DeviceArray<int> saw_n_d(saw_n_arr, saw_n.size());
+    DeviceArray<double> saw_phihats_d(saw_phihats_arr, saw_phihats.size());
+    DeviceArray<double> out_d(5 * nparticles);
 
     // allocate and copy to device memory
     double saw_srange_ext[4];
@@ -2939,7 +2640,7 @@ vector<double> test_timestep_saw_nok(py::array_t<double> quad_pts, py::array_t<d
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
     gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
     vector<double> particle_output = test_gpu_timestep<RHS::GC_BoozerNoKSAW>(quad_pts, x1_range, x2_range, x3_range, loc_init, m, q, v_total, vtang, tol, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
     for(int i=0; i<nparticles; ++i){
         double x1 = particle_output[5*i + 1];
         double x2 = particle_output[5*i + 2];
@@ -2952,11 +2653,5 @@ vector<double> test_timestep_saw_nok(py::array_t<double> quad_pts, py::array_t<d
         particle_output[5*i+3] = particle_output[5*i+3];
         particle_output[5*i+4] = particle_output[5*i+4];
     }
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
-    gpuErrchk( cudaFree(out_d) );
-
     return particle_output;
-
 };
