@@ -4,7 +4,6 @@
 #SBATCH -q debug
 #SBATCH --gpus-per-node=4
 #SBATCH -n 1
-#SBATCH -c 128
 #SBATCH --time=00:30:00
 
 # Usage: sbatch run_gpu_tests.sh <work_dir> <firm3d_dir>
