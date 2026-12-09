@@ -195,6 +195,9 @@ class RankZeroNormalizationUnderMpiexecTests(unittest.TestCase):
             # machine has cores, as on two-core CI runners; others ignore them
             "OMPI_MCA_rmaps_base_oversubscribe": "1",
             "PRTE_MCA_rmaps_default_mapping_policy": ":oversubscribe",
+            # and start as root, as in a container; Open MPI refuses otherwise
+            "OMPI_ALLOW_RUN_AS_ROOT": "1",
+            "OMPI_ALLOW_RUN_AS_ROOT_CONFIRM": "1",
         }
         run = subprocess.run(
             ["mpiexec", "-n", "2", sys.executable, "-m", "mpi4py", MPI_WORKER],
