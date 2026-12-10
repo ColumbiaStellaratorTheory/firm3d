@@ -827,7 +827,6 @@ class TestGPUTracingBoozerVacuum(unittest.TestCase):
         is_small = self.field.test_interpolant(self.stz, 1e-8)
         self.assertTrue(is_small)
 
-
     def test_derivatives(self):
         is_small = self.field.test_derivatives(
             self.stz, self.vpar_init, self.VELOCITY, 1e-8
