@@ -117,6 +117,12 @@ def sample_test_points(n_test_pts):
     # generate test points
     s = np.random.uniform(low=0, high=1.1, size=(n_test_pts, 1))
     t = np.random.uniform(low=0, high=2 * np.pi, size=(n_test_pts, 1))
+
+    # test on axis agreement
+    if n_test_pts > 100:
+        s[:100] = 0.0
+        t[:100] = 0.0
+
     z = np.random.uniform(low=0, high=2 * np.pi, size=(n_test_pts, 1))
     stz = np.hstack((s, t, z))
     return stz
