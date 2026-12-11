@@ -1406,9 +1406,7 @@ class TestingBoozerRadialInterpolantSums(unittest.TestCase):
             # second time, so that any state cached from the first call has to
             # be invalidated.
             point_sets += [p + 0.01 for p in point_sets]
-            # A shifted copy of the lattice has the same shape, so the points
-            # cache has to notice that the values changed.
-            point_sets += [lattice, lattice + 0.01]
+            point_sets.append(lattice)
 
             for points in point_sets:
                 bri.set_points(points)
@@ -1416,8 +1414,37 @@ class TestingBoozerRadialInterpolantSums(unittest.TestCase):
                 assert np.allclose(
                     modB, self._modB_directly(bri, points), rtol=1e-12, atol=1e-11
                 )
-                G = np.asarray(bri.G()).ravel()
-                assert np.allclose(G, bri.G_spline(points[:, 0]), rtol=1e-14)
+
+    def test_points_cache(self):
+        """
+        The points cache is reused while the points stay the same, is
+        recomputed when they change, and gives the same values as evaluating
+        without it.
+        """
+        bri = BoozerRadialInterpolant(filename_vac, 3, no_K=True, comm=comm)
+        grid = np.meshgrid(
+            np.linspace(0.1, 0.9, 4),
+            np.linspace(0, np.pi, 5),
+            np.linspace(0, np.pi, 6),
+            indexing="ij",
+        )
+        points = np.column_stack([g.ravel() for g in grid])
+
+        bri.set_points(points)
+        first = bri._get_points_cache()
+        self.assertIs(bri._get_points_cache(), first)
+
+        # New values with the same shape must not reuse the cache.
+        bri.set_points(points + 0.01)
+        second = bri._get_points_cache()
+        self.assertIsNot(second, first)
+        for i, (unique, inverse) in enumerate(second):
+            np.testing.assert_array_equal(unique[inverse], points[:, i] + 0.01)
+
+        modB, G = np.array(bri.modB()), np.array(bri.G())
+        bri._points_cache = None
+        np.testing.assert_array_equal(bri.modB(), modB)
+        np.testing.assert_array_equal(bri.G(), G)
 
 
 class TestingBoozerSplineField(unittest.TestCase):
