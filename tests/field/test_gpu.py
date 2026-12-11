@@ -118,6 +118,12 @@ def sample_test_points(n_test_pts):
     # generate test points
     s = np.random.uniform(low=0, high=1.1, size=(n_test_pts, 1))
     t = np.random.uniform(low=0, high=2 * np.pi, size=(n_test_pts, 1))
+
+    # test on axis agreement
+    if n_test_pts > 100:
+        s[:100] = 0.0
+        t[:100] = 0.0
+
     z = np.random.uniform(low=0, high=2 * np.pi, size=(n_test_pts, 1))
     stz = np.hstack((s, t, z))
     return stz
@@ -161,6 +167,7 @@ def cartesian_gc_rhs(position, vpar, field, mass, charge, velocity):
     out[3] = -mu * np.sum([B[0, i] * GradAbsB[0, i] for i in range(3)]) / AbsB
     return out
 
+
 def cartesian_fo_rhs(position, v, field, mass, charge, velocity):
     field.set_points_cyl(position.reshape(-1, 3))
     B = field.B()
@@ -177,9 +184,18 @@ def cartesian_fo_rhs(position, v, field, mass, charge, velocity):
 
     return out
 
+
 class CATAPULTField:
     def __init__(
-        self, field, ns, ntheta, nzeta, nfp, saw_filename=None, sc_classifier=None, tracing_model="gc"
+        self,
+        field,
+        ns,
+        ntheta,
+        nzeta,
+        nfp,
+        saw_filename=None,
+        sc_classifier=None,
+        tracing_model="gc",
     ):
 
         ### Set up interpolant grid
@@ -260,7 +276,7 @@ class CATAPULTField:
         # data and evaluation points must both carry it (noconvert bindings).
         # test_gpu_interpolation converts (s, theta) to pseudo-Cartesian IN
         # PLACE in the array it is given, so always pass a copy.
-            
+
         gpu_interpolation = firm3dpp.test_gpu_interpolation(
             self.quad_info.astype(dtype),
             self.range0,
@@ -330,7 +346,9 @@ class CATAPULTField:
 
         return cpu_interpolation
 
-    def test_interpolant(self, stz, tol): # tracing_model is alternatively "fo" for full orbit
+    def test_interpolant(
+        self, stz, tol
+    ):  # tracing_model is alternatively "fo" for full orbit
         gpu_interpolation = self.compute_gpu_interpolant(stz)
         cpu_interpolation = self.compute_cpu_interpolant(stz)
 
@@ -718,7 +736,7 @@ class CATAPULTField:
                 tol=1e-9,
                 stopping_criteria=[SimsoptIterationStoppingCriterion(1)],
                 forget_exact_path=True,
-                tmax=1e-2
+                tmax=1e-2,
             )
         elif self.field_type == "fo_cartesian_vacuum":
             # convert r, phi, z to x, y, z for CPU tracing
@@ -731,11 +749,17 @@ class CATAPULTField:
             xyz = np.hstack((x, y, z))
 
             tys = []
-            res_phi_hits = []
             for i in range(stz.shape[0]):
                 res_ty, res_phi_hit = sopp.particle_fullorbit_tracing(
-                                        self.field, xyz[i, :], vpar[i, :],
-                                        MASS, CHARGE, tmax=1e-2, tol=1e-9, stopping_criteria=[SimsoptIterationStoppingCriterion(1)])
+                    self.field,
+                    xyz[i, :],
+                    vpar[i, :],
+                    MASS,
+                    CHARGE,
+                    tmax=1e-2,
+                    tol=1e-9,
+                    stopping_criteria=[SimsoptIterationStoppingCriterion(1)],
+                )
                 tys.append(res_ty)
 
         else:
@@ -1284,7 +1308,7 @@ class TestGPUTracingBoozerNoKSAW(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_SIMSOPT and HAS_CUDA, "simsopt or CUDA not available")
-class TestGPUTracingGC_Cartesian(unittest.TestCase):
+class TestGPUTracingGCCartesian(unittest.TestCase):
     def setUp(self):
         print("running cartesian gc tests")
         degree = 3  # degree of interpolant
@@ -1416,9 +1440,8 @@ class TestGPUTracingGC_Cartesian(unittest.TestCase):
         check_single_precision(self, run, 1e-6, [1, 2, 3, 4])
 
 
-
 @unittest.skipUnless(HAS_SIMSOPT and HAS_CUDA, "simsopt or CUDA not available")
-class TestGPUTracingFO_Cartesian(unittest.TestCase):
+class TestGPUTracingFOCartesian(unittest.TestCase):
     def setUp(self):
         print("running cartesian FO tests")
         degree = 3  # degree of interpolant
@@ -1493,7 +1516,7 @@ class TestGPUTracingFO_Cartesian(unittest.TestCase):
             nzeta=self.n_metagrid_pts // 2,
             nfp=surf.nfp,
             sc_classifier=sc_particle,
-            tracing_model = "fo"
+            tracing_model="fo",
         )
 
     def test_interpolant(self):
@@ -1513,9 +1536,7 @@ class TestGPUTracingFO_Cartesian(unittest.TestCase):
         vpar_init = np.random.normal(size=(n_test_pts, 3))
         vpar_init /= np.linalg.norm(vpar_init, axis=1)[:, np.newaxis]
         vpar_init *= VELOCITY
-        is_small = self.field.test_timestep(
-            self.stz, vpar_init, VELOCITY, tol=1e-8
-        )
+        is_small = self.field.test_timestep(self.stz, vpar_init, VELOCITY, tol=1e-8)
         self.assertTrue(is_small)
 
     # def test_precision(self):
