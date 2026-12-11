@@ -1999,6 +1999,7 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         no_shear=False,
         field_type=None,
     ):
+        # Set by _get_points_cache to (points, unique s, theta, zeta values).
         self._points_cache = None
         self.comm = comm
 
@@ -2850,7 +2851,7 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         points = self.get_points_ref()
         thetas = points[:, 1]
         zetas = points[:, 2]
-        (us, inv), theta_unique, zeta_unique = self._get_points_cache()
+        us, inv = self._get_points_cache()[0]
 
         # Evaluate the radial coefficients for every mode this rank owns. The
         # splines are vector valued over the mode index, so this is a single
@@ -2858,7 +2859,7 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         cmn = coeffs(us)[:, first_mn:last_mn]
 
         result = self._sum_harmonics_separable(
-            cmn, inv, theta_unique, zeta_unique, parity, first_mn, last_mn
+            cmn, inv, thetas, zetas, parity, first_mn, last_mn
         )
         if result is None:
             result = self._sum_harmonics_pointwise(
@@ -2937,11 +2938,14 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         return padded_buffer[:npoints]
 
     def _sum_harmonics_separable(
-        self, cmn, inv, theta_unique, zeta_unique, parity, first_mn, last_mn
+        self, cmn, inv, thetas, zetas, parity, first_mn, last_mn
     ):
         r"""
-        Sum the Fourier series by partial summation over a tensor-product
-        lattice of the distinct :math:`(s, \theta, \zeta)` values, using
+        Sum a Fourier series at the current points by partial summation.
+
+        The series is summed on the lattice formed by the unique
+        :math:`s`, :math:`\theta` and :math:`\zeta` values of the points,
+        using
 
         .. math::
             \sum_{mn} c_{mn}\cos(m\theta - n\zeta)
@@ -2949,16 +2953,27 @@ class BoozerRadialInterpolant(BoozerMagneticField):
                              + \sin(m\theta) B_m(\zeta)\right],
 
         with :math:`A_m(\zeta) = \sum_n c_{mn}\cos(n\zeta)` and
-        :math:`B_m(\zeta) = \sum_n c_{mn}\sin(n\zeta)`. This replaces the
-        ``npoints * nmodes`` mode loop with four matrix products, which for the
-        grids used to build an :class:`InterpolatedBoozerField` is one to two
-        orders of magnitude cheaper.
+        :math:`B_m(\zeta) = \sum_n c_{mn}\sin(n\zeta)`, so that each sum is
+        a matrix product. When the points lie on such a lattice, as the points
+        of a GPU table do, this is much cheaper than summing every mode at
+        every point.
 
-        ``theta_unique`` and ``zeta_unique`` are the decompositions of the
-        point angles returned by :meth:`_get_points_cache`. Returns ``None``
-        when the point set is not separable enough to pay off (e.g. scattered
-        points), leaving the caller to fall back to
-        :meth:`_sum_harmonics_pointwise`.
+        Args:
+            cmn (array, shape (n_s, last_mn - first_mn)): Fourier coefficients
+                at the unique :math:`s` values of the points.
+            inv (array, shape (npoints,)): Index of each point's :math:`s`
+                value in the unique :math:`s` values.
+            thetas, zetas (array, shape (npoints,)): Angles of the points. The
+                unique angles are taken from :meth:`_get_points_cache`.
+            parity (str): ``"even"`` for a cosine series, ``"odd"`` for a sine
+                series.
+            first_mn, last_mn (int): The modes ``[first_mn, last_mn)`` that
+                ``cmn`` holds.
+
+        Returns:
+            array, shape (npoints,): The sum at each point, or ``None`` if the
+            points are too far from a lattice for partial summation to be
+            cheaper. The caller then uses :meth:`_sum_harmonics_pointwise`.
         """
         npoints = len(inv)
         nmodes = last_mn - first_mn
@@ -2970,8 +2985,7 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             return None
         m_idx, n_idx, ms, ns_ = rect
 
-        uth, tinv = theta_unique
-        uze, zinv = zeta_unique
+        _, (uth, tinv), (uze, zinv) = self._get_points_cache()
         nus, nth, nze = cmn.shape[0], len(uth), len(uze)
         M, N = len(ms), len(ns_)
 
@@ -3005,27 +3019,27 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         return np.ascontiguousarray(lattice_vals[inv, tinv, zinv])
 
     def _get_points_cache(self):
-        r"""
-        Return the decomposition of the current points into their distinct
-        coordinate values: ``np.unique(points[:, i], return_inverse=True)``
-        for ``i`` = 0, 1 and 2, the :math:`s`, :math:`\theta` and
-        :math:`\zeta` coordinates.
+        """
+        Return the unique s, theta and zeta values of the current points.
 
-        Building the GPU table evaluates many quantities at the same few
-        million points, and sorting the points again for each quantity would
-        cost more than the Fourier sums themselves. The decomposition is
-        therefore stored together with a copy of the points it was computed
-        for, and is recomputed only when the points differ from that copy.
+        The result is cached, and is computed again only when the points change.
+
+        Returns:
+            tuple: Three pairs ``(unique, inverse)``, one each for s, theta and
+            zeta, as returned by ``np.unique(points[:, i], return_inverse=True)``.
+            ``unique`` holds the distinct values of the coordinate, and
+            ``unique[inverse]`` is the coordinate of every point.
         """
         points = self.get_points_ref()
-        if self._points_cache is None or not np.array_equal(
-            self._points_cache[0], points
-        ):
-            decomposition = tuple(
-                np.unique(points[:, i], return_inverse=True) for i in range(3)
-            )
-            self._points_cache = (np.array(points, copy=True), decomposition)
-        return self._points_cache[1]
+        if self._points_cache is not None:
+            cached_points, unique_values = self._points_cache
+            if np.array_equal(cached_points, points):
+                return unique_values
+        unique_values = tuple(
+            np.unique(points[:, i], return_inverse=True) for i in range(3)
+        )
+        self._points_cache = (points.copy(), unique_values)
+        return unique_values
 
     def _mode_rectangle(self, first_mn, last_mn):
         """

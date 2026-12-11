@@ -1406,9 +1406,8 @@ class TestingBoozerRadialInterpolantSums(unittest.TestCase):
             # second time, so that any state cached from the first call has to
             # be invalidated.
             point_sets += [p + 0.01 for p in point_sets]
-            # The lattice twice as well, so that the cached decomposition of
-            # the points into distinct (s, theta, zeta) values has to be
-            # rebuilt for a point set of the same shape.
+            # A shifted copy of the lattice has the same shape, so the points
+            # cache has to notice that the values changed.
             point_sets += [lattice, lattice + 0.01]
 
             for points in point_sets:
