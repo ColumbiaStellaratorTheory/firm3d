@@ -327,10 +327,10 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
 
     T sin_theta, cos_theta;
     sincos(theta, &sin_theta, &cos_theta);
-    derivs[(nout*deriv_id + 0)*PARTICLES_PER_BLOCK] = sdot*cos_theta - x2*tdot;
-    derivs[(nout*deriv_id + 1)*PARTICLES_PER_BLOCK] = sdot*sin_theta + x1*tdot;
-    derivs[(nout*deriv_id + 2)*PARTICLES_PER_BLOCK] = zetadot;
-    derivs[(nout*deriv_id + 3)*PARTICLES_PER_BLOCK] = -(iota*dmodBdtheta + dmodBdzeta)*mu_val*modB_inv_G;
+    derivs[0*PARTICLES_PER_BLOCK] = sdot*cos_theta - x2*tdot;
+    derivs[1*PARTICLES_PER_BLOCK] = sdot*sin_theta + x1*tdot;
+    derivs[2*PARTICLES_PER_BLOCK] = zetadot;
+    derivs[3*PARTICLES_PER_BLOCK] = -(iota*dmodBdtheta + dmodBdzeta)*mu_val*modB_inv_G;
 
     // if collisions are turned on, write out the magnetic field magnitude
     if constexpr (coll){
@@ -400,10 +400,10 @@ __device__ void rhs_GC_Boozer(T* __restrict__ derivs, const T* __restrict__ x_te
 
     T sin_theta, cos_theta;
     sincos(theta, &sin_theta, &cos_theta);
-    derivs[(nout*deriv_id + 0)*PARTICLES_PER_BLOCK] = sdot*cos_theta - x2*tdot;
-    derivs[(nout*deriv_id + 1)*PARTICLES_PER_BLOCK] = sdot*sin_theta + x1*tdot;
-    derivs[(nout*deriv_id + 2)*PARTICLES_PER_BLOCK] = zetadot;
-    derivs[(nout*deriv_id + 3)*PARTICLES_PER_BLOCK] = vpardot;
+    derivs[0*PARTICLES_PER_BLOCK] = sdot*cos_theta - x2*tdot;
+    derivs[1*PARTICLES_PER_BLOCK] = sdot*sin_theta + x1*tdot;
+    derivs[2*PARTICLES_PER_BLOCK] = zetadot;
+    derivs[3*PARTICLES_PER_BLOCK] = vpardot;
 
     // if collisions are turned on, write out the magnitude of the magnetic field
     if constexpr (coll){
