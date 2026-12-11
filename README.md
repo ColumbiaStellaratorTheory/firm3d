@@ -76,6 +76,20 @@ Field evaluations are parallelized over the number of Fourier harmonics over CPU
 are also parallelized over CPUs with MPI, we don't recommend passing `comm` to ``BoozerRadialInterpolant`` if it is
 being passed to a tracing routine.
 
+For comparisons involving particles born very close to the magnetic axis,
+`BoozerRadialInterpolant(..., zero_axis_harmonics=True)` sets the axis values
+of every poloidally varying $|B|$ harmonic to zero. It includes sine harmonics
+for asymmetric equilibria and uses derivatives of the resulting value splines
+throughout the radial interval. The default is `False`, preserving the existing
+linear axis extrapolation and independent derivative splines.
+
+This option removes poloidal-angle dependence of $|B|$ at $s=0$ while preserving
+the supplied half-grid values. It changes the field between those surfaces,
+does not enforce the full $s^{m/2}$ near-axis scaling, and leaves the geometry,
+$K$, and flux profiles unchanged. It does not enable exact-axis orbit tracing.
+Build any `InterpolatedBoozerField` or `CatapultBoozerField` from the corrected
+radial interpolant to include the change in its tables.
+
 ### Preparing `booz_xform` equilibrium
 
 As stated above, the `booz_xform` equilibrium must be performed with all surfaces on the VMEC half grid, and with `phip`, `chi`, `pres`, and `phi` saved in the file. This can be done using the [C++ implementation](https://github.com/hiddenSymmetries/booz_xform) with the main branch, by passing `flux=True` to `read_wout()`:
