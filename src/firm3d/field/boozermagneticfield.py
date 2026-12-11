@@ -2395,11 +2395,11 @@ class BoozerRadialInterpolant(BoozerMagneticField):
     def compute_K(self):
         ntheta = 2 * (2 * self.mpol + 1)
         nzeta = 2 * (2 * self.ntor + 1)
-        thetas = np.linspace(0, 2 * np.pi, ntheta, endpoint=False)
-        dtheta = thetas[1] - thetas[0]
-        zetas = np.linspace(0, 2 * np.pi / self.nfp, nzeta, endpoint=False)
-        dzeta = zetas[1] - zetas[0]
-        thetas, zetas = np.meshgrid(thetas, zetas)
+        thetas_1d = np.linspace(0, 2 * np.pi, ntheta, endpoint=False)
+        dtheta = thetas_1d[1] - thetas_1d[0]
+        zetas_1d = np.linspace(0, 2 * np.pi / self.nfp, nzeta, endpoint=False)
+        dzeta = zetas_1d[1] - zetas_1d[0]
+        thetas, zetas = np.meshgrid(thetas_1d, zetas_1d)
         thetas = thetas.flatten()
         zetas = zetas.flatten()
 
@@ -2408,18 +2408,31 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         nm_b = len(self.xm_b)
         array_shape = (ns_half, nm_b)
 
+        # When the Boozer modes fill an (m, n) rectangle (they always do for
+        # booz_xform output), the transforms are done by partial summation over
+        # the tensor-product angle grid (see _compute_kmn_lattice). Otherwise
+        # fall back to the pointwise C++ sum.
+        rect = self._mode_rectangle(0, nm_b)
+        first_surf, last_surf = 0, ns_half
+
         if self.comm is not None:
             size = self.comm.size
             rank = self.comm.rank
 
-            angle_idxs = np.array([i * len(thetas) // size for i in range(size + 1)])
-            first, last = angle_idxs[rank], angle_idxs[rank + 1]
-
             if self.asym:
                 kmnc_buffer = allocate_aligned_and_padded_array(array_shape)
             kmns_buffer = allocate_aligned_and_padded_array(array_shape)
-            thetas = thetas[first:last]
-            zetas = zetas[first:last]
+            if rect is not None:
+                # Each rank transforms a block of surfaces; the Allreduce below
+                # assembles them, as every other entry is left at zero.
+                first_surf, last_surf = parallel_loop_bounds(self.comm, ns_half)
+            else:
+                angle_idxs = np.array(
+                    [i * len(thetas) // size for i in range(size + 1)]
+                )
+                first, last = angle_idxs[rank], angle_idxs[rank + 1]
+                thetas = thetas[first:last]
+                zetas = zetas[first:last]
 
         dzmnsds_half = allocate_aligned_and_padded_array(array_shape)
         drmncds_half = allocate_aligned_and_padded_array(array_shape)
@@ -2477,7 +2490,42 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         xm_b = align_and_pad(self.xm_b)
         xn_b = align_and_pad(self.xn_b)
 
-        if self.asym:
+        if rect is not None:
+            sl = slice(first_surf, last_surf)
+            spectra = {
+                "bmnc": bmnc_half,
+                "rmnc": rmnc_half,
+                "zmns": zmns_half,
+                "numns": numns_half,
+                "drmncds": drmncds_half,
+                "dzmnsds": dzmnsds_half,
+                "dnumnsds": dnumnsds_half,
+            }
+            if self.asym:
+                spectra.update(
+                    bmns=bmns_half,
+                    rmns=rmns_half,
+                    zmnc=zmnc_half,
+                    numnc=numnc_half,
+                    drmnsds=drmnsds_half,
+                    dzmncds=dzmncds_half,
+                    dnumncds=dnumncds_half,
+                )
+            spectra = {k: v[sl, :n_modes] for k, v in spectra.items()}
+            kmns_sl, kmnc_sl = self._compute_kmn_lattice(
+                rect,
+                spectra,
+                iota_half[sl],
+                G_half[sl],
+                I_half[sl],
+                thetas_1d,
+                zetas_1d,
+            )
+            kmns[sl, :n_modes] = kmns_sl
+            if self.asym:
+                kmnc[sl, :n_modes] = kmnc_sl
+                kmnc = kmnc * dtheta * dzeta * self.nfp / self.psi0
+        elif self.asym:
             sopp.compute_kmnc_kmns(
                 kmnc,
                 kmns,
@@ -2575,6 +2623,153 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             self.kmns_splines = self.comm.bcast(self.kmns_splines, root=0)
             if self.asym:
                 self.kmnc_splines = self.comm.bcast(self.kmnc_splines, root=0)
+
+    def _compute_kmn_lattice(
+        self, rect, spectra, iota, G, I, thetas, zetas, surf_chunk=32
+    ):
+        r"""
+        The Fourier spectrum of the Boozer :math:`K` on each surface, as
+        ``sopp.compute_kmns`` / ``sopp.compute_kmnc_kmns`` compute it, but with
+        the transforms done by partial summation over the tensor-product grid
+        ``thetas`` x ``zetas`` instead of one point and one mode at a time.
+
+        On each surface :math:`R, Z, \nu, B` and their derivatives are
+        synthesized on the grid from their Boozer spectra, :math:`K =
+        (g_{s\zeta} + \iota g_{s\theta})/\sqrt{g}` is formed pointwise, and
+        :math:`K` is analyzed back onto the Boozer modes. Each transform is a
+        pair of matrix products,
+
+        .. math::
+            \sum_{mn} c_{mn}\cos(m\theta_j - n\zeta_k)
+              = \sum_m \cos(m\theta_j) \sum_n c_{mn}\cos(n\zeta_k)
+              + \sin(m\theta_j) \sum_n c_{mn}\sin(n\zeta_k),
+
+        which turns an ``npoints * nsurf * nmodes`` loop into BLAS calls whose
+        cost is smaller by a factor of about the number of angles. This is
+        partial summation; see J. P. Boyd, *Chebyshev and Fourier Spectral
+        Methods*, 2nd ed., Dover (2001), ch. 10.
+
+        Args:
+            rect: The result of :meth:`_mode_rectangle` for all modes.
+            spectra: Dict of ``(nsurf, nmodes)`` arrays: ``bmnc, rmnc, zmns,
+                numns, drmncds, dzmnsds, dnumnsds``, and for asymmetric
+                equilibria also ``bmns, rmns, zmnc, numnc, drmnsds, dzmncds,
+                dnumncds``.
+            iota, G, I: ``(nsurf,)`` profiles on the same surfaces.
+            thetas, zetas: 1d angle grids.
+            surf_chunk: Number of surfaces transformed at once, which bounds
+                the memory used.
+
+        Returns:
+            ``(kmns, kmnc)``, each ``(nsurf, nmodes)``, normalized as the C++
+            routines leave them (before the ``dtheta * dzeta * nfp / psi0``
+            factor). ``kmnc`` is ``None`` for stellarator symmetric equilibria.
+        """
+        m_idx, n_idx, ms, ns_ = rect
+        M, N = len(ms), len(ns_)
+        asym = "bmns" in spectra
+        xm = self.xm_b
+        xn = self.xn_b
+        nsurf, nmodes = spectra["bmnc"].shape
+
+        cos_mt = np.cos(np.outer(thetas, ms))  # (nth, M)
+        sin_mt = np.sin(np.outer(thetas, ms))
+        angle_z = np.outer(ns_ * self.nfp, zetas)  # (N, nze)
+        cos_nz = np.cos(angle_z)
+        sin_nz = np.sin(angle_z)
+        nth, nze = len(thetas), len(zetas)
+
+        def to_rect(c):
+            out = np.zeros((c.shape[0], M, N))
+            out[:, m_idx, n_idx] = c
+            return out
+
+        def synth(ccos, csin):
+            r"""
+            :math:`\sum_{mn} c_{mn}\cos(m\theta-n\zeta) + d_{mn}\sin(m\theta
+            -n\zeta)` on the grid, for ``(S, nmodes)`` spectra ``c = ccos``
+            and ``d = csin`` (either may be ``None``). Returns ``(S, nth,
+            nze)``.
+            """
+            S = (ccos if ccos is not None else csin).shape[0]
+            # cos(m theta - n zeta) = cos(m theta) cos(n zeta)
+            #                       + sin(m theta) sin(n zeta)
+            # sin(m theta - n zeta) = sin(m theta) cos(n zeta)
+            #                       - cos(m theta) sin(n zeta)
+            cm = np.zeros((S * M, nze))  # coefficient of cos(m theta)
+            sm = np.zeros((S * M, nze))  # coefficient of sin(m theta)
+            if ccos is not None:
+                c = to_rect(ccos).reshape(S * M, N)
+                cm += c @ cos_nz
+                sm += c @ sin_nz
+            if csin is not None:
+                d = to_rect(csin).reshape(S * M, N)
+                cm -= d @ sin_nz
+                sm += d @ cos_nz
+            # (nth, M) @ (M, S * nze) -> (nth, S, nze) -> (S, nth, nze)
+            cm = cm.reshape(S, M, nze).transpose(1, 0, 2).reshape(M, S * nze)
+            sm = sm.reshape(S, M, nze).transpose(1, 0, 2).reshape(M, S * nze)
+            vals = cos_mt @ cm + sin_mt @ sm
+            return vals.reshape(nth, S, nze).transpose(1, 0, 2)
+
+        def get(name, sl, scale=None):
+            if name not in spectra:
+                return None
+            c = spectra[name][sl]
+            return c if scale is None else c * scale
+
+        kmns = np.empty((nsurf, nmodes))
+        kmnc = np.empty((nsurf, nmodes)) if asym else None
+        zeta_grid = zetas[None, None, :]
+        for start in range(0, nsurf, surf_chunk):
+            sl = slice(start, min(start + surf_chunk, nsurf))
+            S = sl.stop - sl.start
+            # Same terms, in the same (cos, sin) roles, as the C++ routines.
+            B = synth(get("bmnc", sl), get("bmns", sl))
+            R = synth(get("rmnc", sl), get("rmns", sl))
+            dRdtheta = synth(get("rmns", sl, xm), get("rmnc", sl, -xm))
+            dRdzeta = synth(get("rmns", sl, -xn), get("rmnc", sl, xn))
+            dRds = synth(get("drmncds", sl), get("drmnsds", sl))
+            dZdtheta = synth(get("zmns", sl, xm), get("zmnc", sl, -xm))
+            dZdzeta = synth(get("zmns", sl, -xn), get("zmnc", sl, xn))
+            dZds = synth(get("dzmncds", sl), get("dzmnsds", sl))
+            nu = synth(get("numnc", sl), get("numns", sl))
+            dnuds = synth(get("dnumncds", sl), get("dnumnsds", sl))
+            dnudtheta = synth(get("numns", sl, xm), get("numnc", sl, -xm))
+            dnudzeta = synth(get("numns", sl, -xn), get("numnc", sl, xn))
+
+            phi = zeta_grid - nu
+            cphi = np.cos(phi)
+            sphi = np.sin(phi)
+            dphids = -dnuds
+            dphidtheta = -dnudtheta
+            dphidzeta = 1.0 - dnudzeta
+            dXdtheta = dRdtheta * cphi - R * sphi * dphidtheta
+            dYdtheta = dRdtheta * sphi + R * cphi * dphidtheta
+            dXds = dRds * cphi - R * sphi * dphids
+            dYds = dRds * sphi + R * cphi * dphids
+            dXdzeta = dRdzeta * cphi - R * sphi * dphidzeta
+            dYdzeta = dRdzeta * sphi + R * cphi * dphidzeta
+            gstheta = dXdtheta * dXds + dYdtheta * dYds + dZdtheta * dZds
+            gszeta = dXdzeta * dXds + dYdzeta * dYds + dZdzeta * dZds
+            iota_s = iota[sl, None, None]
+            sqrtg = (G[sl, None, None] + iota_s * I[sl, None, None]) / (B * B)
+            K = (gszeta + iota_s * gstheta) / sqrtg  # (S, nth, nze)
+
+            # Analysis: sum_jk K_jk sin(m theta_j - n zeta_k) and cos(...)
+            Kf = K.reshape(S * nth, nze)
+            P = (Kf @ cos_nz.T).reshape(S, nth, N).transpose(1, 0, 2)
+            Q = (Kf @ sin_nz.T).reshape(S, nth, N).transpose(1, 0, 2)
+            P = P.reshape(nth, S * N)
+            Q = Q.reshape(nth, S * N)
+            sin_sum = (sin_mt.T @ P - cos_mt.T @ Q).reshape(M, S, N)
+            kmns[sl] = sin_sum[m_idx, :, n_idx].T / (2 * np.pi**2)
+            if asym:
+                cos_sum = (cos_mt.T @ P + sin_mt.T @ Q).reshape(M, S, N)
+                kmnc[sl] = cos_sum[m_idx, :, n_idx].T / (2 * np.pi**2)
+                # As in compute_kmnc_kmns: the first mode gets half weight.
+                kmnc[sl, 0] -= cos_sum[m_idx[0], :, n_idx[0]] / (4 * np.pi**2)
+        return kmns, kmnc
 
     def _K_impl(self, K):
         K[:, 0] = 0.0
