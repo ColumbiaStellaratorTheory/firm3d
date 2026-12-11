@@ -3,6 +3,8 @@ from typing import Any
 
 import numpy as np
 
+from .boozermagneticfield import BoozerRadialInterpolant
+
 __all__ = [
     "initialize_position_uniform_surf",
     "initialize_position_profile",
@@ -168,14 +170,15 @@ def initialize_position_profile(
     nfp = field.nfp
 
     # Sample on rank 0 only and broadcast the result. Only rank 0 needs the
-    # normalisation, so only it evaluates the field on the grid; an error
-    # there is raised on every rank, as when every rank evaluated it.
+    # normalisation, so only it evaluates the field on the grid, unless that
+    # evaluation is collective; an error there is raised on every rank, as
+    # when every rank evaluated it.
     root = comm.rank == 0 if comm is not None else True
     if comm is not None:
         _build_jacobian_quantities(field)
     outcome: Any = None  # (sign, prob_max), or the error, from rank 0
-    error = None  # rank 0's own error, raised there with its traceback
-    if root:
+    error = None  # this rank's own error, raised here with its traceback
+    if root or _evaluates_collectively(field):
         try:
             outcome = _profile_normalization(
                 field, profile, ns_max, ntheta_max, nzeta_max
@@ -255,6 +258,21 @@ def _jacobian(field, points):
         modB = field.modB()
         J[chunk] = ((G + iota * I) / (modB**2))[:, 0]
     return J
+
+
+def _evaluates_collectively(field):
+    """
+    Whether evaluating ``field`` at several points is a collective MPI
+    operation, which every rank of its communicator must join: a
+    :class:`BoozerRadialInterpolant` built with a communicator sums each
+    rank's share of the Fourier modes with ``Allreduce``. (At a single point,
+    as in the rejection loop, it sums them all on the calling rank.)
+    """
+    return (
+        isinstance(field, BoozerRadialInterpolant)
+        and field.comm is not None
+        and field.comm.size > 1
+    )
 
 
 def _build_jacobian_quantities(field):

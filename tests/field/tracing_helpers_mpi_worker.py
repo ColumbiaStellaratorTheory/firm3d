@@ -1,18 +1,26 @@
 """
 The MPI half of test_tracing_helpers.py's sampling tests, run by it under
-mpiexec with two ranks: rank 0 alone evaluates the normalisation grid, which
-must neither hang the other ranks nor leave them without rank 0's error. An
+mpiexec with two ranks: rank 0 alone evaluates the normalisation grid, unless
+evaluating the field is collective, which must neither hang the other ranks
+nor leave them without rank 0's error. An
 AssertionError aborts the job (python -m mpi4py) and a hang runs into the
 test's timeout; each rank prints "ok" once all checks pass.
 """
 
+from pathlib import Path
+
 from mpi4py import MPI
 
-from firm3d.field.boozermagneticfield import BoozerAnalytic, InterpolatedBoozerField
+from firm3d.field.boozermagneticfield import (
+    BoozerAnalytic,
+    BoozerRadialInterpolant,
+    InterpolatedBoozerField,
+)
 from firm3d.field.tracing_helpers import initialize_position_profile
 
 comm = MPI.COMM_WORLD
 NPARTICLES = 10
+BOOZMN = Path(__file__).parents[1] / "test_files/boozmn_LandremanPaul2021_QA_lowres.nc"
 
 
 class UnpicklableError(Exception):
@@ -47,6 +55,15 @@ field = InterpolatedBoozerField(
 assert field.field_type == "vac", field.field_type
 points = sample(field, lambda s: 1.0)
 assert points is not None, "the sample was not broadcast"
+assert points.shape == (NPARTICLES, 3), points.shape
+
+# A radial interpolant built across the ranks evaluates several points
+# collectively, each rank summing its share of the Fourier modes: every rank
+# has to evaluate the normalisation grid with rank 0, or rank 0 waits for them.
+radial = BoozerRadialInterpolant(
+    str(BOOZMN), order=3, no_K=True, write_boozmn=False, comm=comm
+)
+points = sample(radial, lambda s: 1.0)
 assert points.shape == (NPARTICLES, 3), points.shape
 
 # Rank 0 raises its own error; the others, which cannot receive it, a
