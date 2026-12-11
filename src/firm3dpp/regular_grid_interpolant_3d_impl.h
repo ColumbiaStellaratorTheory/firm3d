@@ -89,8 +89,8 @@ static inline bool reserve_shared(int fd, size_t bytes) {
 // identical on all ranks after interpolate_batch()'s Allgatherv, they would
 // otherwise take a copy per rank (~0.5 GB for a Boozer field's modB and its
 // derivatives at 64^3, degree 3). Collective over comm. The object is
-// unlinked as soon as every rank of the node has mapped it, so nothing
-// outlives the processes, and each rank unmaps it on its own when its
+// unlinked as soon as every rank of the node has mapped it, before it is
+// filled, so nothing outlives the processes, and each rank unmaps it on its own when its
 // interpolant goes, which needs no collective. Returns false, leaving vals
 // for build_local_vals(), when a node has a single rank or any of its ranks
 // cannot have the memory.
@@ -124,11 +124,11 @@ bool RegularGridInterpolant3D<Array>::build_local_vals_shared(MPI_Comm comm) {
         }
         if (block == MAP_FAILED)
             name[0] = 0;
-        else
-            fill_local_vals(static_cast<double*>(block));
     }
-    // The node's other ranks receive the name only once rank 0 has filled
-    // the block; an empty name tells them that it could not be had.
+    // The node's other ranks map the block by its name, which rank 0 then
+    // removes before filling the block: a job killed during the fill, the
+    // long part, leaves no shared-memory object behind. An empty name tells
+    // them that the block could not be had.
     MPI_Bcast(name, sizeof(name), MPI_CHAR, 0, node);
     if (name[0] == 0) {
         MPI_Comm_free(&node);
@@ -145,14 +145,19 @@ bool RegularGridInterpolant3D<Array>::build_local_vals_shared(MPI_Comm comm) {
     MPI_Allreduce(&mapped, &all_mapped, 1, MPI_INT, MPI_MIN, node);
     if (node_rank == 0)
         shm_unlink(name);
-    MPI_Comm_free(&node);
     if (!all_mapped) {
+        MPI_Comm_free(&node);
         if (block != MAP_FAILED)
             munmap(block, bytes);
         return false;
     }
-    if (node_rank == 0)
+    if (node_rank == 0) {
+        fill_local_vals(static_cast<double*>(block));
         mprotect(block, bytes, PROT_READ);
+    }
+    // the other ranks read the block only once rank 0 has filled it
+    MPI_Barrier(node);
+    MPI_Comm_free(&node);
     shared_vals_flat = std::shared_ptr<const double>(
         static_cast<const double*>(block),
         [bytes](const double* p) { munmap(const_cast<double*>(p), bytes); });
