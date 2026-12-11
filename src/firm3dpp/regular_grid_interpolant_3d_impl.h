@@ -8,6 +8,10 @@
 #include <iomanip>
 #ifdef USE_MPI
 #include <mpi.h>
+#include <cstdio>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 #define _EPS_ 1e-13
@@ -21,18 +25,36 @@ const int RegularGridInterpolant3D<Array>::MAX_NODES;
 // on demand via reconstruct_vals().
 template<class Array>
 void RegularGridInterpolant3D<Array>::build_local_vals() {
-    int degree = rule.degree;
-    cell_offsets.assign((size_t)nx*ny*nz, -1);
+    build_cell_offsets();
+    shared_vals_flat.reset();
     local_vals_flat.assign((size_t)cells_to_keep * local_vals_size, 0.);
+    fill_local_vals(local_vals_flat.data());
+    Vec().swap(vals);
+}
+
+// Kept cells take consecutive blocks, in cell order.
+template<class Array>
+void RegularGridInterpolant3D<Array>::build_cell_offsets() {
+    cell_offsets.assign((size_t)nx*ny*nz, -1);
     int64_t flat_offset = 0;
+    for (size_t meshidx = 0; meshidx < cell_offsets.size(); ++meshidx) {
+        if(skip_cell[meshidx])
+            continue;
+        cell_offsets[meshidx] = flat_offset;
+        flat_offset += local_vals_size;
+    }
+}
+
+template<class Array>
+void RegularGridInterpolant3D<Array>::fill_local_vals(double* dest) const {
+    int degree = rule.degree;
     for (int xidx = 0; xidx < nx; ++xidx) {
         for (int yidx = 0; yidx < ny; ++yidx) {
             for (int zidx = 0; zidx < nz; ++zidx) {
-                int meshidx = idx_cell(xidx, yidx, zidx);
-                if(skip_cell[meshidx])
+                int64_t flat_offset = cell_offsets[idx_cell(xidx, yidx, zidx)];
+                if(flat_offset < 0)
                     continue;
-                cell_offsets[meshidx] = flat_offset;
-                double* local_vals = local_vals_flat.data() + flat_offset;
+                double* local_vals = dest + flat_offset;
                 for (int i = 0; i < degree+1; ++i) {
                     for (int j = 0; j < degree+1; ++j) {
                         for (int k = 0; k < degree+1; ++k) {
@@ -44,12 +66,106 @@ void RegularGridInterpolant3D<Array>::build_local_vals() {
                         }
                     }
                 }
-                flat_offset += local_vals_size;
             }
         }
     }
-    Vec().swap(vals);
 }
+
+#ifdef USE_MPI
+// Reserve a shared memory object's size; on Linux also its pages, so that a
+// full /dev/shm fails here rather than as a SIGBUS on the first write.
+static inline bool reserve_shared(int fd, size_t bytes) {
+    if (ftruncate(fd, (off_t)bytes) != 0)
+        return false;
+#ifdef __linux__
+    if (posix_fallocate(fd, 0, (off_t)bytes) != 0)
+        return false;
+#endif
+    return true;
+}
+
+// As build_local_vals(), but the per-cell blocks are written once per node,
+// into POSIX shared memory that every rank of the node maps read-only:
+// identical on all ranks after interpolate_batch()'s Allgatherv, they would
+// otherwise take a copy per rank (~0.5 GB for a Boozer field's modB and its
+// derivatives at 64^3, degree 3). Collective over comm. The object is
+// unlinked as soon as every rank of the node has mapped it, before it is
+// filled, so nothing outlives the processes, and each rank unmaps it on its own when its
+// interpolant goes, which needs no collective. Returns false, leaving vals
+// for build_local_vals(), when a node has a single rank or any of its ranks
+// cannot have the memory.
+template<class Array>
+bool RegularGridInterpolant3D<Array>::build_local_vals_shared(MPI_Comm comm) {
+    MPI_Comm node;
+    MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node);
+    int node_rank, node_size;
+    MPI_Comm_rank(node, &node_rank);
+    MPI_Comm_size(node, &node_size);
+    size_t bytes = (size_t)cells_to_keep * local_vals_size * sizeof(double);
+    if (node_size == 1 || bytes == 0) {
+        MPI_Comm_free(&node);
+        return false;
+    }
+    build_cell_offsets();
+
+    // macOS allows names of up to 31 characters
+    static int instance = 0;
+    char name[32] = {0};
+    void* block = MAP_FAILED;
+    if (node_rank == 0) {
+        snprintf(name, sizeof(name), "/firm3d.%d.%d", (int)getpid(), instance++);
+        int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
+        if (fd >= 0) {
+            if (reserve_shared(fd, bytes))
+                block = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            close(fd);
+            if (block == MAP_FAILED)
+                shm_unlink(name);
+        }
+        if (block == MAP_FAILED)
+            name[0] = 0;
+    }
+    // The node's other ranks map the block by its name, which rank 0 then
+    // removes before filling the block: a job killed during the fill, the
+    // long part, leaves no shared-memory object behind. An empty name tells
+    // them that the block could not be had.
+    MPI_Bcast(name, sizeof(name), MPI_CHAR, 0, node);
+    if (name[0] == 0) {
+        MPI_Comm_free(&node);
+        return false;
+    }
+    if (node_rank != 0) {
+        int fd = shm_open(name, O_RDONLY, 0);
+        if (fd >= 0) {
+            block = mmap(nullptr, bytes, PROT_READ, MAP_SHARED, fd, 0);
+            close(fd);
+        }
+    }
+    int mapped = block != MAP_FAILED, all_mapped = 0;
+    MPI_Allreduce(&mapped, &all_mapped, 1, MPI_INT, MPI_MIN, node);
+    if (node_rank == 0)
+        shm_unlink(name);
+    if (!all_mapped) {
+        MPI_Comm_free(&node);
+        if (block != MAP_FAILED)
+            munmap(block, bytes);
+        return false;
+    }
+    if (node_rank == 0) {
+        fill_local_vals(static_cast<double*>(block));
+        mprotect(block, bytes, PROT_READ);
+    }
+    // the other ranks read the block only once rank 0 has filled it
+    MPI_Barrier(node);
+    MPI_Comm_free(&node);
+    shared_vals_flat = std::shared_ptr<const double>(
+        static_cast<const double*>(block),
+        [bytes](const double* p) { munmap(const_cast<double*>(p), bytes); });
+    Vec().swap(local_vals_flat);
+    Vec().swap(vals);
+    return true;
+}
+#endif
 
 template<class Array>
 Vec RegularGridInterpolant3D<Array>::reconstruct_vals() const {
@@ -61,7 +177,7 @@ Vec RegularGridInterpolant3D<Array>::reconstruct_vals() const {
                 int64_t flat_offset = cell_offsets[idx_cell(xidx, yidx, zidx)];
                 if(flat_offset < 0)
                     continue;
-                const double* local_vals = local_vals_flat.data() + flat_offset;
+                const double* local_vals = cell_vals() + flat_offset;
                 for (int i = 0; i < degree+1; ++i) {
                     for (int j = 0; j < degree+1; ++j) {
                         for (int k = 0; k < degree+1; ++k) {
@@ -150,8 +266,10 @@ void RegularGridInterpolant3D<Array>::interpolate_batch(std::function<Vec(Vec, V
         MPI_DOUBLE,
         comm
     );
-    // Build the per-cell evaluation storage (same on all ranks)
-    build_local_vals();
+    // Build the per-cell evaluation storage (same on all ranks), once per
+    // node where the node's ranks can share it
+    if (!build_local_vals_shared(comm))
+        build_local_vals();
 }
 #endif
 
@@ -274,7 +392,7 @@ void RegularGridInterpolant3D<Array>::evaluate_local(double x, double y, double 
         }
     }
 
-    const double* val_ptr = local_vals_flat.data() + flat_offset;
+    const double* val_ptr = cell_vals() + flat_offset;
     switch (value_size) {
         // dispatch the common small sizes to compile-time kernels
         case 1: interp_cell_accumulate<1>(val_ptr, pkxs, pkys, pkzs, degree, res); return;
