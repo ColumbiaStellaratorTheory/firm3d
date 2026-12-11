@@ -153,9 +153,9 @@ def _launch_cartesian(
     # parallel speed, where |vpar| > vtotal would make it negative
     if np.any(mu < 0) and gc:
         _validate_parallel_speeds(tracing_speeds, vtotal)
-    
+
     out = None
-    if gc: # trace guiding center trajectories
+    if gc:  # trace guiding center trajectories
         out = firm3dpp.gc_cartesian_gpu_tracing(
             quad_pts=cfield.quad_info,
             rrange=cfield.rrange,
@@ -172,7 +172,7 @@ def _launch_cartesian(
             mu_in=mu,
             nparticles=nparticles,
         )
-    else: # gc = False, trace with full orbit
+    else:  # gc = False, trace with full orbit
         out = firm3dpp.fo_cartesian_gpu_tracing(
             quad_pts=cfield.quad_info,
             rrange=cfield.rrange,
@@ -659,7 +659,9 @@ def trace_particles_boozer_perturbed_gpu(
         vtotal,
         tol,
     )
-    return _cpu_format(stz_inits, parallel_speeds, _to_boozer(final)[:, None, :], tmax, gc=True)
+    return _cpu_format(
+        stz_inits, parallel_speeds, _to_boozer(final)[:, None, :], tmax, gc=True
+    )
 
 
 def trace_particles_cartesian_gpu(

@@ -192,7 +192,9 @@ def boozer_saw_interpolant(field, nfp, ns, ntheta, nzeta, dtype=np.float64):
     return srange, trange, zrange, cell_quad_pts.astype(dtype), np.max(J)
 
 
-def cartesian_interpolant(field, surface_classifier, flux_label=None, dtype=np.float64, tracing_model="gc"):
+def cartesian_interpolant(
+    field, surface_classifier, flux_label=None, dtype=np.float64, tracing_model="gc"
+):
     r"""
     Set up a Cartesian (cylindrical) interpolant for GPU tracing.
 
