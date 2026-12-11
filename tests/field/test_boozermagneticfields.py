@@ -1415,6 +1415,37 @@ class TestingBoozerRadialInterpolantSums(unittest.TestCase):
                     modB, self._modB_directly(bri, points), rtol=1e-12, atol=1e-11
                 )
 
+    def test_points_cache(self):
+        """
+        The points cache is reused while the points stay the same, is
+        recomputed when they change, and gives the same values as evaluating
+        without it.
+        """
+        bri = BoozerRadialInterpolant(filename_vac, 3, no_K=True, comm=comm)
+        grid = np.meshgrid(
+            np.linspace(0.1, 0.9, 4),
+            np.linspace(0, np.pi, 5),
+            np.linspace(0, np.pi, 6),
+            indexing="ij",
+        )
+        points = np.column_stack([g.ravel() for g in grid])
+
+        bri.set_points(points)
+        first = bri._get_points_cache()
+        self.assertIs(bri._get_points_cache(), first)
+
+        # New values with the same shape must not reuse the cache.
+        bri.set_points(points + 0.01)
+        second = bri._get_points_cache()
+        self.assertIsNot(second, first)
+        for i, (unique, inverse) in enumerate(second):
+            np.testing.assert_array_equal(unique[inverse], points[:, i] + 0.01)
+
+        modB, G = np.array(bri.modB()), np.array(bri.G())
+        bri._points_cache = None
+        np.testing.assert_array_equal(bri.modB(), modB)
+        np.testing.assert_array_equal(bri.G(), G)
+
 
 class TestingBoozerSplineField(unittest.TestCase):
     def test_boozersplinefield_initialization(self):
