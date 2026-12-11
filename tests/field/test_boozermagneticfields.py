@@ -1406,7 +1406,10 @@ class TestingBoozerRadialInterpolantSums(unittest.TestCase):
             # second time, so that any state cached from the first call has to
             # be invalidated.
             point_sets += [p + 0.01 for p in point_sets]
-            point_sets.append(lattice)
+            # The lattice twice as well, so that the cached decomposition of
+            # the points into distinct (s, theta, zeta) values has to be
+            # rebuilt for a point set of the same shape.
+            point_sets += [lattice, lattice + 0.01]
 
             for points in point_sets:
                 bri.set_points(points)
@@ -1414,6 +1417,8 @@ class TestingBoozerRadialInterpolantSums(unittest.TestCase):
                 assert np.allclose(
                     modB, self._modB_directly(bri, points), rtol=1e-12, atol=1e-11
                 )
+                G = np.asarray(bri.G()).ravel()
+                assert np.allclose(G, bri.G_spline(points[:, 0]), rtol=1e-14)
 
 
 class TestingBoozerSplineField(unittest.TestCase):
