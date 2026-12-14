@@ -39,7 +39,16 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
+
+      - name: Identify the base of the tested PR merge
+        if: github.event_name == 'pull_request'
+        id: baseline
+        run: |
+          # Use the merge's first parent even if the target branch moves.
+          base_sha=$(git rev-parse --verify HEAD^1)
+          echo "sha=$base_sha" >> "$GITHUB_OUTPUT"
 
       - name: Submit SLURM job and wait
         id: slurm
@@ -55,11 +64,11 @@ jobs:
           flags: unittests
           name: codecov-perlmutter
 
-      - name: Checkout target branch
+      - name: Check out the timing baseline
         if: github.event_name == 'pull_request'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ steps.baseline.outputs.sha }}
           path: base-checkout
           persist-credentials: false
 
