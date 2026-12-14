@@ -363,8 +363,10 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
     // map back to tracing coordinates (x1, x2, zeta, v_par)
     T s_dot = derivs[0*PARTICLES_PER_BLOCK];
     T theta_dot = derivs[1*PARTICLES_PER_BLOCK];
-    derivs[0*PARTICLES_PER_BLOCK] = s_dot*x1*inv_s - x2*theta_dot;
-    derivs[1*PARTICLES_PER_BLOCK] = s_dot*x2*inv_s + x1*theta_dot;
+    T sin_theta, cos_theta;
+    sincos(theta, &sin_theta, &cos_theta);
+    derivs[0*PARTICLES_PER_BLOCK] = s_dot*cos_theta - x2*theta_dot;
+    derivs[1*PARTICLES_PER_BLOCK] = s_dot*sin_theta + x1*theta_dot;
 
     // if collisions are turned on, write out the magnetic field magnitude
     if constexpr (coll){
@@ -416,8 +418,10 @@ __device__ void rhs_GC_Boozer(T* __restrict__ derivs, const T* __restrict__ x_te
     // map back to tracing coordinates (x1, x2, zeta, v_par)
     T s_dot = derivs[0*PARTICLES_PER_BLOCK];
     T theta_dot = derivs[1*PARTICLES_PER_BLOCK];
-    derivs[0*PARTICLES_PER_BLOCK] = s_dot*x1*inv_s - x2*theta_dot;
-    derivs[1*PARTICLES_PER_BLOCK] = s_dot*x2*inv_s + x1*theta_dot;
+    T sin_theta, cos_theta;
+    sincos(theta, &sin_theta, &cos_theta);
+    derivs[0*PARTICLES_PER_BLOCK] = s_dot*cos_theta - x2*theta_dot;
+    derivs[1*PARTICLES_PER_BLOCK] = s_dot*sin_theta + x1*theta_dot;
     
     // if collisions are turned on, write out the magnitude of the magnetic field
     if constexpr (coll){
@@ -541,8 +545,10 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
             // map back to tracing coordinates (x1, x2, zeta, v_par)
             T s_dot = derivs[0*PARTICLES_PER_BLOCK + p];
             T theta_dot = derivs[1*PARTICLES_PER_BLOCK + p];
-            derivs[0*PARTICLES_PER_BLOCK + p] = s_dot*x1*inv_s - x2*theta_dot;
-            derivs[1*PARTICLES_PER_BLOCK + p] = s_dot*x2*inv_s + x1*theta_dot;
+            T sin_theta, cos_theta;
+            sincos(theta, &sin_theta, &cos_theta);
+            derivs[0*PARTICLES_PER_BLOCK + p] = s_dot*cos_theta - x2*theta_dot;
+            derivs[1*PARTICLES_PER_BLOCK + p] = s_dot*sin_theta + x1*theta_dot;
 
             // if collisions are turned on, write out the magnitude of the magnetic field
             if constexpr (coll){
@@ -566,10 +572,7 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
         T x2 = x_temp[2*PARTICLES_PER_BLOCK+p];
 
         T s = hypot(x1, x2);
-        T inv_s = 1 / s;
         T theta = atan2(x2, x1);
-        T cos_theta, sin_theta;
-        sincos(theta, &sin_theta, &cos_theta);
 
         T zeta = x_temp[3*PARTICLES_PER_BLOCK+p];
         T v_par = x_temp[4*PARTICLES_PER_BLOCK+p];
@@ -684,8 +687,10 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
             // map back to tracing coordinates (x1, x2, zeta, v_par)
             T s_dot = derivs[0*PARTICLES_PER_BLOCK + p];
             T theta_dot = derivs[1*PARTICLES_PER_BLOCK + p];
-            derivs[0*PARTICLES_PER_BLOCK + p] = s_dot*x1*inv_s - x2*theta_dot;
-            derivs[1*PARTICLES_PER_BLOCK + p] = s_dot*x2*inv_s + x1*theta_dot;
+            T sin_theta, cos_theta;
+            sincos(theta, &sin_theta, &cos_theta);
+            derivs[0*PARTICLES_PER_BLOCK + p] = s_dot*cos_theta - x2*theta_dot;
+            derivs[1*PARTICLES_PER_BLOCK + p] = s_dot*sin_theta + x1*theta_dot;
 
             // if collisions are turned on, write out the magnitude of the magnetic field
             if constexpr (coll){

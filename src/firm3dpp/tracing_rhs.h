@@ -1,21 +1,7 @@
 # pragma once
 #include <cmath>
 #include <type_traits>
-
 #include <cuda_runtime.h>
-
-template<typename T>
-__host__ __device__ __forceinline__ T hd_rhypot(T x, T y){
-#if defined(__CUDA_ARCH__)
-    if constexpr (std::is_same<T, float>::value) {
-        return rhypotf(x, y);
-    } else {
-        return rhypot(x, y);
-    }
-#else
-    return T(1) / std::hypot(x, y);
-#endif
-}
 
 template<typename T>
 __forceinline__ __host__ __device__ void gc_cartesian_vacuum_xdot(T B_x, T B_y, T B_z, T GradAbsB_x, T GradAbsB_y, T GradAbsB_z, T AbsB, T mu, T x, T y, T z, T v_par, 
@@ -186,9 +172,9 @@ __forceinline__ __host__ __device__ void fo_cartesian_xdot(T x1, T x2, T x3, T v
     x3_dot[0] = v3;
 
     // compute velocity derivs
-    T inv_r = hd_rhypot(x1, x2);
-    T cos_phi = x1*inv_r;
-    T sin_phi = x2*inv_r;
+    T cos_phi, sin_phi;
+    T phi = atan2(x2, x1);
+    sincos(phi, &sin_phi, &cos_phi);
     T B_x = cos_phi * B_r - sin_phi * B_phi;
     T B_y = sin_phi * B_r + cos_phi * B_phi;
 
