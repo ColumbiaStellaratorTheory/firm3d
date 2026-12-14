@@ -7,6 +7,7 @@ on:
     branches: [master]
   pull_request:
     types: [labeled, synchronize]
+  # perlmutter-fork-label.yml supplies the inputs from the label event.
   workflow_dispatch:
     inputs:
       pr_number:
@@ -111,6 +112,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
+      statuses: write
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
     steps:
@@ -140,6 +142,15 @@ jobs:
               exit 1
             }
           echo "sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Link the pending run to the verified commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.verify.outputs.sha }}
+        run: |
+          gh api --silent --method POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state=pending -f context='Perlmutter GPU CI (fork)' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
   reviewed-fork:
     name: 'Test PR #${{ inputs.pr_number }} at ${{ needs.verify-fork.outputs.sha }}'
@@ -189,3 +200,25 @@ jobs:
         run: cat "$RUNNER_TEMP/$RUN_DIR/pr_comment.md" >> "$GITHUB_STEP_SUMMARY"
 
       - *cleanup
+
+  # Report the job result without handing a write token to the fork build.
+  fork-result:
+    needs: [verify-fork, reviewed-fork]
+    if: always() && needs.verify-fork.result == 'success' && needs.verify-fork.outputs.sha != ''
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Report Perlmutter result on the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.verify-fork.outputs.sha }}
+          RESULT: ${{ needs.reviewed-fork.result }}
+        run: |
+          case "$RESULT" in
+            success|failure) state=$RESULT ;;
+            *) state=error ;;
+          esac
+          gh api --silent --method POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state="$state" -f context='Perlmutter GPU CI (fork)' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
