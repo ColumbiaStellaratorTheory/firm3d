@@ -230,10 +230,10 @@ template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out
     using T2 = typename std::conditional<std::is_same<T, double>::value, double2, float2>::type;
 
     const int g  = threadIdx.x % 8; // [0,1,...,7, 0,1,...,7] 8 threads per particle
-    const int jj = g / 2;          //  [0,0,1,1,2,2,3,3] 
+    const int jj = g / 2;          //  [0,0,1,1,2,2,3,3]
 
     // each thread gets k0 = 0 or 2 and is responsible for k0 and k0+1 so its data is 2 contiguous values
-    const int k0 = 2 * (g % 2);    //  [0,2,0,2,0,2,0,2]  
+    const int k0 = 2 * (g % 2);    //  [0,2,0,2,0,2,0,2]
 
     // 8 threads per particles, iterate over particles in the block
     for(int p=threadIdx.x / 8; p<PARTICLES_PER_BLOCK; p+= THREADS_PER_BLOCK/8){
@@ -251,7 +251,7 @@ template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out
 
         // if the particle is invalid, do nothing
         const bool p_valid = is_valid[p];
-        
+
         // iterate over the number of interpolants
         for(int zz=0; zz<n_actual; ++zz){
             T local_val = 0.0; //local accumulator
@@ -261,7 +261,7 @@ template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out
                 for(int ii=0; ii<4; ++ii) {
                     const T shape_i = shape_fun_vals[ii*PARTICLES_PER_BLOCK + p];
                     // now read the values for k0 and k0+1 simulataneously
-                    // they live at 
+                    // they live at
                     //  64*n*(i*n_x2_d * n_x3_d + j*n_x3_d + k) + 16*ii + 4*jj + k0  + 64*zz
                     //  64*n*(i*n_x2_d * n_x3_d + j*n_x3_d + k) + 16*ii + 4*jj + k0 + 1  + 64*zz
                     //  they are contiguous
@@ -307,9 +307,9 @@ __device__ void rhs_GC_CartesianVacuum(T* __restrict__ derivs, const T* __restri
     GradAbsB_phi *= sign;
     GradAbsB_z *= sign;
 
-    T inv_r = rhypot(x, y);
-    T cos_phi = x*inv_r;
-    T sin_phi = y*inv_r;
+    T phi = atan2(y, x);
+    T cos_phi, sin_phi;
+    sincos(phi, &sin_phi, &cos_phi);
     T B_x = cos_phi * B_r - sin_phi * B_phi;
     T B_y = sin_phi * B_r + cos_phi * B_phi;
     T GradAbsB_x = cos_phi * GradAbsB_r - sin_phi * GradAbsB_phi;
@@ -339,7 +339,8 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
     T x1 = x_temp[1*PARTICLES_PER_BLOCK];
     T x2 = x_temp[2*PARTICLES_PER_BLOCK];
 
-    T inv_s = rhypot(x1, x2);
+    T s = hypot(x1, x2);
+    T theta = atan2(x2, x1);
     T v_par = x_temp[4*PARTICLES_PER_BLOCK];
 
     T modB = block_interpolants[0*PARTICLES_PER_BLOCK];
@@ -383,8 +384,7 @@ __device__ void rhs_GC_Boozer(T* __restrict__ derivs, const T* __restrict__ x_te
     T x1 = x_temp[1*PARTICLES_PER_BLOCK];
     T x2 = x_temp[2*PARTICLES_PER_BLOCK];
 
-    T inv_s = rhypot(x1, x2);
-    T zeta = x_temp[3*PARTICLES_PER_BLOCK];
+    T theta = atan2(x2, x1);
     T v_par = x_temp[4*PARTICLES_PER_BLOCK];
 
     T modB = block_interpolants[0*PARTICLES_PER_BLOCK];
@@ -440,10 +440,9 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
         T x2 = x_temp[2*PARTICLES_PER_BLOCK + p];
 
         T s = hypot(x1, x2);
-        T inv_s = rhypot(x1, x2);
-        T cos_theta = x1 * inv_s;
-        T sin_theta = x2 * inv_s;
         T theta = atan2(x2, x1);
+        T cos_theta, sin_theta;
+        sincos(theta, &sin_theta, &cos_theta);
 
         T zeta = x_temp[3*PARTICLES_PER_BLOCK+p];
         T v_par = x_temp[4*PARTICLES_PER_BLOCK+p];
@@ -569,8 +568,9 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
         T s = hypot(x1, x2);
         T inv_s = 1 / s;
         T theta = atan2(x2, x1);
-        T cos_theta = x1 * inv_s;
-        T sin_theta = x2 * inv_s;
+        T cos_theta, sin_theta;
+        sincos(theta, &sin_theta, &cos_theta);
+
         T zeta = x_temp[3*PARTICLES_PER_BLOCK+p];
         T v_par = x_temp[4*PARTICLES_PER_BLOCK+p];
 
@@ -869,7 +869,7 @@ __device__ void map_to_grid(T* interp_pt, T* xyz, bool* symmetry_exploited){
 template<typename T, RHS id>
 __device__ void compute_shape_fns(T* x_temp, bool* symmetry_exploited, int* cell_index_start,
                                     T* shape_fun_vals, const bool* __restrict__ is_valid){
-    
+
     // one thread per particle maps the position to the interpolant grid.
     T* interp_pt = block_scratch<T, 3*PARTICLES_PER_BLOCK, 0>();
 
@@ -1345,7 +1345,7 @@ __global__ void  particle_trace_kernel(T* out, T* init_pos, const T* __restrict_
     constexpr int coll_slots = coll ? PARTICLES_PER_BLOCK : 1;
     __shared__ curandStatePhilox4_32_10_t rng_state[coll_slots];
     __shared__ T v_tot[coll_slots];
-    constexpr int ncols = 3 + n_state_elts + (coll ? 1 : 0); 
+    constexpr int ncols = 3 + n_state_elts + (coll ? 1 : 0);
 
 
     bool is_valid = idx < nparticles_d && threadIdx.x < PARTICLES_PER_BLOCK;
@@ -1418,7 +1418,7 @@ __global__ void  particle_trace_kernel(T* out, T* init_pos, const T* __restrict_
             dp5_one_step<T, id, coll>(deriv_id, x_temp, block_derivs, quadpts_arr, cell_index_start, shape_fun_vals, block_t, block_dt,
                                 symmetry_exploited, state, block_mu, deriv_id == 0 ? needs_stage0 : is_valid_arr, args...);
         }
-        
+
         if constexpr (coll){
             adjust_time<T, id, coll>(block_t, block_dt, block_tmax, state, block_derivs, x_temp, has_left, block_dtmax, is_valid_arr,
                                block_mu, &rng_state[threadIdx.x % PARTICLES_PER_BLOCK], v_tot);
@@ -1978,7 +1978,7 @@ py::array_t<T> test_gpu_interpolation(py::array_t<T> quad_pts, py::array_t<doubl
         n = 4;
     } else{
         throw std::invalid_argument("Invalid RHS type");
-    }   
+    }
 
     // allocate and copy to device memory
     double x1_range_ext[4];
@@ -2314,7 +2314,7 @@ template py::array_t<float> test_derivatives_saw_nok<float>(py::array_t<float> q
 template<RHS id, typename... Args>
 __global__ void test_gpu_timestep_kernel(double* out, double* init_pos, double* quadpts_arr, double* derivs, double* mu,
                                             double* tmax, double* t, double* dt, double* dtmax, int nparticles, Args... args){
-    
+
     constexpr int n_state_elts = map_rhs_to_n_state_elts<id>();
     int idx = threadIdx.x + blockIdx.x*PARTICLES_PER_BLOCK;
     double* loc_arr = init_pos + n_state_elts*idx;

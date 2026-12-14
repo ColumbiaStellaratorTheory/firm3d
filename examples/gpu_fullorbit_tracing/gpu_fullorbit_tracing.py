@@ -4,6 +4,7 @@ import numpy as np
 import firm3dpp
 import time
 import json
+
 try:
     from simsopt.field.tracing import (
         IterationStoppingCriterion as SimsoptIterationStoppingCriterion,
@@ -142,23 +143,23 @@ vpar_init = np.random.normal(size=(n_test_pts, 3))
 vpar_init /= np.linalg.norm(vpar_init, axis=1)[:, np.newaxis]
 vpar_init *= VELOCITY
 
-tmax=1e-5
-tol=1e-6
-    ### cpu tracing
-    # tys = []
-    # res_phi_hits = []
-    # tracing_start = time.perf_counter()
-    # for i in range(xyz.shape[0]):
-    #     print(f"Tracing particle {i+1}/{xyz.shape[0]} on CPU...")
-    #     res_ty, res_phi_hit = sopp.particle_fullorbit_tracing(
-    #                             bsh, xyz[i, :], vpar_init[i, :],
-    #                             MASS, CHARGE, tmax=tmax, tol=tol, stopping_criteria=[SimsoptLevelsetStoppingCriterion(sc_particle.dist)])
-    #     tys.append(res_ty)
-    # tracing_end = time.perf_counter()
-    # print(f"CPU tracing took {tracing_end - tracing_start:.6f} seconds")
-    # cpu_loss_times = np.array([ty[-1][0] for ty in tys])
+tmax = 1e-5
+tol = 1e-6
+### cpu tracing
+# tys = []
+# res_phi_hits = []
+# tracing_start = time.perf_counter()
+# for i in range(xyz.shape[0]):
+#     print(f"Tracing particle {i+1}/{xyz.shape[0]} on CPU...")
+#     res_ty, res_phi_hit = sopp.particle_fullorbit_tracing(
+#                             bsh, xyz[i, :], vpar_init[i, :],
+#                             MASS, CHARGE, tmax=tmax, tol=tol, stopping_criteria=[SimsoptLevelsetStoppingCriterion(sc_particle.dist)])
+#     tys.append(res_ty)
+# tracing_end = time.perf_counter()
+# print(f"CPU tracing took {tracing_end - tracing_start:.6f} seconds")
+# cpu_loss_times = np.array([ty[-1][0] for ty in tys])
 
-    ### gpu_tracing
+### gpu_tracing
 tracing_start = time.perf_counter()
 gpu_output = firm3dpp.fo_cartesian_gpu_tracing(
     quad_pts=quad_info,
@@ -183,7 +184,7 @@ print(f"Number of test points: {n_test_pts}, tmax: {tmax}, tol: {tol}")
 gpu_output = np.reshape(gpu_output, (n_test_pts, -1))
 gpu_loss_times = gpu_output[:, 0]
 loss_fraction_dbl = np.mean(gpu_loss_times)
-    # print(gpu_loss_times)
+# print(gpu_loss_times)
 
 # cpu_loss_frac = np.mean(cpu_loss_times < tmax)
 # gpu_loss_frac = np.mean(gpu_loss_times < tmax)
