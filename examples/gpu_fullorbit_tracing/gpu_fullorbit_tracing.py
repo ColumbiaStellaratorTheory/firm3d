@@ -1,15 +1,10 @@
 # import time
-import unittest
 import numpy as np
 import firm3dpp
 import time
 import json
 
 try:
-    from simsopt.field.tracing import (
-        IterationStoppingCriterion as SimsoptIterationStoppingCriterion,
-        LevelsetStoppingCriterion as SimsoptLevelsetStoppingCriterion,
-    )
     from simsopt.geo import SurfaceRZFourier
 
     from simsopt.field import (
@@ -18,30 +13,15 @@ try:
         SurfaceClassifier,
         coils_via_symmetries,
         load_coils_from_makegrid_file,
-        trace_particles,
     )
-    import simsoptpp as sopp
 
     HAS_SIMSOPT = True
 except Exception:
     HAS_SIMSOPT = False
     InterpolatedField = type(None)
 from firm3d.catapult.utils import (
-    boozer_interpolant,
-    boozer_saw_interpolant,
     cartesian_interpolant,
 )
-from firm3d.field.boozermagneticfield import (
-    BoozerRadialInterpolant,
-    InterpolatedBoozerField,
-    ShearAlfvenWavesSuperposition,
-)
-from firm3d.field.tracing import (
-    IterationStoppingCriterion,
-    trace_particles_boozer,
-    trace_particles_boozer_perturbed,
-)
-from firm3d.saw.ae3d import AE3DEigenvector
 from firm3d.util.constants import (
     ALPHA_PARTICLE_CHARGE as CHARGE,
 )
@@ -51,19 +31,6 @@ from firm3d.util.constants import (
 from firm3d.util.constants import (
     FUSION_ALPHA_PARTICLE_ENERGY as ENERGY,
 )
-from firm3d.catapult.field import (
-    CatapultBoozerField,
-    CatapultCartesianField,
-    CatapultPerturbedBoozerField,
-)
-from firm3d.catapult.tracing import (
-    save_trajectories_boozer_gpu,
-    trace_particles_boozer_gpu,
-    trace_particles_boozer_perturbed_gpu,
-    trace_particles_cartesian_gpu,
-)
-from firm3d.trajectory_helpers import compute_loss_fraction
-import firm3dpp
 
 HAS_CUDA = hasattr(firm3dpp, "test_gpu_interpolation")
 
@@ -145,19 +112,6 @@ vpar_init *= VELOCITY
 
 tmax = 1e-5
 tol = 1e-6
-### cpu tracing
-# tys = []
-# res_phi_hits = []
-# tracing_start = time.perf_counter()
-# for i in range(xyz.shape[0]):
-#     print(f"Tracing particle {i+1}/{xyz.shape[0]} on CPU...")
-#     res_ty, res_phi_hit = sopp.particle_fullorbit_tracing(
-#                             bsh, xyz[i, :], vpar_init[i, :],
-#                             MASS, CHARGE, tmax=tmax, tol=tol, stopping_criteria=[SimsoptLevelsetStoppingCriterion(sc_particle.dist)])
-#     tys.append(res_ty)
-# tracing_end = time.perf_counter()
-# print(f"CPU tracing took {tracing_end - tracing_start:.6f} seconds")
-# cpu_loss_times = np.array([ty[-1][0] for ty in tys])
 
 ### gpu_tracing
 tracing_start = time.perf_counter()
