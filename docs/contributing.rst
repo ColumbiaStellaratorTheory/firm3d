@@ -72,30 +72,14 @@ Development Workflow
 6. **Push and monitor CI**: Check GitHub Actions for automated tests
 7. **Submit a pull request**
 
-Perlmutter GPU CI
------------------
+Perlmutter GPU CI for forks
+---------------------------
 
-Apply the ``GPU CI`` label to a pull request to run the GPU suite and compare
-timings with the base branch.
+For a fork PR targeting ``master``, a maintainer with write access can apply
+``GPU CI`` once per reviewed commit. Verify the current head before labeling.
+Only approve code you trust to run under the shared NERSC account, including
+build scripts, dependencies, tests and examples.
 
-* **Branches in this repository** run again on subsequent pushes while the
-  label is present. Pushes to ``master`` also run the GPU suite.
-* **Forks targeting master** use the label once. A maintainer with write
-  access should review the changes and confirm the latest commit is still
-  the one they reviewed before applying the label. This authorizes the PR
-  head at the instant the label is applied. GitHub removes the label
-  automatically. Review and reapply it to test a new commit or retry.
-
-Only authorize code you trust to run under the NERSC runner's account.
-Review build scripts, dependencies, tests and examples as well as the
-implementation. The self-hosted runner and its environment are shared.
-
-For a fork, GitHub checks the labeler's permissions and verifies the PR is
-still open at the same commit before scheduling work on Perlmutter. If the
-head has changed, the request fails. Once verified, the checkout is pinned
-to that SHA. The test harness and comparison baseline come from ``master``.
-
-Follow **Perlmutter GPU CI (fork)** on the PR to see the run summary and
-timings. Fork runs skip Codecov and use a read-only GitHub token on
-Perlmutter. If the check never appears, look for the label request and
-verification steps under **Actions**.
+GitHub removes the label and checks that the PR is still at the labeled SHA.
+Follow **Perlmutter GPU CI (fork)** on the PR for results and the timing
+comparison with ``master``. Review and reapply the label after a new push.

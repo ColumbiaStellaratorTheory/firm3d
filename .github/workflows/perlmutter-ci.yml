@@ -1,7 +1,11 @@
 name: Perlmutter GPU CI
 
-# The self-hosted runner is on a NERSC login node. See .github/scripts/setup_ci_env.sh.
-# NERSC_ACCOUNT is the Slurm project account, stored as a repository secret.
+# Runs GPU tests on NERSC Perlmutter via a self-hosted Actions runner.
+# The runner must be running on a Perlmutter login node; see
+# install/perlmutter/setup_ci_env.sh for the one-time environment setup.
+#
+# Required: NERSC_ACCOUNT GitHub secret (SLURM project account, e.g. m4505)
+
 on:
   push:
     branches: [master]
@@ -19,10 +23,6 @@ on:
         type: string
         required: true
 
-# Dispatch runs share github.sha (master), so keep their results separate.
-env:
-  RUN_DIR: firm3d-${{ github.run_id }}-${{ github.run_attempt }}
-
 jobs:
   perlmutter-gpu:
     if: >
@@ -37,10 +37,9 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
-          persist-credentials: false
 
       - name: Identify the base of the tested PR merge
         if: github.event_name == 'pull_request'
@@ -54,65 +53,175 @@ jobs:
         id: slurm
         env:
           NERSC_ACCOUNT: ${{ secrets.NERSC_ACCOUNT }}
-        run: exec bash .github/scripts/submit_gpu_tests.sh "$RUNNER_TEMP/$RUN_DIR/pr" "$GITHUB_WORKSPACE"
+          FIRM3D_DIR: ${{ github.workspace }}
+          WORK_DIR: ${{ runner.temp }}/firm3d-${{ github.sha }}
+        run: &submit |
+          : "${NERSC_ACCOUNT:?Missing NERSC_ACCOUNT for GPU CI}"
+          mkdir -p "$WORK_DIR"
+          cp .github/scripts/run_gpu_tests.sh "$WORK_DIR/run_gpu_tests.sh"
+
+          # Do not export the account or Actions command files to the fork build.
+          JOB_ID=$(
+            account=$NERSC_ACCOUNT
+            unset NERSC_ACCOUNT "${!GITHUB_@}" "${!ACTIONS_@}"
+            set -o pipefail
+            sbatch --account="$account" \
+              --output="$WORK_DIR/slurm-%j.out" \
+              "$WORK_DIR/run_gpu_tests.sh" "$WORK_DIR" "$FIRM3D_DIR" \
+              | awk '{print $NF}')
+          echo "Submitted SLURM job $JOB_ID"
+          # Cancel the job if this step is cancelled or the runner dies.
+          trap 'scancel "$JOB_ID" 2>/dev/null || true' EXIT
+          trap 'exit 143' INT TERM
+
+          echo "Polling job $JOB_ID every 60 s..."
+          while true; do
+            # Touch a file so the login node doesn't consider this session idle.
+            touch "$WORK_DIR/.runner-keepalive"
+            STATE=$(squeue -j "$JOB_ID" -h -o '%T' 2>/dev/null || true)
+            echo "  $(date '+%H:%M:%S')  state: ${STATE:-DONE}"
+            case "$STATE" in
+              PENDING|CONFIGURING|RUNNING|COMPLETING) sleep 60 & wait $! ;;
+              FAILED|TIMEOUT|CANCELLED|OUT_OF_MEMORY)
+                cat "$WORK_DIR/slurm-$JOB_ID.out" || true
+                echo "::error::SLURM job ended in state: $STATE"
+                exit 1 ;;
+              *) break ;;
+            esac
+          done
+
+          cat "$WORK_DIR/slurm-$JOB_ID.out"
+
+          if [ ! -f "$WORK_DIR/test_exit_code.txt" ]; then
+            echo "::error::SLURM job did not produce test_exit_code.txt — job likely crashed before tests ran"
+            exit 1
+          fi
+          EXIT_CODE=$(tr -d '[:space:]' < "$WORK_DIR/test_exit_code.txt")
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "::error::GPU tests failed (exit $EXIT_CODE)"
+            exit 1
+          fi
+          echo "All GPU tests passed."
+
+          # Record whether coverage was produced for the next step.
+          [ -f "$WORK_DIR/coverage.xml" ] && echo "coverage=true" >> "$GITHUB_OUTPUT" || true
 
       - name: Upload coverage to Codecov
         if: steps.slurm.outputs.coverage == 'true'
         uses: codecov/codecov-action@v3
         with:
-          file: ${{ runner.temp }}/${{ env.RUN_DIR }}/pr/coverage.xml
+          file: ${{ runner.temp }}/firm3d-${{ github.sha }}/coverage.xml
           flags: unittests
           name: codecov-perlmutter
 
-      - name: Check out the timing baseline
+
+      ### build base branch for timing comparison
+      - name: Checkout target branch
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@v4
         with:
           ref: ${{ steps.baseline.outputs.sha }}
           path: base-checkout
-          persist-credentials: false
 
       - name: Submit SLURM job and wait (base)
         id: slurm_base
-        if: github.event_name == 'pull_request'
-        working-directory: base-checkout
+        if: github.event_name == 'pull_request' && steps.slurm.outcome == 'success'
         env:
           NERSC_ACCOUNT: ${{ secrets.NERSC_ACCOUNT }}
-        run: exec bash "$GITHUB_WORKSPACE/.github/scripts/submit_gpu_tests.sh" "$RUNNER_TEMP/$RUN_DIR/base" "$PWD"
+          WORK_DIR: ${{ runner.temp }}/firm3d-base-${{ github.sha }}
+        run: |
+            mkdir -p "$WORK_DIR"
+            cp base-checkout/.github/scripts/run_gpu_tests.sh "$WORK_DIR/run_gpu_tests.sh"
+
+            JOB_ID=$(sbatch \
+              --account="$NERSC_ACCOUNT" \
+              --output="$WORK_DIR/slurm-%j.out" \
+              "$WORK_DIR/run_gpu_tests.sh" "$WORK_DIR" "$GITHUB_WORKSPACE/base-checkout" \
+              | awk '{print $NF}')
+            echo "Submitted SLURM job $JOB_ID"
+            # Cancel the job if this step is cancelled or the runner dies.
+            trap 'scancel "$JOB_ID" 2>/dev/null || true' EXIT
+            trap 'exit 143' INT TERM
+
+            echo "Polling job $JOB_ID every 60 s..."
+            while true; do
+              # Touch a file so the login node doesn't consider this session idle.
+              touch "$WORK_DIR/.runner-keepalive"
+              STATE=$(squeue -j "$JOB_ID" -h -o '%T' 2>/dev/null || true)
+              echo "  $(date '+%H:%M:%S')  state: ${STATE:-DONE}"
+              case "$STATE" in
+                PENDING|CONFIGURING|RUNNING|COMPLETING) sleep 60 & wait $! ;;
+                FAILED|TIMEOUT|CANCELLED|OUT_OF_MEMORY)
+                  cat "$WORK_DIR/slurm-$JOB_ID.out" || true
+                  echo "::error::SLURM job ended in state: $STATE"
+                  exit 1 ;;
+                *) break ;;
+              esac
+            done
+
+            cat "$WORK_DIR/slurm-$JOB_ID.out"
+
+            if [ ! -f "$WORK_DIR/test_exit_code.txt" ]; then
+              echo "::error::SLURM job did not produce test_exit_code.txt — job likely crashed before tests ran"
+              exit 1
+            fi
+            EXIT_CODE=$(tr -d '[:space:]' < "$WORK_DIR/test_exit_code.txt")
+            if [ "$EXIT_CODE" != "0" ]; then
+              echo "::error::GPU tests failed (exit $EXIT_CODE)"
+              exit 1
+            fi
+            echo "All GPU tests passed."
+
+            # Record whether coverage was produced for the next step.
+            [ -f "$WORK_DIR/coverage.xml" ] && echo "coverage=true" >> "$GITHUB_OUTPUT" || true
 
       - name: Compare against base
         id: compare
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: &compare |
-          base="$RUNNER_TEMP/$RUN_DIR/base"
-          pr="$RUNNER_TEMP/$RUN_DIR/pr"
           module load cudatoolkit python cray-hdf5/1.14.3.7 cray-netcdf/4.9.2.1
           CONDA_BASE=$(conda info --base 2>/dev/null || echo "$HOME/.conda")
           source "$CONDA_BASE/etc/profile.d/conda.sh"
           conda activate firm3d-ci
           python .github/scripts/compare_gpu_timing.py \
-            "$base/gpu_boozer_vacuum_tracing_results.json" "$pr/gpu_boozer_vacuum_tracing_results.json" "GC Boozer Vacuum" \
-            "$base/gpu_boozer_finitebeta_tracing_results.json" "$pr/gpu_boozer_finitebeta_tracing_results.json" "GC Boozer Finite Beta" \
-            "$base/gpu_cartesian_tracing_results.json" "$pr/gpu_cartesian_tracing_results.json" "GC Cartesian Vacuum" \
-            "$base/gpu_boozer_saw_tracing_results.json" "$pr/gpu_boozer_saw_tracing_results.json" "GC Boozer Vacuum + SAW" \
-            "$base/gpu_saw_nok_tracing_results.json" "$pr/gpu_saw_nok_tracing_results.json" "GC Boozer NoK + SAW" \
-            "$base/gpu_boozer_collisional_tracing_results.json" "$pr/gpu_boozer_collisional_tracing_results.json" "Boozer Vacuum Collisions" \
-            "$base/gpu_cartesian_collisional_tracing_results.json" "$pr/gpu_cartesian_collisional_tracing_results.json" "GC Cartesian Collisions" \
+            "${{ runner.temp }}/firm3d-base-${{ github.sha }}/gpu_boozer_vacuum_tracing_results.json" \
+            "${{ runner.temp }}/firm3d-${{ github.sha }}/gpu_boozer_vacuum_tracing_results.json" \
+            "GC Boozer Vacuum" \
+            "${{ runner.temp }}/firm3d-base-${{ github.sha }}/gpu_boozer_finitebeta_tracing_results.json" \
+            "${{ runner.temp }}/firm3d-${{ github.sha }}/gpu_boozer_finitebeta_tracing_results.json" \
+            "GC Boozer Finite Beta" \
+            "${{ runner.temp }}/firm3d-base-${{ github.sha }}/gpu_cartesian_tracing_results.json" \
+            "${{ runner.temp }}/firm3d-${{ github.sha }}/gpu_cartesian_tracing_results.json" \
+            "GC Cartesian Vacuum" \
+            "${{ runner.temp }}/firm3d-base-${{ github.sha }}/gpu_boozer_saw_tracing_results.json" \
+            "${{ runner.temp }}/firm3d-${{ github.sha }}/gpu_boozer_saw_tracing_results.json" \
+            "GC Boozer Vacuum + SAW" \
+            "${{ runner.temp }}/firm3d-base-${{ github.sha }}/gpu_saw_nok_tracing_results.json" \
+            "${{ runner.temp }}/firm3d-${{ github.sha }}/gpu_saw_nok_tracing_results.json" \
+            "GC Boozer NoK + SAW" \
+            "${{ runner.temp }}/firm3d-base-${{ github.sha }}/gpu_boozer_collisional_tracing_results.json" \
+            "${{ runner.temp }}/firm3d-${{ github.sha }}/gpu_boozer_collisional_tracing_results.json" \
+            "Boozer Vacuum Collisions" \
+            "${{ runner.temp }}/firm3d-base-${{ github.sha }}/gpu_cartesian_collisional_tracing_results.json" \
+            "${{ runner.temp }}/firm3d-${{ github.sha }}/gpu_cartesian_collisional_tracing_results.json" \
+            "GC Cartesian Collisions" \
             --pr-status "${{ steps.slurm.outcome }}" \
             --base-status "${{ steps.slurm_base.outcome }}" \
-            -o "$RUNNER_TEMP/$RUN_DIR/pr_comment.md"
+            -o "${{ runner.temp }}/firm3d-${{ github.sha }}/pr_comment.md"
 
       - name: Comment PR with results
         if: ${{ !cancelled() && steps.compare.outcome == 'success' }}
         uses: thollander/actions-comment-pull-request@v3
         with:
-          file-path: ${{ runner.temp }}/${{ env.RUN_DIR }}/pr_comment.md
+          file-path: ${{ runner.temp }}/firm3d-${{ github.sha }}/pr_comment.md
           comment-tag: gpu-regression-results
 
       - &cleanup
         name: Clean up work directory
         if: always()
-        run: rm -rf "${RUNNER_TEMP:?}/${RUN_DIR:?}"
+        run: |
+            rm -rf "${{ runner.temp }}/firm3d-${{ github.sha }}"
+            rm -rf "${{ runner.temp }}/firm3d-base-${{ github.sha }}"
 
   # A label survives new pushes. Authorize exactly one reviewed fork commit
   # instead, and validate metadata on GitHub before allocating the NERSC runner.
@@ -189,14 +298,18 @@ jobs:
         working-directory: base-checkout
         env:
           NERSC_ACCOUNT: ${{ secrets.NERSC_ACCOUNT }}
-        run: exec bash .github/scripts/submit_gpu_tests.sh "$RUNNER_TEMP/$RUN_DIR/pr" "$GITHUB_WORKSPACE/pr-checkout"
+          FIRM3D_DIR: ${{ github.workspace }}/pr-checkout
+          WORK_DIR: ${{ runner.temp }}/firm3d-${{ github.sha }}
+        run: *submit
 
       - name: Test master
         id: slurm_base
         working-directory: base-checkout
         env:
           NERSC_ACCOUNT: ${{ secrets.NERSC_ACCOUNT }}
-        run: exec bash .github/scripts/submit_gpu_tests.sh "$RUNNER_TEMP/$RUN_DIR/base" "$PWD"
+          FIRM3D_DIR: ${{ github.workspace }}/base-checkout
+          WORK_DIR: ${{ runner.temp }}/firm3d-base-${{ github.sha }}
+        run: *submit
 
       - name: Compare against master
         id: compare
@@ -206,7 +319,7 @@ jobs:
 
       - name: Show timings in the run summary
         if: ${{ !cancelled() && steps.compare.outcome == 'success' }}
-        run: cat "$RUNNER_TEMP/$RUN_DIR/pr_comment.md" >> "$GITHUB_STEP_SUMMARY"
+        run: cat "$RUNNER_TEMP/firm3d-$GITHUB_SHA/pr_comment.md" >> "$GITHUB_STEP_SUMMARY"
 
       - *cleanup
 
