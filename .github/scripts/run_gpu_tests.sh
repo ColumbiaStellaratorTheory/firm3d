@@ -7,7 +7,7 @@
 #SBATCH -c 32
 #SBATCH --time=00:30:00
 
-# Usage: sbatch run_gpu_tests.sh <work_dir> <firm3d_dir>
+# Usage: sbatch run_gpu_tests.sh <work_dir> <firm3d_dir> [--isolate]
 #   work_dir    - directory for output files (slurm log, coverage, exit code)
 #   firm3d_dir  - path to the firm3d checkout ($GITHUB_WORKSPACE on the runner)
 #
@@ -19,6 +19,15 @@ set -euo pipefail
 WORK_DIR="${1:?Usage: $0 <work_dir> <firm3d_dir>}"
 FIRM3D_DIR="${2:?Usage: $0 <work_dir> <firm3d_dir>}"
 EXIT_CODE_FILE="$WORK_DIR/test_exit_code.txt"
+
+# Fork comparisons stage each checkout inside its own scratch directory.
+# Keep the runner command files, baseline and shared conda env read-only.
+if [[ ${3:-} == --isolate ]]; then
+    exec bwrap --die-with-parent --unshare-pid --ro-bind / / \
+        --dev-bind /dev /dev --proc /proc --tmpfs /tmp \
+        --bind "$WORK_DIR" "$WORK_DIR" --chdir "$WORK_DIR" \
+        /bin/bash "$WORK_DIR/run_gpu_tests.sh" "$WORK_DIR" "$FIRM3D_DIR" --venv
+fi
 
 echo "=== firm3d GPU CI on $(hostname) ==="
 echo "Work dir  : $WORK_DIR"
@@ -34,6 +43,10 @@ module load cudatoolkit python cray-hdf5/1.14.3.7 cray-netcdf/4.9.2.1
 CONDA_BASE=$(conda info --base 2>/dev/null || echo "$HOME/.conda")
 source "$CONDA_BASE/etc/profile.d/conda.sh"
 conda activate firm3d-ci
+if [[ ${3:-} == --venv ]]; then
+    python -m venv --system-site-packages "$WORK_DIR/venv"
+    source "$WORK_DIR/venv/bin/activate"
+fi
 
 # ── Build firm3d with CUDA ────────────────────────────────────────────────────
 cd "$FIRM3D_DIR"

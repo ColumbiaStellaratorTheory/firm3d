@@ -78,8 +78,14 @@ Perlmutter GPU CI for forks
 For a fork PR targeting ``master``, a maintainer with write access can apply
 ``GPU CI`` once per reviewed commit. Verify the current head before labeling.
 Only approve code you trust to run under the shared NERSC account, including
-build scripts, dependencies, tests and examples.
+build scripts, dependencies, tests and examples. Each build gets a writable
+scratch directory and a local Python environment. The shared filesystem
+remains readable, so maintainer review is essential.
 
 GitHub removes the label and checks that the PR is still at the labeled SHA.
-Follow **Perlmutter GPU CI (fork)** on the PR for results and the timing
-comparison with ``master``. Review and reapply the label after a new push.
+The workflow tests GitHub's merge of that commit with ``master`` and compares
+it with the same ``master`` parent. If the merge is unavailable or stale, the
+workflow stops before submitting a job. Check the PR and reapply the label
+to retry or after reviewing a new push.
+
+Follow **Perlmutter GPU CI (fork)** on the PR for results and timings.
