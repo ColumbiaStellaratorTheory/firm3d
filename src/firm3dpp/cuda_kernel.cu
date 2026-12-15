@@ -238,9 +238,9 @@ __device__ void rhs_GC_CartesianVacuum(T* __restrict__ derivs, const T* __restri
     GradAbsB_phi *= sign;
     GradAbsB_z *= sign;
 
-    T inv_r = rhypot(x, y);
-    T cos_phi = x*inv_r;
-    T sin_phi = y*inv_r;
+    T phi = atan2(y, x);
+    T cos_phi, sin_phi;
+    sincos(phi, &sin_phi, &cos_phi);
     T B_x = cos_phi * B_r - sin_phi * B_phi;
     T B_y = sin_phi * B_r + cos_phi * B_phi;
     T GradAbsB_x = cos_phi * GradAbsB_r - sin_phi * GradAbsB_phi;
@@ -277,7 +277,8 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
     T x1 = x_temp[1*PARTICLES_PER_BLOCK];
     T x2 = x_temp[2*PARTICLES_PER_BLOCK];
 
-    T inv_s = rhypot(x1, x2);
+    T s = hypot(x1, x2);
+    T theta = atan2(x2, x1);
     T v_par = x_temp[4*PARTICLES_PER_BLOCK];
 
     T modB = block_interpolants[0*PARTICLES_PER_BLOCK];
@@ -300,8 +301,10 @@ __device__ void rhs_GC_BoozerVacuum(T* __restrict__ derivs, const T* __restrict_
     T zetadot = v_par*modB_inv_G;
     T tdot = dmodBds*fak1 + iota*zetadot;
 
-    derivs[(nout*deriv_id + 0)*PARTICLES_PER_BLOCK] = sdot*x1*inv_s - x2*tdot;
-    derivs[(nout*deriv_id + 1)*PARTICLES_PER_BLOCK] = sdot*x2*inv_s + x1*tdot;
+    T sin_theta, cos_theta;
+    sincos(theta, &sin_theta, &cos_theta);
+    derivs[(nout*deriv_id + 0)*PARTICLES_PER_BLOCK] = sdot*cos_theta - x2*tdot;
+    derivs[(nout*deriv_id + 1)*PARTICLES_PER_BLOCK] = sdot*sin_theta + x1*tdot;
     derivs[(nout*deriv_id + 2)*PARTICLES_PER_BLOCK] = zetadot;
     derivs[(nout*deriv_id + 3)*PARTICLES_PER_BLOCK] = -(iota*dmodBdtheta + dmodBdzeta)*mu_val*modB_inv_G;
 
@@ -323,8 +326,7 @@ __device__ void rhs_GC_Boozer(T* __restrict__ derivs, const T* __restrict__ x_te
     T x1 = x_temp[1*PARTICLES_PER_BLOCK];
     T x2 = x_temp[2*PARTICLES_PER_BLOCK];
 
-    T inv_s = rhypot(x1, x2);
-    T zeta = x_temp[3*PARTICLES_PER_BLOCK];
+    T theta = atan2(x2, x1);
     T v_par = x_temp[4*PARTICLES_PER_BLOCK];
 
     T modB = block_interpolants[0*PARTICLES_PER_BLOCK];
@@ -372,8 +374,10 @@ __device__ void rhs_GC_Boozer(T* __restrict__ derivs, const T* __restrict__ x_te
     // v||dot = (C |B|,theta - F |B|,zeta) mu |B| / (iota D)
     T vpardot = (C * dmodBdtheta - F * dmodBdzeta) * mu_val * modB * inv_D_iota;
 
-    derivs[(nout*deriv_id + 0)*PARTICLES_PER_BLOCK] = sdot*x1*inv_s - x2*tdot;
-    derivs[(nout*deriv_id + 1)*PARTICLES_PER_BLOCK] = sdot*x2*inv_s + x1*tdot;
+    T sin_theta, cos_theta;
+    sincos(theta, &sin_theta, &cos_theta);
+    derivs[(nout*deriv_id + 0)*PARTICLES_PER_BLOCK] = sdot*cos_theta - x2*tdot;
+    derivs[(nout*deriv_id + 1)*PARTICLES_PER_BLOCK] = sdot*sin_theta + x1*tdot;
     derivs[(nout*deriv_id + 2)*PARTICLES_PER_BLOCK] = zetadot;
     derivs[(nout*deriv_id + 3)*PARTICLES_PER_BLOCK] = vpardot;
 
@@ -397,10 +401,9 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
         T x2 = x_temp[2*PARTICLES_PER_BLOCK + p];
 
         T s = hypot(x1, x2);
-        T inv_s = rhypot(x1, x2);
-        T cos_theta = x1 * inv_s;
-        T sin_theta = x2 * inv_s;
         T theta = atan2(x2, x1);
+        T cos_theta, sin_theta;
+        sincos(theta, &sin_theta, &cos_theta);
 
         T zeta = x_temp[3*PARTICLES_PER_BLOCK+p];
         T v_par = x_temp[4*PARTICLES_PER_BLOCK+p];
@@ -532,8 +535,9 @@ __device__ void rhs_GC_BoozerNoKSAW(T* __restrict__ derivs, const T* __restrict_
         T s = hypot(x1, x2);
         T inv_s = 1 / s;
         T theta = atan2(x2, x1);
-        T cos_theta = x1 * inv_s;
-        T sin_theta = x2 * inv_s;
+        T cos_theta, sin_theta;
+        sincos(theta, &sin_theta, &cos_theta);
+
         T zeta = x_temp[3*PARTICLES_PER_BLOCK+p];
         T v_par = x_temp[4*PARTICLES_PER_BLOCK+p];
 
