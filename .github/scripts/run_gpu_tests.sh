@@ -77,10 +77,11 @@ set -e
 
 python -m coverage xml -o "$WORK_DIR/coverage.xml" || true
 
-echo "$TEST_EXIT" > "$EXIT_CODE_FILE"
-echo "Finished: $(date)  (exit $TEST_EXIT)"
-if  [ "$TEST_EXIT" -ne 0 ]; then
-    exit $TEST_EXIT
+# A timeout during benchmarks must leave no success marker for the runner.
+echo "Unit tests finished: $(date)  (exit $TEST_EXIT)"
+if [ "$TEST_EXIT" -ne 0 ]; then
+    echo "$TEST_EXIT" > "$EXIT_CODE_FILE"
+    exit "$TEST_EXIT"
 fi
 
 # if the correctness tests were successful, run the regression tests
