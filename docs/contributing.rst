@@ -77,10 +77,11 @@ Perlmutter GPU CI for forks
 
 For a fork PR targeting ``master``, a maintainer with write access can apply
 ``GPU CI`` once per reviewed commit. Verify the current head before labeling.
-Only approve code you trust to run under the shared NERSC account, including
-build scripts, dependencies, tests and examples. Each build gets a writable
-scratch directory and a local Python environment. The shared filesystem
-remains readable, so maintainer review is essential.
+Treat approval as granting **full access to the shared NERSC account**.
+Review build scripts, dependencies, submodules, tests and examples. CI
+fetches submodules before running each build offline with its own scratch
+directory and Python environment. Shared files remain readable. New Python
+dependencies must already be installed in the ``firm3d-ci`` environment.
 
 GitHub removes the label and checks that the PR is still at the labeled SHA.
 The workflow tests GitHub's merge of that commit with ``master`` and compares

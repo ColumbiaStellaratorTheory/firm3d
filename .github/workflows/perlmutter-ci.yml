@@ -314,6 +314,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: base-checkout
+          # Fetch dependencies before the Slurm builds lose network access.
+          submodules: true
           persist-credentials: false
 
       - name: Checkout the verified test merge
@@ -321,6 +323,7 @@ jobs:
         with:
           ref: ${{ needs.verify-fork.outputs.merge_sha }}
           path: pr-checkout
+          submodules: true
           persist-credentials: false
 
       - name: Stage independent builds outside the runner workspace
