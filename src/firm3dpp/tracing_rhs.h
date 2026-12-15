@@ -1,10 +1,18 @@
 # pragma once
 #include <cmath>
 #include <type_traits>
-#include <cuda_runtime.h>
+
+// load cuda if nvcc is compiling
+#ifdef __CUDACC__
+    #include <cuda_runtime.h>
+  #define FIRM3D_HD __host__ __device__
+#else
+  #define FIRM3D_HD
+#endif
+
 
 template<typename T>
-__forceinline__ __host__ __device__ void gc_cartesian_vacuum_xdot(T B_x, T B_y, T B_z, T GradAbsB_x, T GradAbsB_y, T GradAbsB_z, T AbsB, T mu, T x, T y, T z, T v_par, 
+FIRM3D_HD void gc_cartesian_vacuum_xdot(T B_x, T B_y, T B_z, T GradAbsB_x, T GradAbsB_y, T GradAbsB_z, T AbsB, T mu, T x, T y, T z, T v_par, 
     T* __restrict__ x_dot, T* __restrict__ y_dot, T* __restrict__ z_dot, T* __restrict__ v_par_dot, T charge, T mass){
 
     T half_v_perp2 = mu*AbsB;
@@ -23,7 +31,7 @@ __forceinline__ __host__ __device__ void gc_cartesian_vacuum_xdot(T B_x, T B_y, 
 
 
 template<typename T>
-__forceinline__ __host__ __device__ void gc_boozer_vacuum_xdot(T modB, T dmodBds, T dmodBdtheta, T dmodBdzeta, T G, T iota, T mu, T v_par,
+FIRM3D_HD void gc_boozer_vacuum_xdot(T modB, T dmodBds, T dmodBdtheta, T dmodBdzeta, T G, T iota, T mu, T v_par,
                                                 T* __restrict__ s_dot, T* __restrict__ theta_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
                                                 T mass, T inv_psi0_charge){
 
@@ -42,7 +50,7 @@ __forceinline__ __host__ __device__ void gc_boozer_vacuum_xdot(T modB, T dmodBds
 
 
 template<typename T>
-__forceinline__ __host__ __device__ void gc_boozer_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota, T K, T dKdtheta, T dKdzeta, T mu, T v_par,
+FIRM3D_HD void gc_boozer_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota, T K, T dKdtheta, T dKdzeta, T mu, T v_par,
                                             T* __restrict__ s_dot, T* __restrict__ theta_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
                                             T mass, T charge, T inv_psi0, T inv_psi0_charge){
 
@@ -80,7 +88,7 @@ __forceinline__ __host__ __device__ void gc_boozer_xdot(T modB, T dmodBdpsi, T d
 
 
 template<typename T>
-__forceinline__ __device__ __host__ void gc_boozer_vacuum_saw_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
+FIRM3D_HD void gc_boozer_vacuum_saw_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
     T mu, T v_par, T saw_dphidpsi, T saw_dphidtheta, T saw_dphidzeta, T saw_alphadot_G, T saw_dalphadpsi_G, T saw_dalphadtheta_G,
     T* __restrict__ s_dot, T* __restrict__ theta_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
     T mass, T charge, T inv_psi0, T inv_psi0_charge){
@@ -104,7 +112,7 @@ __forceinline__ __device__ __host__ void gc_boozer_vacuum_saw_xdot(T modB, T dmo
 }
 
 template<typename T>
-__forceinline__ __host__ __device__ void gc_boozer_nok_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
+FIRM3D_HD void gc_boozer_nok_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
     T mu, T v_par, T* __restrict__ s_dot, T* __restrict theta_dot, T* __restrict zeta_dot, T* __restrict vpar_dot,
     T mass, T charge, T psi0){
 
@@ -122,7 +130,7 @@ __forceinline__ __host__ __device__ void gc_boozer_nok_xdot(T modB, T dmodBdpsi,
 }
 
 template<typename T>
-__forceinline__ __host__ __device__ void gc_boozer_nok_saw_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
+FIRM3D_HD void gc_boozer_nok_saw_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
     T mu, T v_par, T saw_dphidpsi, T saw_dphidtheta, T saw_dphidzeta, T saw_alpha, T saw_alphadot, T saw_dalphadpsi, T saw_dalphadtheta, T saw_dalphadzeta,
     T* __restrict__ s_dot, T* __restrict__ theta_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
     T mass, T charge, T inv_psi0, T inv_psi0_charge){
@@ -161,7 +169,7 @@ __forceinline__ __host__ __device__ void gc_boozer_nok_saw_xdot(T modB, T dmodBd
 
 
 template<typename T>
-__forceinline__ __host__ __device__ void fo_cartesian_xdot(T x1, T x2, T x3, T v1, T v2, T v3, T B_r, T B_phi, T B_z,
+FIRM3D_HD void fo_cartesian_xdot(T x1, T x2, T x3, T v1, T v2, T v3, T B_r, T B_phi, T B_z,
     T* __restrict__ x1_dot, T* __restrict__ x2_dot, T* __restrict__ x3_dot,
     T* __restrict__ v1_dot, T* __restrict__ v2_dot, T* __restrict__ v3_dot,
     T mass, T charge){
