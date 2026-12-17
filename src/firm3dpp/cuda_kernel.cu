@@ -251,36 +251,60 @@ template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out
 
         // if the particle is invalid, do nothing
         const bool p_valid = is_valid[p];
-
         // iterate over the number of interpolants
-        for(int zz=0; zz<n_actual; ++zz){
-            T local_val = 0.0; //local accumulator
+        for(int zz=0; zz<n_actual; zz+=4){            
+            T acc[4] = {T(0), T(0), T(0), T(0)};
+            bool upper = threadIdx.x % 8 > 3;
             if(p_valid){ // only perform useful interpolation
                 // this thread is responsible for 8 elements of the 64 element inner product
                 // for fixed jj above, kk = k0 and k0+1, and ii 0 through 3
                 for(int ii=0; ii<4; ++ii) {
                     const T shape_i = shape_fun_vals[ii*PARTICLES_PER_BLOCK + p];
+                    const int offset = base_offset + 16*ii + 64*zz;
                     // now read the values for k0 and k0+1 simulataneously
                     // they live at
                     //  64*n*(i*n_x2_d * n_x3_d + j*n_x3_d + k) + 16*ii + 4*jj + k0  + 64*zz
                     //  64*n*(i*n_x2_d * n_x3_d + j*n_x3_d + k) + 16*ii + 4*jj + k0 + 1  + 64*zz
                     //  they are contiguous
-                    const T2 c = *reinterpret_cast<const T2*>(data + base_offset + 16*ii + 64*zz);
-                    local_val += shape_i * (shape_jk1 * c.x + shape_jk2 * c.y);
+                    #pragma unroll
+                    for(int t=0; t<4; ++t){
+                        if(zz + t < n_actual){ // same for all threads
+                            const T2 c0 = *reinterpret_cast<const T2*>(data + offset + 64*t);                            
+                            acc[t] += shape_i * (shape_jk1 * c0.x + shape_jk2 * c0.y);
+                        }
+                    }
                 }
             }
+            // 8 threads working together on a particle each has 4 zz values
+            // first appropriately swap with thread 4 away
+            T keep = (upper? acc[2] : acc[0]);
+            T send = (upper? acc[0] : acc[2]);
+            T value0 = keep + __shfl_xor_sync(FULL_MASK, send, 4, 8);
+            // on low threads (0,1,2,3) we have accumulated acc[0], on high threads acc[2]
+            // later reduction of these values only have to happen within the 4 relevant adj. threads
 
-            // warp reduction down to 4 elements (one per particle)
-            for (int offset = 4; offset > 0; offset /= 2) {
-                local_val += __shfl_down_sync(FULL_MASK, local_val, offset);
-            }
-            // one thread per particle writes the result, used by calc_derivs
-            if(threadIdx.x % 8 == 0 && p_valid){
-                out[PARTICLES_PER_BLOCK*zz + p] = local_val;
+            // repeat with acc[1] and acc[3]
+            keep = (upper? acc[3] : acc[1]);
+            send = (upper? acc[1] : acc[3]);
+            T value1 = keep + __shfl_xor_sync(FULL_MASK, send, 4, 8);
+
+            // each set of 4 threads has 2 values, put them in adjacent pairs of threads
+            upper = threadIdx.x % 4 > 1;
+            keep = upper ? value1 : value0;
+            send = upper ? value0 : value1;
+            T value = keep + __shfl_xor_sync(FULL_MASK, send, 2, 8);
+
+            // final sum with adjacent thread
+            value += __shfl_xor_sync(FULL_MASK, value, 1, 8);
+            
+            int local_z = g / 2;
+            if (g % 2 == 0 && p_valid && zz + local_z < n_actual) {
+                out[PARTICLES_PER_BLOCK*(zz + local_z) + p] = value;
             }
         }
     }
 }
+
 
 
 // calc_derivs implementation for guiding center cartesian vacuum tracing
