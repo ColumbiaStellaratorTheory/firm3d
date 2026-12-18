@@ -5,8 +5,6 @@ FIRM3D (Fast Ion Reduced Models in 3D) is a software suite for modeling of energ
 📖 **Documentation**: [Read the Docs](https://firm3d.readthedocs.io/) | 📚 **Examples**: See the `examples/` directory
 
 - [Installation](#installation)
-  - [macOS](#macos)
-  - [Perlmutter](#perlmutter)
 - [Magnetic field classes](#magnetic-field-classes)
   - [BoozerAnalytic](#boozeranalytic)
   - [BoozerRadialInterpolant](#boozerradialinterpolant)
@@ -24,13 +22,21 @@ FIRM3D (Fast Ion Reduced Models in 3D) is a software suite for modeling of energ
 
 ## Installation
 
-### macOS
+On Linux or macOS, start with Python 3.11, Git, and a C++17 compiler.
+Install the current development version directly from GitHub with pip.
 
-All dependencies can be installed inside a conda environment using the provided install bash script located at `install/macOS/install_firm3d_osx.sh`.
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install "git+https://github.com/ColumbiaStellaratorTheory/firm3d.git"
+python -c "import firm3dpp; print(firm3dpp.__version__)"
+```
 
-### Perlmutter (NERSC)
-
-All dependencies can be installed inside a conda environment using the provided install bash script located at `install/perlmutter/install_firm3d_perlmutter.sh`.
+From a local checkout, use `python -m pip install .` instead of the GitHub
+URL. Pip installs the dependencies and compiles the native extension.
+See the [installation guide](https://firm3d.readthedocs.io/en/latest/installation.html) for a numerical check,
+compiler prerequisites, editable installs, MPI, GSL, CUDA, and Perlmutter.
 
 ## Equilibrium magnetic field classes
 

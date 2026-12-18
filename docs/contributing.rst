@@ -6,11 +6,13 @@ We welcome contributions to FIRM3D! This document provides guidelines for contri
 Quick Start
 -----------
 
-1. **Set up development environment**:
+1. **Set up a development environment**. Follow the compiler and MPI
+   prerequisites in :doc:`installation`. Install GSL for the symplectic tests.
+   From the repository root, run
 
    .. code-block:: bash
 
-      pip install -e ".[dev]"
+      python -m pip install -e ".[dev,docs]" pre-commit
       pre-commit install
 
 2. **Run tests and checks**:
@@ -21,6 +23,32 @@ Quick Start
       ruff format .
       python -m unittest discover tests/
       cd docs && make html
+
+Building Python packages
+------------------------
+
+To test the distribution locally, start with a clean checkout and run
+
+.. code-block:: bash
+
+   git submodule update --init
+   python -m pip install build twine
+   python -m build
+   python -m twine check --strict dist/*
+   test_env=$(mktemp -d)
+   python -m venv "$test_env"
+   "$test_env/bin/python" -m pip install dist/*.whl
+   "$test_env/bin/python" -I tests/test_installation.py
+
+The build creates a source archive, then builds a wheel from that archive.
+Building from the archive checks that it contains the C++ sources, headers,
+and build files needed outside a Git checkout.
+
+The **Python packages** workflow checks a Python 3.11 wheel on Linux x86-64
+and macOS arm64 for packaging changes. A manual run builds the full Python
+matrix in ``pyproject.toml`` and saves the tested CPU wheels and source
+archive as artifacts. It does not publish them. Before a release, set
+``project.version`` in ``pyproject.toml`` to the intended release version.
 
 Code Style
 ----------

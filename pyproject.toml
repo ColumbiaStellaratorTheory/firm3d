@@ -1,25 +1,42 @@
 [build-system]
-requires = ["setuptools","cmake","wheel","ninja","pybind11<=2.13.6","numpy","plotly","nlohmann_json"]
+requires = [
+    "setuptools>=77.0.3",
+    "cmake>=3.18",
+    "ninja",
+    "pybind11>=2.12,<=2.13.6",
+    "numpy>=2",
+    "nlohmann_json",
+    "boost-headers==1.85.0.post1",
+]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "firm3d"
-version = "0.0.0"
+version = "1.0.1.dev0"
+description = "Fast ion reduced models in 3D magnetic fields"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "thirdparty/*/LICENSE"]
+maintainers = [{name = "Columbia Stellarator Theory", email = "ejp2170@columbia.edu"}]
 requires-python = ">=3.9"
 dependencies = [
+    "numpy>=1.23.5",
     "scipy>=1.12",
-    "Deprecated>=1.2.10",
-    "ruamel.yaml",
     "plotly",
-    "jupyter",
     "pyevtk",
     "matplotlib",
     "booz-xform>=0.0.9",
     "ndsplines"
 ]
 
+[project.urls]
+Documentation = "https://firm3d.readthedocs.io/"
+Repository = "https://github.com/ColumbiaStellaratorTheory/firm3d"
+Issues = "https://github.com/ColumbiaStellaratorTheory/firm3d/issues"
+
 [project.optional-dependencies]
+mpi = ["mpi4py>=3.0.3"]
+notebooks = ["jupyter"]
 dev = [
     "coverage",
     "mpi4py>=3.0.3",
@@ -31,10 +48,23 @@ docs = [
     "sphinx>=4.0.0",
     "sphinx-rtd-theme>=1.0.0",
     "myst-parser>=0.18.0",
-    "numpy",
-    "matplotlib",
-    "scipy"
 ]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["firm3d", "firm3d.*"]
+
+[tool.cibuildwheel]
+build = "cp3{10,11,12,13,14}-{manylinux_x86_64,macosx_arm64}"
+test-command = [
+    "python -m pip check",
+    "python -I {project}/tests/test_installation.py",
+]
+
+[tool.cibuildwheel.environment]
+# Avoid linking the wheel against optional libraries on the build host.
+CMAKE_ARGS = "-DUSE_CUDA=OFF -DCMAKE_DISABLE_FIND_PACKAGE_MPI=ON -DCMAKE_DISABLE_FIND_PACKAGE_GSL=ON -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=ON"
+CMAKE_BUILD_PARALLEL_LEVEL = "2"
 
 [tool.ruff]
 line-length = 88

@@ -1,0 +1,7 @@
+include CMakeLists.txt config.h.in
+include tests/test_installation.py
+recursive-include src/firm3dpp *.cpp *.cu *.h
+graft thirdparty/xtensor/include
+graft thirdparty/xtensor-python/include
+graft thirdparty/xsimd/include
+graft thirdparty/xtl/include
