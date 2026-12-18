@@ -7,7 +7,7 @@
 #SBATCH -c 32
 #SBATCH --time=00:30:00
 
-# Usage: sbatch run_gpu_tests.sh <work_dir> <firm3d_dir>
+# Usage: sbatch run_gpu_tests.sh <work_dir> <firm3d_dir> [--isolate]
 #   work_dir    - directory for output files (slurm log, coverage, exit code)
 #   firm3d_dir  - path to the firm3d checkout ($GITHUB_WORKSPACE on the runner)
 #
@@ -20,20 +20,36 @@ WORK_DIR="${1:?Usage: $0 <work_dir> <firm3d_dir>}"
 FIRM3D_DIR="${2:?Usage: $0 <work_dir> <firm3d_dir>}"
 EXIT_CODE_FILE="$WORK_DIR/test_exit_code.txt"
 
+# Site module and conda startup require the scheduler socket. Finish trusted
+# setup before entering the offline build, without inspecting the PR checkout.
+if [[ ${3:-} != --venv ]]; then
+    module load cudatoolkit python cray-hdf5/1.14.3.7 cray-netcdf/4.9.2.1
+    CONDA_BASE=$(conda info --base 2>/dev/null || echo "$HOME/.conda")
+    source "$CONDA_BASE/etc/profile.d/conda.sh"
+    conda activate firm3d-ci
+fi
+
+# Fork comparisons stage each checkout inside its own scratch directory.
+# Keep runner files read-only and block network and scheduler socket access.
+# These protections still require trusted code on the shared account.
+if [[ ${3:-} == --isolate ]]; then
+    exec bwrap --die-with-parent --unshare-pid --unshare-net \
+        --ro-bind / / --tmpfs /run \
+        --dev-bind /dev /dev --proc /proc --tmpfs /tmp \
+        --bind "$WORK_DIR" "$WORK_DIR" --chdir "$WORK_DIR" \
+        /bin/bash "$WORK_DIR/run_gpu_tests.sh" "$WORK_DIR" "$FIRM3D_DIR" --venv
+elif [[ ${3:-} == --venv ]]; then
+    # Dependencies are provisioned in firm3d-ci before the offline build.
+    export PIP_NO_INDEX=1 PIP_NO_CACHE_DIR=1
+    python -m venv --system-site-packages "$WORK_DIR/venv"
+    source "$WORK_DIR/venv/bin/activate"
+fi
+
 echo "=== firm3d GPU CI on $(hostname) ==="
 echo "Work dir  : $WORK_DIR"
 echo "Firm3d dir: $FIRM3D_DIR"
 echo "Commit    : $(git -C $FIRM3D_DIR rev-parse HEAD)"
 echo "Started  : $(date)"
-
-# ── Modules ───────────────────────────────────────────────────────────────────
-module load cudatoolkit python cray-hdf5/1.14.3.7 cray-netcdf/4.9.2.1
-
-# ── Conda environment ──────────────────────────────────────────────────────────
-# Conda isn't available in non-interactive shells without sourcing its init.
-CONDA_BASE=$(conda info --base 2>/dev/null || echo "$HOME/.conda")
-source "$CONDA_BASE/etc/profile.d/conda.sh"
-conda activate firm3d-ci
 
 # ── Build firm3d with CUDA ────────────────────────────────────────────────────
 cd "$FIRM3D_DIR"
@@ -61,10 +77,11 @@ set -e
 
 python -m coverage xml -o "$WORK_DIR/coverage.xml" || true
 
-echo "$TEST_EXIT" > "$EXIT_CODE_FILE"
-echo "Finished: $(date)  (exit $TEST_EXIT)"
-if  [ "$TEST_EXIT" -ne 0 ]; then
-    exit $TEST_EXIT
+# A timeout during benchmarks must leave no success marker for the runner.
+echo "Unit tests finished: $(date)  (exit $TEST_EXIT)"
+if [ "$TEST_EXIT" -ne 0 ]; then
+    echo "$TEST_EXIT" > "$EXIT_CODE_FILE"
+    exit "$TEST_EXIT"
 fi
 
 # if the correctness tests were successful, run the regression tests
