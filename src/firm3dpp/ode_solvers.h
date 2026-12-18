@@ -406,7 +406,10 @@ public:
             rhs(y_tmp_, k6_, t_start + c6_ * h);
             
             // Stage 7 (5th order solution)
-            vector<double> y_new = this->current_state_;
+            // y_new is member scratch (copy-assigned, so no allocation after
+            // the first step); every entry is overwritten below
+            vector<double>& y_new = y_new_;
+            y_new = this->current_state_;
             for (size_t i = 0; i < y_new.size(); ++i) {
                 y_new[i] = this->current_state_[i] + h * (a71_ * k1_[i] + a72_ * k2_[i] + 
                                                           a73_ * k3_[i] + a74_ * k4_[i] + 
@@ -540,7 +543,10 @@ public:
         double theta1 = 1.0 - theta;
         
         // Compute dense output coefficients
-        vector<double> rcont1 = y_out, rcont2 = y_out, rcont3 = y_out, rcont4 = y_out, rcont5 = y_out;
+        // member scratch, sized like y_out; every entry is written below
+        vector<double> &rcont1 = rcont1_, &rcont2 = rcont2_, &rcont3 = rcont3_,
+            &rcont4 = rcont4_, &rcont5 = rcont5_;
+        rcont1 = y_out; rcont2 = y_out; rcont3 = y_out; rcont4 = y_out; rcont5 = y_out;
         
         for (size_t i = 0; i < y_out.size(); ++i) {
             rcont1[i] = y_old_[i];
@@ -593,6 +599,8 @@ private:
     // Work arrays for Runge-Kutta stages
     vector<double> k1_, k2_, k3_, k4_, k5_, k6_, k7_;
     vector<double> y_tmp_, y_err_;
+    vector<double> y_new_;  // do_step's candidate state (scratch)
+    vector<double> rcont1_, rcont2_, rcont3_, rcont4_, rcont5_;  // calc_state scratch
     vector<double> k1_stored_;  // For FSAL property
     
     // Dense output storage
