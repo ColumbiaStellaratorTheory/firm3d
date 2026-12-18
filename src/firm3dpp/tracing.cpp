@@ -279,7 +279,6 @@ class GuidingCenterNoKBoozerPerturbedRHS : public BaseRHS {
             double dGdpsi = field->dGds_ref()(0)/psi0;
             double dIdpsi = field->dIds_ref()(0)/psi0;
             double iota = field->iota_ref()(0);
-            double diotadpsi = field->diotads_ref()(0)/psi0;
             auto& modB_derivs = field->modB_derivs_ref();
             double dmodBdpsi = modB_derivs(0)/psi0;
             double dmodBdtheta = modB_derivs(1);
