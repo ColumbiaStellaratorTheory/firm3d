@@ -882,7 +882,7 @@ class TestCartesianCollisionValidation(unittest.TestCase):
         from firm3d.catapult.field import CatapultCartesianField
 
         return CatapultCartesianField(
-            _StubField(), _StubClassifier(), flux_label=flux_label
+            _StubField(), _StubClassifier(), flux_label=flux_label, gc=True,
         )
 
     def _trace(self, **overrides):

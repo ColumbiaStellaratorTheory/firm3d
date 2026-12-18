@@ -33,7 +33,7 @@ def _check_per_particle(shape, **arrays):
     for name, value in arrays.items():
         if value.shape != shape:
             raise ValueError(
-                f"{name} must have one entry per particle, shape ({nparticles},), "
+                f"{name} must have one entry per particle, shape {shape}, "
                 f"got {value.shape}"
             )
         if not np.all(np.isfinite(value)):
