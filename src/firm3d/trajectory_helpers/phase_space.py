@@ -669,6 +669,8 @@ class MapEquilibrium:
             len(self.pitch),
             self.randomize,
         )
+        if statistic == "mean":
+            statistic = np.nanmean  # ignore particles with no digit accuracy
 
         def trapped_passing_function(s, pitch):
             # pitch not weighted by modB
@@ -712,8 +714,6 @@ class MapEquilibrium:
                 self.helicity_Mp,
                 self.helicity_Np,
             )
-            # mask = ~np.isnan(peta)
-            # peta = peta[mask]
 
             if np.any(1 - (pitch * max_modB) < 0):
                 return 1, peta
@@ -725,7 +725,7 @@ class MapEquilibrium:
                 pitches,
                 petas,
                 trapped,
-                statistic="mean",
+                statistic=np.nanmean,
                 bins=[70, 70],
             )
             pitch_c = 0.5 * (pitch_edges[:-1] + pitch_edges[1:])
@@ -1882,6 +1882,8 @@ class MapPhaseSpace:
             len(self.pitch),
             self.randomize,
         )
+        if statistic == "mean":
+            statistic = np.nanmean  # ignore particles with no digit accuracy
 
         DA_values = self.DAs_at_loss if DA_at_loss else self.DA_at_tfinal
 
