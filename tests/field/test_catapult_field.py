@@ -12,6 +12,7 @@ from firm3d.catapult.tracing import (
 from firm3d.catapult.utils import boozer_interpolant, boozer_saw_interpolant
 from firm3d.field.boozermagneticfield import (
     BoozerRadialInterpolant,
+    InterpolatedBoozerField,
     ShearAlfvenWavesSuperposition,
 )
 from firm3d.field.tracing import trace_particles_boozer
@@ -59,6 +60,41 @@ class TestCatapultBoozerField(unittest.TestCase):
         self.assertEqual(cfield.field_type, "vac")
         self.assertEqual(cfield.nfp, self.field.nfp)
         self.assertEqual(cfield.psi0, self.field.psi0)
+
+    def test_matches_interpolated_boozer_field(self):
+        """
+        A table built directly from the BoozerRadialInterpolant matches one
+        built from an InterpolatedBoozerField of the same resolution, whose
+        interpolation nodes are the table points. The two differ only on the
+        boundary of the grid, where the InterpolatedBoozerField evaluates the
+        field 1e-13 inside the domain.
+        """
+        for field in (self.field, BoozerRadialInterpolant(filename_mhd, 3)):
+            with self.subTest(field_type=field.field_type):
+                ibf = InterpolatedBoozerField(
+                    field,
+                    3,
+                    ns_interp=RESOLUTION[0],
+                    ntheta_interp=RESOLUTION[1],
+                    nzeta_interp=RESOLUTION[2],
+                )
+                direct = CatapultBoozerField(field, *RESOLUTION).quad_info
+                interpolated = CatapultBoozerField(ibf, *RESOLUTION).quad_info
+                difference = np.abs(direct - interpolated).max(axis=(0, 2))
+                scale = np.abs(interpolated).max(axis=(0, 2))
+                self.assertTrue(np.all(difference <= 1e-9 * scale))
+
+    def test_consecutive_tables(self):
+        """
+        A second table built from the same field equals one built from a new
+        field, so nothing cached for the first table is reused.
+        """
+        CatapultBoozerField(self.field, *RESOLUTION)
+        second = CatapultBoozerField(self.field, 3, 4, 5)
+        fresh = BoozerRadialInterpolant(filename_vac, 3, enforce_vacuum=True)
+        np.testing.assert_array_equal(
+            second.quad_info, CatapultBoozerField(fresh, 3, 4, 5).quad_info
+        )
 
     def test_single_precision(self):
         double = CatapultBoozerField(self.field, *RESOLUTION)

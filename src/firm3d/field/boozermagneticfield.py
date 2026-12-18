@@ -1999,6 +1999,8 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         no_shear=False,
         field_type=None,
     ):
+        # Set by _get_points_cache to (points, unique s, theta, zeta values).
+        self._points_cache = None
         self.comm = comm
 
         if self.comm is not None:
@@ -2733,45 +2735,31 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             self._compute_impl(Z[:, 0], self.zmnc_splines, "even")
 
     def _psip_impl(self, psip):
-        points = self.get_points_ref()
-        s = points[:, 0]
-        us, inv = np.unique(s, return_inverse=True)
+        us, inv = self._get_points_cache()[0]
         psip[:] = self.psip_spline(us)[inv][:, None]
 
     def _G_impl(self, G):
-        points = self.get_points_ref()
-        s = points[:, 0]
-        us, inv = np.unique(s, return_inverse=True)
+        us, inv = self._get_points_cache()[0]
         G[:] = self.G_spline(us)[inv][:, None]
 
     def _I_impl(self, I):
-        points = self.get_points_ref()
-        s = points[:, 0]
-        us, inv = np.unique(s, return_inverse=True)
+        us, inv = self._get_points_cache()[0]
         I[:] = self.I_spline(us)[inv][:, None]
 
     def _iota_impl(self, iota):
-        points = self.get_points_ref()
-        s = points[:, 0]
-        us, inv = np.unique(s, return_inverse=True)
+        us, inv = self._get_points_cache()[0]
         iota[:] = self.iota_spline(us)[inv][:, None]
 
     def _dGds_impl(self, dGds):
-        points = self.get_points_ref()
-        s = points[:, 0]
-        us, inv = np.unique(s, return_inverse=True)
+        us, inv = self._get_points_cache()[0]
         dGds[:] = self.dGds_spline(us)[inv][:, None]
 
     def _dIds_impl(self, dIds):
-        points = self.get_points_ref()
-        s = points[:, 0]
-        us, inv = np.unique(s, return_inverse=True)
+        us, inv = self._get_points_cache()[0]
         dIds[:] = self.dIds_spline(us)[inv][:, None]
 
     def _diotads_impl(self, diotads):
-        points = self.get_points_ref()
-        s = points[:, 0]
-        us, inv = np.unique(s, return_inverse=True)
+        us, inv = self._get_points_cache()[0]
         diotads[:] = self.diotads_spline(us)[inv][:, None]
 
     def _modB_impl(self, modB):
@@ -2861,10 +2849,9 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             first_mn, last_mn = 0, len(self.xm_b)
 
         points = self.get_points_ref()
-        s = points[:, 0]
         thetas = points[:, 1]
         zetas = points[:, 2]
-        us, inv = np.unique(s, return_inverse=True)
+        us, inv = self._get_points_cache()[0]
 
         # Evaluate the radial coefficients for every mode this rank owns. The
         # splines are vector valued over the mode index, so this is a single
@@ -2954,8 +2941,11 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         self, cmn, inv, thetas, zetas, parity, first_mn, last_mn
     ):
         r"""
-        Sum the Fourier series by partial summation over a tensor-product
-        lattice of the distinct :math:`(s, \theta, \zeta)` values, using
+        Sum a Fourier series at the current points by partial summation.
+
+        The series is summed on the lattice formed by the unique
+        :math:`s`, :math:`\theta` and :math:`\zeta` values of the points,
+        using
 
         .. math::
             \sum_{mn} c_{mn}\cos(m\theta - n\zeta)
@@ -2963,14 +2953,27 @@ class BoozerRadialInterpolant(BoozerMagneticField):
                              + \sin(m\theta) B_m(\zeta)\right],
 
         with :math:`A_m(\zeta) = \sum_n c_{mn}\cos(n\zeta)` and
-        :math:`B_m(\zeta) = \sum_n c_{mn}\sin(n\zeta)`. This replaces the
-        ``npoints * nmodes`` mode loop with four matrix products, which for the
-        grids used to build an :class:`InterpolatedBoozerField` is one to two
-        orders of magnitude cheaper.
+        :math:`B_m(\zeta) = \sum_n c_{mn}\sin(n\zeta)`, so that each sum is
+        a matrix product. When the points lie on such a lattice, as the points
+        of a GPU table do, this is much cheaper than summing every mode at
+        every point.
 
-        Returns ``None`` when the point set is not separable enough to pay off
-        (e.g. scattered points), leaving the caller to fall back to
-        :meth:`_sum_harmonics_pointwise`.
+        Args:
+            cmn (array, shape (n_s, last_mn - first_mn)): Fourier coefficients
+                at the unique :math:`s` values of the points.
+            inv (array, shape (npoints,)): Index of each point's :math:`s`
+                value in the unique :math:`s` values.
+            thetas, zetas (array, shape (npoints,)): Angles of the points. The
+                unique angles are taken from :meth:`_get_points_cache`.
+            parity (str): ``"even"`` for a cosine series, ``"odd"`` for a sine
+                series.
+            first_mn, last_mn (int): The modes ``[first_mn, last_mn)`` that
+                ``cmn`` holds.
+
+        Returns:
+            array, shape (npoints,): The sum at each point, or ``None`` if the
+            points are too far from a lattice for partial summation to be
+            cheaper. The caller then uses :meth:`_sum_harmonics_pointwise`.
         """
         npoints = len(inv)
         nmodes = last_mn - first_mn
@@ -2982,8 +2985,7 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             return None
         m_idx, n_idx, ms, ns_ = rect
 
-        uth, tinv = np.unique(thetas, return_inverse=True)
-        uze, zinv = np.unique(zetas, return_inverse=True)
+        _, (uth, tinv), (uze, zinv) = self._get_points_cache()
         nus, nth, nze = cmn.shape[0], len(uth), len(uze)
         M, N = len(ms), len(ns_)
 
@@ -3015,6 +3017,29 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             #                       - cos(m theta) sin(n zeta)
             lattice_vals = sin_mt @ a_ - cos_mt @ b_
         return np.ascontiguousarray(lattice_vals[inv, tinv, zinv])
+
+    def _get_points_cache(self):
+        """
+        Return the unique s, theta and zeta values of the current points.
+
+        The result is cached, and is computed again only when the points change.
+
+        Returns:
+            tuple: Three pairs ``(unique, inverse)``, one each for s, theta and
+            zeta, as returned by ``np.unique(points[:, i], return_inverse=True)``.
+            ``unique`` holds the distinct values of the coordinate, and
+            ``unique[inverse]`` is the coordinate of every point.
+        """
+        points = self.get_points_ref()
+        if self._points_cache is not None:
+            cached_points, unique_values = self._points_cache
+            if np.array_equal(cached_points, points):
+                return unique_values
+        unique_values = tuple(
+            np.unique(points[:, i], return_inverse=True) for i in range(3)
+        )
+        self._points_cache = (points.copy(), unique_values)
+        return unique_values
 
     def _mode_rectangle(self, first_mn, last_mn):
         """
