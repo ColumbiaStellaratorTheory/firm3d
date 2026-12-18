@@ -15,8 +15,15 @@ name = "firm3d"
 version = "1.0.1.dev0"
 description = "Fast ion reduced models in 3D magnetic fields"
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE", "thirdparty/*/LICENSE"]
+# FIRM3D is LGPLv3. The distribution also includes MIT code and BSD headers.
+license = "LGPL-3.0-only AND MIT AND BSD-3-Clause"
+license-files = [
+    "COPYING",
+    "COPYING.LESSER",
+    "notices/firm3d-MIT.txt",
+    "notices/simsopt-MIT.txt",
+    "thirdparty/*/LICENSE",
+]
 maintainers = [{name = "Columbia Stellarator Theory", email = "ejp2170@columbia.edu"}]
 requires-python = ">=3.9"
 dependencies = [

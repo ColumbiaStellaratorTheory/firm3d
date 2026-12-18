@@ -3,6 +3,9 @@ Contributing to FIRM3D
 
 We welcome contributions to FIRM3D! This document provides guidelines for contributing to the project.
 
+FIRM3D uses the GNU Lesser General Public License version 3 (LGPL-3.0-only).
+Please preserve copyright and license notices when incorporating third-party code.
+
 Quick Start
 -----------
 
