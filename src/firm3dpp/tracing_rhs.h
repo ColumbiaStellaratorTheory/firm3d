@@ -88,7 +88,7 @@ FIRM3D_HD void gc_boozer_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, 
 
 
 template<typename T>
-FIRM3D_HD void gc_boozer_vacuum_saw_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T dGdpsi, T I, T dIdpsi, T iota,
+FIRM3D_HD void gc_boozer_vacuum_saw_xdot(T modB, T dmodBdpsi, T dmodBdtheta, T dmodBdzeta, T G, T iota,
     T mu, T v_par, T saw_dphidpsi, T saw_dphidtheta, T saw_dphidzeta, T saw_alphadot_G, T saw_dalphadpsi_G, T saw_dalphadtheta_G,
     T* __restrict__ s_dot, T* __restrict__ theta_dot, T* __restrict__ zeta_dot, T* __restrict__ v_par_dot,
     T mass, T charge, T inv_psi0, T inv_psi0_charge){

@@ -213,7 +213,7 @@ class CatapultCartesianField:
         has_flux_label: Whether the flux label column is present.
     """
 
-    def __init__(self, field, surface_classifier, precision="double", flux_label=None):
+    def __init__(self, field, surface_classifier, gc, precision="double", flux_label=None):
         self.dtype = _dtype_from_precision(precision)
         if flux_label is not None and self.dtype != np.float64:
             raise ValueError(
@@ -223,8 +223,10 @@ class CatapultCartesianField:
         self.field = field
         self.surface_classifier = surface_classifier
         self.has_flux_label = flux_label is not None
+        self.tracing_model = "gc" if gc else "fo"
         self.rrange, self.phirange, self.zrange, self.quad_info = cartesian_interpolant(
-            field, surface_classifier, flux_label=flux_label, dtype=self.dtype
+            field, surface_classifier, flux_label=flux_label, dtype=self.dtype, 
+            tracing_model=self.tracing_model
         )
 
     @property

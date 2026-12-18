@@ -165,9 +165,6 @@ class GuidingCenterVacuumBoozerPerturbedRHS : public BaseRHS {
             auto psi0 = field->psi0;
             double modB = field->modB_ref()(0);
             double G = field->G_ref()(0);
-            double dGdpsi = field->dGds_ref()(0)/psi0;
-            double I = field->I_ref()(0)/psi0;
-            double dIdpsi = field->dIds_ref()(0)/psi0;
             double iota = field->iota_ref()(0);
             auto& modB_derivs = field->modB_derivs_ref();
             double dmodBdpsi = modB_derivs(0)/psi0;
@@ -181,7 +178,7 @@ class GuidingCenterVacuumBoozerPerturbedRHS : public BaseRHS {
             double dalphadpsi = perturbed_field->dalphadpsi_ref()(0);
             double dalphadtheta = perturbed_field->dalphadtheta_ref()(0);
 
-            gc_boozer_vacuum_saw_xdot<double>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota,
+            gc_boozer_vacuum_saw_xdot<double>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, iota,
                 mu, v_par, dPhidpsi, dPhidtheta, dPhidzeta, alphadot*G, dalphadpsi*G, dalphadtheta*G, 
                 &stzvtdot[0], &stzvtdot[1], &stzvtdot[2], &stzvtdot[3],
                 m, q, 1.0/psi0, 1.0/(psi0*q)

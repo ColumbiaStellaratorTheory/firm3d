@@ -24,14 +24,14 @@ from firm3d.util.constants import (
 )
 
 
-def _check_per_particle(nparticles, **arrays):
+def _check_per_particle(shape, **arrays):
     """
-    Refuse a per-particle array of the wrong length, which the kernel would
+    Refuse a per-particle array of the wrong shape, which the kernel would
     read past its end, or holding a NaN or infinity, which breaks its grid
     indexing and ends in an illegal memory access instead of an exception.
     """
     for name, value in arrays.items():
-        if value.shape != (nparticles,):
+        if value.shape != shape:
             raise ValueError(
                 f"{name} must have one entry per particle, shape ({nparticles},), "
                 f"got {value.shape}"
@@ -72,7 +72,7 @@ def _launch_boozer(
     dt = np.ascontiguousarray(dt, dtype=dtype)
     mu = np.ascontiguousarray(mu, dtype=dtype)
     _check_per_particle(
-        nparticles, parallel_speeds=parallel_speeds, tmax=tmax, dt=dt, mu=mu
+        (nparticles,), parallel_speeds=parallel_speeds, tmax=tmax, dt=dt, mu=mu
     )
     # a sentinel mu leaves the kernel to derive it from vtotal and the
     # parallel speed, where |vpar| > vtotal would make it negative
@@ -118,7 +118,7 @@ def _launch_boozer(
 
 
 def _launch_cartesian(
-    cfield, xyz_inits, tracing_speeds, tmax, dt, mu, mass, charge, vtotal, tol, gc=True
+    cfield, xyz_inits, tracing_speeds, tmax, dt, mu, mass, charge, vtotal, tol
 ):
     """
     One CATAPULT launch in a CatapultCartesianField. Returns the
@@ -145,17 +145,21 @@ def _launch_cartesian(
     tmax = np.ascontiguousarray(tmax, dtype=np.float64)
     dt = np.ascontiguousarray(dt, dtype=dtype)
     mu = np.ascontiguousarray(mu, dtype=dtype)
-    if gc:
-        _check_per_particle(
-            nparticles, parallel_speeds=tracing_speeds, tmax=tmax, dt=dt, mu=mu
-        )
+
+    _check_per_particle(
+        (nparticles,), tmax=tmax, dt=dt, mu=mu,
+    )
+    gc = cfield.tracing_model == "gc"
+    speed_shape = (nparticles,) if gc else (nparticles, 3)
+    _check_per_particle(speed_shape, tracing_speeds=tracing_speeds)
+
     # a sentinel mu leaves the kernel to derive it from vtotal and the
     # parallel speed, where |vpar| > vtotal would make it negative
     if np.any(mu < 0) and gc:
         _validate_parallel_speeds(tracing_speeds, vtotal)
 
     out = None
-    if gc:  # trace guiding center trajectories
+    if cfield.tracing_model == "gc":  # trace guiding center trajectories
         out = firm3dpp.gc_cartesian_gpu_tracing(
             quad_pts=cfield.quad_info,
             rrange=cfield.rrange,
@@ -172,7 +176,7 @@ def _launch_cartesian(
             mu_in=mu,
             nparticles=nparticles,
         )
-    else:  # gc = False, trace with full orbit
+    else:  # tracing_model = "fo", trace with full orbit
         out = firm3dpp.fo_cartesian_gpu_tracing(
             quad_pts=cfield.quad_info,
             rrange=cfield.rrange,
@@ -379,7 +383,6 @@ def save_trajectories_cartesian_gpu(
     tol,
     dt=None,
     mu=None,
-    gc=True,
 ):
     """
     Trace particles in Cartesian coordinates using CATAPULT, saving the
@@ -420,7 +423,6 @@ def save_trajectories_cartesian_gpu(
             charge,
             vtotal,
             tol,
-            gc,
         )
 
     return _save_trajectories(
@@ -675,7 +677,6 @@ def trace_particles_cartesian_gpu(
     tol=1e-9,
     dt_save=1e-6,
     forget_exact_path=False,
-    gc=True,
 ):
     """
     Trace particles in Cartesian coordinates using CATAPULT. The arguments
@@ -731,12 +732,12 @@ def trace_particles_cartesian_gpu(
             charge,
             kwargs["vtotal"],
             tol,
-            gc,
         )[:, None, :]
     else:
         bodies = save_trajectories_cartesian_gpu(
             field, xyz_inits, parallel_speeds, _one_tmax(tmax), dt_save, **kwargs
         )
+    gc = field.tracing_model == "gc"
     return _cpu_format(xyz_inits, parallel_speeds, bodies, tmax, gc=gc)
 
 
@@ -798,7 +799,7 @@ def _launch_boozer_collision(
     parallel_speeds = np.ascontiguousarray(parallel_speeds, dtype=np.float64)
     tmax = np.ascontiguousarray(tmax, dtype=np.float64)
     dt = np.ascontiguousarray(dt, dtype=np.float64)
-    _check_per_particle(nparticles, parallel_speeds=parallel_speeds, tmax=tmax, dt=dt)
+    _check_per_particle((nparticles,), parallel_speeds=parallel_speeds, tmax=tmax, dt=dt)
     _validate_parallel_speeds(parallel_speeds, vtotal)
     out = firm3dpp.boozer_collision_gpu_tracing(
         quad_pts=cfield.quad_info,
@@ -851,7 +852,7 @@ def _launch_cartesian_collision(
     parallel_speeds = np.ascontiguousarray(parallel_speeds, dtype=np.float64)
     tmax = np.ascontiguousarray(tmax, dtype=np.float64)
     dt = np.ascontiguousarray(dt, dtype=np.float64)
-    _check_per_particle(nparticles, parallel_speeds=parallel_speeds, tmax=tmax, dt=dt)
+    _check_per_particle((nparticles,), parallel_speeds=parallel_speeds, tmax=tmax, dt=dt)
     _validate_parallel_speeds(parallel_speeds, vtotal)
     out = firm3dpp.cartesian_collision_gpu_tracing(
         quad_pts=cfield.quad_info,

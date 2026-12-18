@@ -1422,7 +1422,7 @@ class TestGPUTracingGCCartesian(unittest.TestCase):
 
         def run(precision, tol):
             cfield = CatapultCartesianField(
-                self.bsh, self.sc_particle, precision=precision
+                self.bsh, self.sc_particle, precision=precision, gc=True,
             )
             res_tys, _ = trace_particles_cartesian_gpu(
                 cfield,

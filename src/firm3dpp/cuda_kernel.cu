@@ -560,7 +560,7 @@ __device__ void rhs_GC_BoozerVacuumSAW(T* __restrict__ derivs, const T* __restri
 
         if(tid == 0 && is_valid[p]){
 
-            gc_boozer_vacuum_saw_xdot<T>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, dGdpsi, I, dIdpsi, iota,
+            gc_boozer_vacuum_saw_xdot<T>(modB, dmodBdpsi, dmodBdtheta, dmodBdzeta, G, iota,
                 mu_val, v_par, dphidpsi, dphidtheta, dphidzeta, alphadot_G, dalphadpsi_G, dalphadtheta_G,
                 &derivs[0*PARTICLES_PER_BLOCK + p], &derivs[1*PARTICLES_PER_BLOCK + p], &derivs[2*PARTICLES_PER_BLOCK + p], &derivs[3*PARTICLES_PER_BLOCK + p],
                 mass_d, charge_d, inv_psi0_d, inv_psi0_charge_d);
