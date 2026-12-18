@@ -5,8 +5,6 @@ FIRM3D (Fast Ion Reduced Models in 3D) is a software suite for modeling of energ
 📖 **Documentation**: [Read the Docs](https://firm3d.readthedocs.io/) | 📚 **Examples**: See the `examples/` directory
 
 - [Installation](#installation)
-  - [macOS](#macos)
-  - [Perlmutter](#perlmutter)
 - [Magnetic field classes](#magnetic-field-classes)
   - [BoozerAnalytic](#boozeranalytic)
   - [BoozerRadialInterpolant](#boozerradialinterpolant)
@@ -21,16 +19,25 @@ FIRM3D (Fast Ion Reduced Models in 3D) is a software suite for modeling of energ
   - [Trajectory saving](#trajectory-saving)
   - [Magnetic axis handling](#magnetic-axis-handling)
   - [Solvers and solver options](#solvers-and-solver-options)
+- [License](#license)
 
 ## Installation
 
-### macOS
+On Linux or macOS, start with Python 3.11, Git, and a C++17 compiler.
+Install the current development version directly from GitHub with pip.
 
-All dependencies can be installed inside a conda environment using the provided install bash script located at `install/macOS/install_firm3d_osx.sh`.
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install "git+https://github.com/ColumbiaStellaratorTheory/firm3d.git"
+python -c "import firm3dpp; print(firm3dpp.__version__)"
+```
 
-### Perlmutter (NERSC)
-
-All dependencies can be installed inside a conda environment using the provided install bash script located at `install/perlmutter/install_firm3d_perlmutter.sh`.
+From a local checkout, use `python -m pip install .` instead of the GitHub
+URL. Pip installs the dependencies and compiles the native extension.
+See the [installation guide](https://firm3d.readthedocs.io/en/latest/installation.html) for a numerical check,
+compiler prerequisites, editable installs, MPI, GSL, CUDA, and Perlmutter.
 
 ## Equilibrium magnetic field classes
 
@@ -254,3 +261,14 @@ The coordinate singularity at the magnetic axis can be handled in several ways u
 By default the Runge-Kutta Dormand-Prince 5(4) method implemented in [Boost](https://www.boost.org/doc/libs/1_54_0/boost/numeric/odeint/stepper/runge_kutta_dopri5.hpp) is used to integrate the ODEs. Adaptive time stepping is performed to satisfy the user-prescribed relative and absolute error tolerance parameters, `reltol` and `abstol`.
 
 If `ODE_solver="symplectic"` is passed to `trace_particles_boozer`, a symplectic solver is used with step size `dt`. The semi-implicit Euler scheme described in [Albert, C. G., et al. (2020). Symplectic integration with non-canonical quadrature for guiding-center orbits in magnetic confinement devices. Journal of computational physics, 403, 109065](https://doi.org/10.1016/j.jcp.2019.109065) is implemented. A root solve is performed to map from non-canonical to canonical variables, with tolerance given by `roottol`. If `predictor_step=True`, the initial guess for the next step is improved using first derivative information. A third option, `ODE_solver="dormand_prince"`, uses an alternative adaptive Dormand-Prince implementation with a configurable minimum timestep, `DP_hmin`.
+
+## License
+
+FIRM3D is distributed under the GNU Lesser General Public License version 3
+(`LGPL-3.0-only`). The license consists of the GNU GPLv3 terms in
+[COPYING](COPYING) and the additional permissions in [COPYING.LESSER](COPYING.LESSER).
+
+The distribution retains the MIT notices for [SIMSOPT](notices/simsopt-MIT.txt)
+and [FIRM3D code previously distributed under MIT](notices/firm3d-MIT.txt).
+The bundled xsimd, xtensor, xtensor-python, and xtl headers retain their
+BSD 3-Clause licenses in their respective `thirdparty/` directories.
