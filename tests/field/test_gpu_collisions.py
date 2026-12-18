@@ -506,9 +506,9 @@ class TestGPUCollisionsCartesian(unittest.TestCase):
             "tol": 1e-8,
         }
 
-        plain = CatapultCartesianField(bsh, sc_particle)
+        plain = CatapultCartesianField(bsh, sc_particle, gc=True)
         labelled = CatapultCartesianField(
-            bsh, sc_particle, flux_label=distance_flux_label(sc_particle)
+            bsh, sc_particle, flux_label=distance_flux_label(sc_particle), gc=True,
         )
         res_tys, _ = trace_particles_cartesian_gpu(
             plain, xyz.copy(), vpar, forget_exact_path=True, **kw
@@ -577,7 +577,7 @@ class TestGPUCollisionsCartesian(unittest.TestCase):
         # The density cut at s = 0.5 sits at boundary distance d = 0.15,
         # between the deep band (collides) and the shallow band (must not).
         label = distance_flux_label(sc_particle, scale=0.3)
-        cfield = CatapultCartesianField(bsh, sc_particle, flux_label=label)
+        cfield = CatapultCartesianField(bsh, sc_particle, flux_label=label, gc=True)
         n_deep, n_shallow = 64, 64
         deep = sample_rphiz_inside(n_deep, rrange, zrange, sc_particle, lo=0.2)
         shallow = sample_rphiz_inside(
@@ -658,9 +658,9 @@ class TestGPUCollisionsCartesian(unittest.TestCase):
         label = build_equilibrium_label()
 
         cbooz = CatapultBoozerField(bfield, RES, RES, RES)
-        ccart = CatapultCartesianField(bsh, sc_particle, flux_label=label)
+        ccart = CatapultCartesianField(bsh, sc_particle, flux_label=label, gc=True)
         cwrong = CatapultCartesianField(
-            bsh, sc_particle, flux_label=lambda pts: np.zeros(len(pts))
+            bsh, sc_particle, flux_label=lambda pts: np.zeros(len(pts)), gc=True
         )
 
         # 50/50 DT with electrons, reactor profile shapes, density boosted

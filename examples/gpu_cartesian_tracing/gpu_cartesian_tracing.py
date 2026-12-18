@@ -80,7 +80,7 @@ vpar_inits = initialize_velocity_uniform(v0, nparticles)
 
 # tabulate the field and the boundary distance for the GPU once
 start_setup = time.perf_counter()
-field_dbl = CatapultCartesianField(bsh, sc_particle, precision="double")
+field_dbl = CatapultCartesianField(bsh, sc_particle, precision="double", gc=True)
 setup_time_dbl = time.perf_counter() - start_setup
 
 start_dbl = time.perf_counter()
@@ -98,7 +98,7 @@ res_tys_dbl, res_hits_dbl = trace_particles_cartesian_gpu(
 dbl_time = time.perf_counter() - start_dbl
 
 
-field_flt = CatapultCartesianField(bsh, sc_particle, precision="single")
+field_flt = CatapultCartesianField(bsh, sc_particle, precision="single", gc=True)
 start_flt = time.perf_counter()
 res_tys_flt, res_hits_flt = trace_particles_cartesian_gpu(
     field_flt,
