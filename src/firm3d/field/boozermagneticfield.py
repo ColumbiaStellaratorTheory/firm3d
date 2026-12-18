@@ -1980,6 +1980,15 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             ``'vac'``, ``'nok'``, or ``''``.  By default, this is determined
             from the options ``enforce_vacuum``
             and ``no_K``.
+        zero_axis_harmonics: If True, set the axis values of all poloidally
+            varying :math:`|B|` harmonics to zero, including sine harmonics
+            for asymmetric equilibria. Radial :math:`|B|` derivatives then
+            come from the value splines on the entire radial interval.
+            This changes the interpolated field near the axis and removes
+            its poloidal-angle dependence at :math:`s=0`, but does not impose
+            the full :math:`s^{m/2}` scaling or regularize the geometry or
+            :math:`K`. It does not enable tracing through the exact axis.
+            Defaults to False to preserve the existing interpolant.
     """
 
     def __init__(
@@ -1998,6 +2007,7 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         verbose=0,
         no_shear=False,
         field_type=None,
+        zero_axis_harmonics=False,
     ):
         self.comm = comm
 
@@ -2070,6 +2080,7 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             raise ValueError("Incorrect equil type passed to BoozerRadialInterpolant.")
 
         self.no_shear = no_shear
+        self.zero_axis_harmonics = zero_axis_harmonics
         self.order = order
         self.helicity_M = helicity_M
         self.helicity_N = helicity_N
@@ -2184,6 +2195,9 @@ class BoozerRadialInterpolant(BoozerMagneticField):
 
         if not self.no_K:
             self.compute_K()
+
+        if self.zero_axis_harmonics:
+            self._zero_axis_field_harmonics()
 
         BoozerMagneticField.__init__(
             self, self.psi0, self.field_type, self.nfp, self.asym == 0
@@ -2389,6 +2403,17 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             self.dzmncds_splines = make_interp_spline(
                 s_full[1:-1], dzmncds.T, k=self.order, axis=0
             )
+
+    def _zero_axis_field_harmonics(self):
+        # Apply after compute_K so the correction changes only |B| and its
+        # derivatives, matching the scope of the field-level comparison.
+        for name in ["bmnc"] + (["bmns"] if self.asym else []):
+            values = getattr(self, name + "_splines")(self.s_half_ext)
+            values[0, self.xm_b > 0] = 0.0
+            spline = make_interp_spline(self.s_half_ext, values, k=self.order, axis=0)
+            setattr(self, name + "_splines", spline)
+            # Derive gradients everywhere, avoiding an arbitrary radial switch.
+            setattr(self, "d" + name + "ds_splines", spline.derivative())
 
     def compute_K(self):
         ntheta = 2 * (2 * self.mpol + 1)
