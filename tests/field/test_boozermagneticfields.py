@@ -1415,6 +1415,62 @@ class TestingBoozerRadialInterpolantSums(unittest.TestCase):
                     modB, self._modB_directly(bri, points), rtol=1e-12, atol=1e-11
                 )
 
+    def test_points_cache(self):
+        """
+        The points cache is reused while the points stay the same, is
+        recomputed when they change, and gives the same values as evaluating
+        without it.
+        """
+        bri = BoozerRadialInterpolant(filename_vac, 3, no_K=True, comm=comm)
+        grid = np.meshgrid(
+            np.linspace(0.1, 0.9, 4),
+            np.linspace(0, np.pi, 5),
+            np.linspace(0, np.pi, 6),
+            indexing="ij",
+        )
+        points = np.column_stack([g.ravel() for g in grid])
+
+        bri.set_points(points)
+        first = bri._get_points_cache()
+        self.assertIs(bri._get_points_cache(), first)
+
+        # New values with the same shape must not reuse the cache.
+        bri.set_points(points + 0.01)
+        second = bri._get_points_cache()
+        self.assertIsNot(second, first)
+        for i, (unique, inverse) in enumerate(second):
+            np.testing.assert_array_equal(unique[inverse], points[:, i] + 0.01)
+
+        modB, G = np.array(bri.modB()), np.array(bri.G())
+        bri._points_cache = None
+        np.testing.assert_array_equal(bri.modB(), modB)
+        np.testing.assert_array_equal(bri.G(), G)
+
+    def test_K_spectrum_matches_pointwise(self):
+        """
+        compute_K transforms by partial summation over the angle grid when
+        the Boozer modes fill an (m, n) rectangle; it must reproduce the
+        pointwise C++ sums, which are used otherwise.
+        """
+
+        class PointwiseK(BoozerRadialInterpolant):
+            # No mode rectangle: compute_K and _compute_impl take the
+            # pointwise C++ paths.
+            def _mode_rectangle(self, first_mn, last_mn):
+                return None
+
+        for filename in (filename_mhd_wout, filename_mhd_lasym_wout):
+            kwargs = {"mpol": 8, "ntor": 8, "write_boozmn": False, "comm": comm}
+            bri = BoozerRadialInterpolant(filename, 3, **kwargs)
+            # Otherwise both would take the pointwise path.
+            assert bri._mode_rectangle(0, len(bri.xm_b)) is not None
+            reference = PointwiseK(filename, 3, **kwargs)
+            names = ["kmns_splines"] + (["kmnc_splines"] if bri.asym else [])
+            for name in names:
+                c = getattr(bri, name).c
+                c_ref = getattr(reference, name).c
+                assert np.max(np.abs(c - c_ref)) < 1e-11 * np.max(np.abs(c_ref))
+
 
 class TestingBoozerSplineField(unittest.TestCase):
     def test_boozersplinefield_initialization(self):
