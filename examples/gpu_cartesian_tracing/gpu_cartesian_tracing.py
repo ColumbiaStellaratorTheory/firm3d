@@ -98,7 +98,7 @@ res_tys_dbl, res_hits_dbl = trace_particles_cartesian_gpu(
 dbl_time = time.perf_counter() - start_dbl
 
 
-field_flt = CatapultCartesianField(bsh, sc_particle, precision="single")
+field_flt = CatapultCartesianField(bsh, sc_particle, precision="single", gc=True)
 start_flt = time.perf_counter()
 res_tys_flt, res_hits_flt = trace_particles_cartesian_gpu(
     field_flt,
