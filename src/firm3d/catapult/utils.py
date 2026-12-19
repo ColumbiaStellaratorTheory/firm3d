@@ -61,7 +61,7 @@ def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.flo
         dIds = field.dIds()
         K = field.K()
         K_derivs = field.K_derivs()
-        quad_info = np.hstack((modB, modB_derivs, G, dGds, I, dIds, iota, K, K_derivs))
+        quad_info = np.hstack((modB, modB_derivs, K, K_derivs, G, dGds, I, dIds, iota))
 
     # calculate max J for sampling
     J = (G + iota * I) / (modB**2)

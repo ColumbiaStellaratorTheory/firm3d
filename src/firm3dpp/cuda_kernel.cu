@@ -112,6 +112,8 @@ __host__ __device__ constexpr int map_rhs_to_n_flux(){
         return 2;   // G, iota
     } else if constexpr (id == RHS::GC_BoozerVacuumSAW || id == RHS::GC_BoozerNoKSAW){
         return 6;   // G, dGdpsi, I, dIdpsi, iota, diotadpsi
+    } else if constexpr (id == RHS::GC_Boozer){
+        return 5;
     } else {
         return 0;
     }
@@ -445,14 +447,15 @@ __device__ void rhs_GC_Boozer(T* __restrict__ derivs, const T* __restrict__ x_te
     T dmodBdpsi = block_interpolants[1*PARTICLES_PER_BLOCK] * T(inv_psi0_d);
     T dmodBdtheta = block_interpolants[2*PARTICLES_PER_BLOCK];
     T dmodBdzeta = block_interpolants[3*PARTICLES_PER_BLOCK];
-    T G = block_interpolants[4*PARTICLES_PER_BLOCK];
-    T dGdpsi = block_interpolants[5*PARTICLES_PER_BLOCK] * T(inv_psi0_d);
-    T I = block_interpolants[6*PARTICLES_PER_BLOCK];
-    T dIdpsi = block_interpolants[7*PARTICLES_PER_BLOCK] * T(inv_psi0_d);
-    T iota = block_interpolants[8*PARTICLES_PER_BLOCK];
-    T K = block_interpolants[9*PARTICLES_PER_BLOCK];
-    T dKdtheta = block_interpolants[10*PARTICLES_PER_BLOCK];
-    T dKdzeta = block_interpolants[11*PARTICLES_PER_BLOCK];
+    T K = block_interpolants[4*PARTICLES_PER_BLOCK];
+    T dKdtheta = block_interpolants[5*PARTICLES_PER_BLOCK];
+    T dKdzeta = block_interpolants[6*PARTICLES_PER_BLOCK];
+    T G = block_interpolants[7*PARTICLES_PER_BLOCK];
+    T dGdpsi = block_interpolants[8*PARTICLES_PER_BLOCK] * T(inv_psi0_d);
+    T I = block_interpolants[9*PARTICLES_PER_BLOCK];
+    T dIdpsi = block_interpolants[10*PARTICLES_PER_BLOCK] * T(inv_psi0_d);
+    T iota = block_interpolants[11*PARTICLES_PER_BLOCK];
+
 
     T mu_val = mu[0];
 
@@ -1022,10 +1025,11 @@ __device__ void max_stepsize_cartesian(T* dtmax, T* loc){
 }
 
 
-template<typename T>
+template<typename T, RHS id>
 __device__ void max_stepsize_boozer(T* dtmax, T* interpolants){
+    constexpr int G_col = (id == RHS::GC_Boozer) ? 7 : 4;
     T modB = interpolants[PARTICLES_PER_BLOCK*0 + threadIdx.x];
-    T G = interpolants[PARTICLES_PER_BLOCK*4 + threadIdx.x];
+    T G = interpolants[PARTICLES_PER_BLOCK*G_col + threadIdx.x];
     // |G|: its sign is an equilibrium convention, but this bound is a time.
     // A negative dtmax seeds a negative dt in setup_particle, and the step
     // loop then runs backwards and never reaches tmax.
@@ -1033,12 +1037,13 @@ __device__ void max_stepsize_boozer(T* dtmax, T* interpolants){
 }
 
 // calculate maximum allowable timestep to allow at most a quarter of a revolution per step
-template<typename T, CoordSys coord>
+template<typename T, RHS id>
 __device__ void calc_max_timestep_size(T* dtmax, T* loc, T* interpolants){
+    constexpr CoordSys coord = map_rhs_to_coord<id>();
     if constexpr (coord == CoordSys::Cartesian){
-        max_stepsize_cartesian(dtmax, loc);
+        max_stepsize_cartesian<T>(dtmax, loc);
     } else if constexpr (coord == CoordSys::Boozer){
-        max_stepsize_boozer(dtmax, interpolants);
+        max_stepsize_boozer<T, id>(dtmax, interpolants);
     } else{
         printf("max timestep size calculation not implemented for this coordinate system\n");
     }
@@ -1098,7 +1103,7 @@ __device__ void setup_particle(T* mu, T* t, T* dt, T* dtmax, T* x_temp, bool* sy
             mu[threadIdx.x] = v_perp2 / (2*modB);
         }
 
-        calc_max_timestep_size<T, coord>(dtmax, x_temp, block_interpolants);
+        calc_max_timestep_size<T, id>(dtmax, x_temp, block_interpolants);
 
         if(dt[threadIdx.x] == -1.0){ // dummy value from python when dt needs to be computed
             dt[threadIdx.x] = 1e-3*dtmax[threadIdx.x];
@@ -1932,7 +1937,7 @@ __device__ void account_for_symmetry_rhs(T* interpolants, bool* symmetry_exploit
         interpolants[2] *= T(-1.0);  // d|B|/dtheta
         interpolants[3] *= T(-1.0);  // d|B|/dzeta
         if constexpr (n >= 12) {
-            interpolants[9] *= T(-1.0); // K
+            interpolants[4] *= T(-1.0); // K
         }
     }
 }
