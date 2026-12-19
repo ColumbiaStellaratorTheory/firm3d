@@ -106,6 +106,17 @@ __host__ __device__ constexpr int map_rhs_to_n_interpolants(){
     }
 }
 
+template<RHS id>
+__host__ __device__ constexpr int map_rhs_to_n_flux(){
+    if constexpr (id == RHS::GC_BoozerVacuum){
+        return 2;   // G, iota
+    } else if constexpr (id == RHS::GC_BoozerVacuumSAW || id == RHS::GC_BoozerNoKSAW){
+        return 6;   // G, dGdpsi, I, dIdpsi, iota, diotadpsi
+    } else {
+        return 0;
+    }
+}
+
 // each rhs needs a different number of outputs.
 // GC rhs need 4 derivative components, Cartesian tracing needs to track the signed distance fn to boundary
 // The collisional rhs additionally carry |B| at the evaluation point, and in
@@ -223,7 +234,7 @@ __device__ int next_particle_d;
 // r_shape, phi_shape, z_shape store shape function elements
 // nphi and nz indicate how many grid pts there are in phi and z directions
 //
-template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out, const T* __restrict__ data, const int* __restrict__ cell_index_start,
+template <typename T, int n, int n3d, int n1d> __device__ void interpolate(T*  out, const T* __restrict__ data, const int* __restrict__ cell_index_start,
     const T* __restrict__ shape_fun_vals, const bool* __restrict__ is_valid){
 
     // map T to the vector type to reduce load instructions
@@ -235,6 +246,7 @@ template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out
     // each thread gets k0 = 0 or 2 and is responsible for k0 and k0+1 so its data is 2 contiguous values
     const int k0 = 2 * (g % 2);    //  [0,2,0,2,0,2,0,2]
 
+    // first do 3d interpolants
     // 8 threads per particles, iterate over particles in the block
     for(int p=threadIdx.x / 8; p<PARTICLES_PER_BLOCK; p+= THREADS_PER_BLOCK/8){
         // cell_ids from build_state
@@ -242,7 +254,8 @@ template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out
         const int j = cell_index_start[3*p + 1];
         const int k = cell_index_start[3*p + 2];
 
-        const int base_offset = 64*n*(i*n_x2_d*n_x3_d + j*n_x3_d + k) + 4*jj + k0;
+        const int cell_base = 64*n*(i*n_x2_d*n_x3_d + j*n_x3_d + k);
+        const int base_offset =  cell_base + 4*jj + k0;
 
         // read the j,k shape values for this particle and thread
         const T shape_j = shape_fun_vals[(4 + jj)*PARTICLES_PER_BLOCK + p];
@@ -251,10 +264,10 @@ template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out
 
         // if the particle is invalid, do nothing
         const bool p_valid = is_valid[p];
-        // iterate over the number of interpolants
-        for(int zz=0; zz<n_actual; zz+=4){            
+        // iterate over the number of 3d interpolants
+        for(int zz=0; zz<n3d; zz+=4){            
             T acc[4] = {T(0), T(0), T(0), T(0)};
-            bool upper = threadIdx.x % 8 > 3;
+            bool upper = g > 3;
             if(p_valid){ // only perform useful interpolation
                 // this thread is responsible for 8 elements of the 64 element inner product
                 // for fixed jj above, kk = k0 and k0+1, and ii 0 through 3
@@ -268,7 +281,7 @@ template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out
                     //  they are contiguous
                     #pragma unroll
                     for(int t=0; t<4; ++t){
-                        if(zz + t < n_actual){ // same for all threads
+                        if(zz + t < n3d){ // same for all threads
                             const T2 c0 = *reinterpret_cast<const T2*>(data + offset + 64*t);                            
                             acc[t] += shape_i * (shape_jk1 * c0.x + shape_jk2 * c0.y);
                         }
@@ -298,8 +311,23 @@ template <typename T, int n, int n_actual=n> __device__ void interpolate(T*  out
             value += __shfl_xor_sync(FULL_MASK, value, 1, 8);
             
             int local_z = g / 2;
-            if (g % 2 == 0 && p_valid && zz + local_z < n_actual) {
+            if (g % 2 == 0 && p_valid && zz + local_z < n3d) {
                 out[PARTICLES_PER_BLOCK*(zz + local_z) + p] = value;
+            }
+        }
+
+        // now do 1d interpolants
+        for(int zz=n3d; zz<n3d+n1d; ++zz){   
+            T acc = 0.0;
+            if(p_valid && g < 4){
+                // g is playing the role of ii
+                acc = shape_fun_vals[g*PARTICLES_PER_BLOCK + p] * data[cell_base + 64*zz + 16*g];
+            }
+            acc += __shfl_xor_sync(FULL_MASK, acc, 1, 8);   // lanes 4-7 hold 0 and stay separate
+            acc += __shfl_xor_sync(FULL_MASK, acc, 2, 8);
+
+            if(g == 0 && p_valid){
+                out[PARTICLES_PER_BLOCK*zz + p] = acc;
             }
         }
     }
@@ -772,11 +800,16 @@ __device__ void calc_derivs(int deriv_id, T* __restrict__ derivs, const T* __res
     T* output = derivs + n_deriv_elts*deriv_id*PARTICLES_PER_BLOCK;
 
     T* block_interpolants = block_scratch<T, n*PARTICLES_PER_BLOCK, 1>();
+    constexpr int n1d = map_rhs_to_n_flux<id>();
     constexpr int n_drop = (map_rhs_to_coord<id>() == CoordSys::Cartesian) ? 1 + coll : 0;
-    if (n_drop > 0 && deriv_id < 6) {
-        interpolate<T, n, n - n_drop>(block_interpolants, quadpts_arr, cell_index_start, shape_fun_vals, is_valid);
+    if constexpr (n_drop > 0){ // if true, Cartesian tracing
+        if (deriv_id < 6){ // an intermediate evaluation, no sdf
+            interpolate<T, n, n - n_drop, 0>(block_interpolants, quadpts_arr, cell_index_start, shape_fun_vals, is_valid);
+        } else {
+            interpolate<T, n, n, 0>(block_interpolants, quadpts_arr, cell_index_start, shape_fun_vals, is_valid);
+        }
     } else {
-        interpolate<T, n>(block_interpolants, quadpts_arr, cell_index_start, shape_fun_vals, is_valid);
+        interpolate<T, n, n - n1d, n1d>(block_interpolants, quadpts_arr, cell_index_start, shape_fun_vals, is_valid);
     }
     __syncthreads();
 
@@ -1032,7 +1065,9 @@ __device__ void setup_particle(T* mu, T* t, T* dt, T* dtmax, T* x_temp, bool* sy
     __syncthreads();
     constexpr int n = map_rhs_to_n_interpolants<id, coll>();
     __shared__ T block_interpolants[n*PARTICLES_PER_BLOCK];
-    interpolate<T, n>(block_interpolants, quad_pts, cell_index_start, shape_fun_vals, is_valid);
+
+    constexpr int n1d = map_rhs_to_n_flux<id>();
+    interpolate<T, n, n - n1d, n1d>(block_interpolants, quad_pts, cell_index_start, shape_fun_vals, is_valid);
     __syncthreads();
 
     if(threadIdx.x < PARTICLES_PER_BLOCK && is_valid[threadIdx.x]){
@@ -1949,7 +1984,9 @@ __global__ void test_gpu_interpolation_kernel(T* quad_pts, T* loc, T* out, T* de
     __syncthreads();
     compute_shape_fns<T, id>(x_temp, symmetry_exploited, cell_index_start, shape_fun_vals, is_valid_arr);
     __syncthreads();
-    interpolate<T, n>(block_interpolants, quad_pts, cell_index_start, shape_fun_vals, is_valid_arr);
+
+    constexpr int n1d = map_rhs_to_n_flux<id>();
+    interpolate<T, n, n-n1d, n1d>(block_interpolants, quad_pts, cell_index_start, shape_fun_vals, is_valid_arr);
     __syncthreads();
 
     if(is_valid){
