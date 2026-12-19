@@ -319,17 +319,24 @@ template <typename T, int n, int n3d, int n1d> __device__ void interpolate(T*  o
         }
 
         // now do 1d interpolants
-        for(int zz=n3d; zz<n3d+n1d; ++zz){   
-            T acc = 0.0;
-            if(p_valid && g < 4){
-                // g is playing the role of ii
-                acc = shape_fun_vals[g*PARTICLES_PER_BLOCK + p] * data[cell_base + 64*zz + 16*g];
+        // use shuffles to again perform 4 interpolants at once
+        const int t = g/2; // [0,0,1,1,2,2,3,3]
+        const int ii = 2*(g % 2);
+        const T shape_i0 = shape_fun_vals[ii*PARTICLES_PER_BLOCK + p];
+        const T shape_i1 = shape_fun_vals[(ii+1)*PARTICLES_PER_BLOCK + p];
+        
+        for(int zz=n3d; zz<n3d+n1d; zz+=4){
+            const int col = zz + t;
+            const bool active = p_valid && (col < n3d + n1d);   
+            T acc = T(0);
+            if(active){
+                // values at nodes with different s values are 16 apart
+                const T* interp_data = data + cell_base + 64*col + 16*ii;
+                acc = shape_i0*interp_data[0] + shape_i1*interp_data[16];
             }
-            acc += __shfl_xor_sync(FULL_MASK, acc, 1, 8);   // lanes 4-7 hold 0 and stay separate
-            acc += __shfl_xor_sync(FULL_MASK, acc, 2, 8);
-
-            if(g == 0 && p_valid){
-                out[PARTICLES_PER_BLOCK*zz + p] = acc;
+            acc += __shfl_xor_sync(FULL_MASK, acc, 1, 8);
+            if(g % 2 == 0 && active){
+                out[PARTICLES_PER_BLOCK*col + p] = acc;
             }
         }
     }
