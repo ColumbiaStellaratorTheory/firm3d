@@ -4,33 +4,25 @@ Installation
 Install with pip
 ----------------
 
-On Linux or macOS, use Python 3.11, Git, and a C++17 compiler for the
-simplest setup. On Ubuntu 24.04 you can install the prerequisites with
-``sudo apt install git build-essential python3-dev python3-venv``.
-On macOS, ``xcode-select --install`` provides Git and Apple Clang.
-
-Create a virtual environment and install the current development version
-from GitHub. You can run these commands outside a checkout.
+Install the `PyPI release <https://pypi.org/project/firm3d/>`_ in a new
+virtual environment. Python 3.11 is a good starting point.
 
 .. code-block:: bash
 
    python3 -m venv .venv
    source .venv/bin/activate
    python -m pip install --upgrade pip
-   python -m pip install "git+https://github.com/ColumbiaStellaratorTheory/firm3d.git"
+   python -m pip install firm3d
 
-Pip fetches the pinned Git submodules, installs the Python dependencies
-and build tools, and compiles the ``firm3dpp`` extension. This can take
-several minutes. A normal pip build supplies Boost headers if no suitable
-system installation is available. To limit memory use during compilation,
-run ``export CMAKE_BUILD_PARALLEL_LEVEL=2`` before running pip.
+Pip installs a prebuilt CPU wheel when available for your platform.
+The wheel builds target CPython 3.10–3.14 on Linux x86-64 and Apple
+Silicon macOS. They include the compiled ``firm3dpp`` extension and
+the default particle tracer. For Jupyter, run
+``python -m pip install "firm3d[notebooks]"``.
 
-FIRM3D requires Python 3.9 or newer. On platforms without a compatible
-`booz_xform wheel <https://pypi.org/project/booz-xform/>`_, install
-the NetCDF C development files before building
-(``libnetcdf-dev`` on Ubuntu). FIRM3D is currently installed from GitHub
-or a local distribution file. The automatic GitHub ZIP archive omits
-the required submodules.
+FIRM3D requires Python 3.9 or newer. If there is no compatible wheel,
+pip builds from the source archive. For compiler prerequisites or to
+enable CUDA, MPI, GSL, or OpenMP, see `Build from source`_.
 
 Verify the installation
 -----------------------
@@ -53,6 +45,37 @@ strength is 1.1 T.
    print("FIRM3D", firm3dpp.__version__, "passed the field check")
    PY
 
+Build from source
+-----------------
+
+Use a fresh environment with a C++17 compiler and Python development
+headers. On Ubuntu 24.04, run
+``sudo apt install git build-essential python3-dev python3-venv``.
+On macOS, ``xcode-select --install`` provides Git and Apple Clang.
+If there is no compatible
+`booz_xform wheel <https://pypi.org/project/booz-xform/>`_, install
+the NetCDF C development files as well (``libnetcdf-dev`` on Ubuntu).
+
+Install the development libraries for any `Optional features`_ first.
+To compile the PyPI release with these libraries, run
+
+.. code-block:: bash
+
+   python -m pip install --no-cache-dir --no-binary=firm3d firm3d
+
+For the latest development version, install directly from GitHub
+with Git available on your path.
+
+.. code-block:: bash
+
+   python -m pip install "git+https://github.com/ColumbiaStellaratorTheory/firm3d.git"
+
+Pip fetches the pinned submodules for Git installs. The PyPI source
+archive includes these headers. GitHub's automatic ZIP omits them.
+Pip supplies the build tools and Boost headers, then compiles the native
+extension. To limit memory use, run ``export CMAKE_BUILD_PARALLEL_LEVEL=2``
+before installing.
+
 Install from a checkout
 -----------------------
 
@@ -69,11 +92,6 @@ For an editable installation, use ``python -m pip install -e .`` in the
 last step. Python edits take effect on the next import. Repeat the install
 after changing C++ or CUDA code. Use ``python -m pip install -e ".[notebooks]"``
 to include Jupyter. See :doc:`contributing` for test dependencies.
-
-If you already have a FIRM3D wheel or source distribution, pass its path
-to ``python -m pip install``. A compatible wheel skips compilation. The CPU
-wheels built by this project omit CUDA, MPI, GSL, and OpenMP. Build from
-source for these features.
 
 Optional features
 -----------------

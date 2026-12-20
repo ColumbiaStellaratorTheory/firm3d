@@ -50,8 +50,37 @@ and build files needed outside a Git checkout.
 The **Python packages** workflow checks a Python 3.11 wheel on Linux x86-64
 and macOS arm64 for packaging changes. A manual run builds the full Python
 matrix in ``pyproject.toml`` and saves the tested CPU wheels and source
-archive as artifacts. It does not publish them. Before a release, set
-``project.version`` in ``pyproject.toml`` to the intended release version.
+archive as artifacts. Publishing is a separate manual step.
+
+Publishing a release
+--------------------
+
+The **Publish to PyPI** workflow uses
+`PyPI Trusted Publishing <https://docs.pypi.org/trusted-publishers/>`_.
+The GitHub publisher for ``firm3d`` must match the owner
+``ColumbiaStellaratorTheory``, repository ``firm3d``, workflow
+``publish.yml``, and environment ``pypi``. Restrict that environment to
+the ``master`` branch. The first upload creates the project through a
+`pending publisher <https://pypi.org/manage/account/publishing/>`_.
+
+1. Set ``project.version`` in ``pyproject.toml`` and merge the release
+   commit into ``master``. Tag that commit with the corresponding
+   ``vX.Y.Z`` tag and push the tag.
+2. Run **Python packages** on the tag. For example, to build 2.0.0, run
+
+   .. code-block:: bash
+
+      gh workflow run packages.yml --ref v2.0.0
+
+3. Wait for the source archive and both wheel jobs to pass. Copy the
+   numeric run ID from the end of the GitHub Actions run URL.
+4. Run **Publish to PyPI** from ``master``. Enter the version without
+   the leading ``v`` and the build run ID. Leave the upload box unchecked
+   to verify the tag, build, and files. Review the checksums in the
+   workflow summary, then repeat with the box checked to publish the
+   same artifacts. PyPI does not allow overwriting uploaded filenames.
+5. Install the release in a clean environment and run the verification
+   in :doc:`installation`. Check that the installed version matches the tag.
 
 Code Style
 ----------

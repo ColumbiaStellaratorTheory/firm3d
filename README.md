@@ -23,21 +23,27 @@ FIRM3D (Fast Ion Reduced Models in 3D) is a software suite for modeling of energ
 
 ## Installation
 
-On Linux or macOS, start with Python 3.11, Git, and a C++17 compiler.
-Install the current development version directly from GitHub with pip.
+For the [PyPI release](https://pypi.org/project/firm3d/), start in a fresh
+Python environment. Prebuilt CPU wheels target CPython 3.10–3.14 on
+Linux x86-64 and Apple Silicon macOS.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install "git+https://github.com/ColumbiaStellaratorTheory/firm3d.git"
+python -m pip install firm3d
 python -c "import firm3dpp; print(firm3dpp.__version__)"
 ```
 
-From a local checkout, use `python -m pip install .` instead of the GitHub
-URL. Pip installs the dependencies and compiles the native extension.
-See the [installation guide](https://firm3d.readthedocs.io/en/latest/installation.html) for a numerical check,
-compiler prerequisites, editable installs, MPI, GSL, CUDA, and Perlmutter.
+For the development version or optional CUDA, MPI, GSL, or OpenMP support,
+install from source with Git and a C++17 compiler.
+
+```bash
+python -m pip install "git+https://github.com/ColumbiaStellaratorTheory/firm3d.git"
+```
+
+See the [installation guide](https://firm3d.readthedocs.io/en/latest/installation.html)
+for a numerical check, source builds, editable installs, and Perlmutter.
 
 ## Equilibrium magnetic field classes
 
