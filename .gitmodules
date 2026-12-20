@@ -7,9 +7,6 @@
 [submodule "thirdparty/xsimd"]
 	path = thirdparty/xsimd
 	url = https://github.com/xtensor-stack/xsimd.git
-[submodule "thirdparty/eigen"]
-	path = thirdparty/eigen
-	url = https://gitlab.com/libeigen/eigen.git
 [submodule "thirdparty/xtl"]
 	path = thirdparty/xtl
 	url = https://github.com/xtensor-stack/xtl.git
