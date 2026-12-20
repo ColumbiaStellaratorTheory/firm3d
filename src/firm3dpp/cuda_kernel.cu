@@ -266,6 +266,15 @@ template <typename T, int n, int n3d, int n1d> __device__ void interpolate(T*  o
 
         // if the particle is invalid, do nothing
         const bool p_valid = is_valid[p];
+
+        // precompute ii weights
+        T w0[4], w1[4];
+        #pragma unroll
+        for(int ii = 0; ii < 4; ++ii){
+            const T si = shape_fun_vals[ii*PARTICLES_PER_BLOCK + p];
+            w0[ii] = si * shape_jk1;  
+            w1[ii] = si * shape_jk2;
+        }
         // iterate over the number of 3d interpolants
         for(int zz=0; zz<n3d; zz+=4){            
             T acc[4] = {T(0), T(0), T(0), T(0)};
@@ -273,8 +282,8 @@ template <typename T, int n, int n3d, int n1d> __device__ void interpolate(T*  o
             if(p_valid){ // only perform useful interpolation
                 // this thread is responsible for 8 elements of the 64 element inner product
                 // for fixed jj above, kk = k0 and k0+1, and ii 0 through 3
+                #pragma unroll
                 for(int ii=0; ii<4; ++ii) {
-                    const T shape_i = shape_fun_vals[ii*PARTICLES_PER_BLOCK + p];
                     const int offset = base_offset + 16*ii + 64*zz;
                     // now read the values for k0 and k0+1 simulataneously
                     // they live at
@@ -285,7 +294,8 @@ template <typename T, int n, int n3d, int n1d> __device__ void interpolate(T*  o
                     for(int t=0; t<4; ++t){
                         if(zz + t < n3d){ // same for all threads
                             const T2 c0 = *reinterpret_cast<const T2*>(data + offset + 64*t);                            
-                            acc[t] += shape_i * (shape_jk1 * c0.x + shape_jk2 * c0.y);
+                            acc[t] = fma(w0[ii], c0.x, acc[t]);
+                            acc[t] = fma(w1[ii], c0.y, acc[t]);
                         }
                     }
                 }
@@ -319,24 +329,26 @@ template <typename T, int n, int n3d, int n1d> __device__ void interpolate(T*  o
         }
 
         // now do 1d interpolants
-        // use shuffles to again perform 4 interpolants at once
-        const int t = g/2; // [0,0,1,1,2,2,3,3]
-        const int ii = 2*(g % 2);
-        const T shape_i0 = shape_fun_vals[ii*PARTICLES_PER_BLOCK + p];
-        const T shape_i1 = shape_fun_vals[(ii+1)*PARTICLES_PER_BLOCK + p];
-        
-        for(int zz=n3d; zz<n3d+n1d; zz+=4){
-            const int col = zz + t;
-            const bool active = p_valid && (col < n3d + n1d);   
-            T acc = T(0);
-            if(active){
-                // values at nodes with different s values are 16 apart
-                const T* interp_data = data + cell_base + 64*col + 16*ii;
-                acc = shape_i0*interp_data[0] + shape_i1*interp_data[16];
-            }
-            acc += __shfl_xor_sync(FULL_MASK, acc, 1, 8);
-            if(g % 2 == 0 && active){
-                out[PARTICLES_PER_BLOCK*col + p] = acc;
+        // 1d data follows 3d data, similarly contiguous
+        if constexpr(n1d > 0){
+            // each interpolant needs 4 nodes
+            const int ii = g / 2; 
+            const T shape_i =  shape_fun_vals[ii*PARTICLES_PER_BLOCK + p];
+            const T* interp_data = data + n*n_x23_d + (3*i + ii)*n1d;
+
+            #pragma unroll
+            for(int zz=0; zz < n1d; zz+=2){
+                const int col = zz + (g % 2);
+                const bool active = p_valid && (col < n1d);
+                T acc = active ? shape_i * interp_data[col] : T(0);
+
+                // sum over the 4 nodes
+                acc += __shfl_xor_sync(FULL_MASK, acc, 2, 8);
+                acc += __shfl_xor_sync(FULL_MASK, acc, 4, 8);
+
+                if(ii == 0 && active){
+                    out[PARTICLES_PER_BLOCK*(n3d + col) + p] = acc;
+                }
             }
         }
     }

@@ -5,6 +5,76 @@ import numpy as np
 
 __all__ = ["boozer_interpolant", "cartesian_interpolant"]
 
+def reorder_into_cells(quad_info, srange, trange, zrange):
+    r"""
+    Take interpolant data at points and reorder it so that interpolant cells
+    are contiguous
+
+    Args:
+        quad_info: interpolant data on a grid
+        srange : (s_start, s_end, number of grid points in s for interpolation)
+        trange : same as srange, but for theta
+        zrange : same as srange, but for zeta
+    
+    Returns:
+        reordered interpolant data with each cell contiguous in memory
+    """
+       # reorder for device memory acceesses
+    # print("reordering interpolant data from device accesses")
+    s_ncells = int((srange[2] - 1) / 3)
+    t_ncells = int((trange[2] - 1) / 3)
+    z_ncells = int((zrange[2] - 1) / 3)
+
+    n_windows = s_ncells * t_ncells * z_ncells
+
+    cell_quad_pts = np.empty((n_windows, quad_info.shape[1], 64))
+
+    for cell_s in range(s_ncells):
+        for cell_t in range(t_ncells):
+            for cell_z in range(z_ncells):
+                window_id = cell_s * t_ncells * z_ncells + cell_t * z_ncells + cell_z
+
+                # iterate over spline locations for this cell
+                window = np.empty((64, quad_info.shape[1]))
+                for i in range(4):
+                    for j in range(4):
+                        for k in range(4):
+                            row_idx = 16 * i + 4 * j + k
+                            window[row_idx, :] = quad_info[
+                                trange[2] * zrange[2] * (3 * cell_s + i)
+                                + zrange[2] * (3 * cell_t + j)
+                                + 3 * cell_z
+                                + k,
+                                :,
+                            ]
+
+                # tranpose each window independently
+                cell_quad_pts[window_id, :, :] = window.T
+    return cell_quad_pts
+
+def flux_data(quad_info, srange, trange, zrange, idx):
+    r"""
+    Take interpolant data at points and reorder it so that interpolant cells
+    are contiguous
+
+    Args:
+        quad_info: interpolant data on a grid
+        srange : (s_start, s_end, number of grid points in s for interpolation)
+        trange : same as srange, but for theta
+        zrange : same as srange, but for zeta
+        idx : column id where the flux functions begin
+    
+    Returns:
+        reordered interpolant data with each cell contiguous in memory
+        data comes from theta=0, zeta=0
+    """
+    nt = trange[2]
+    nz = zrange[2]
+    flux = np.empty((srange[2], quad_info.shape[1] - idx))
+    for i in range(srange[2]):
+        point = i * nt * nz          # grid point (s_i, theta_0, zeta_0)
+        flux[i, :] = quad_info[point, idx:]
+    return flux
 
 def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.float64):
     r"""
@@ -20,8 +90,8 @@ def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.flo
         srange : (s_start, s_end, number of grid points in s for interpolation)
         trange : same as srange, but for theta
         zrange : same as srange, but for zeta
-        cell_quad_pts : The interpolant data. Each row is a point in the grid,
-            data is stored in columns modB, dmodBds, dmodBdtheta, dmodBdzeta, G, iota
+        interp_data : The interpolant data for 3d interpolants. Each row is a point in the grid,
+            data is stored in columns e.g. modB, dmodBds, dmodBdtheta, dmodBdzeta
         maximum observed J at grid points, useful for rejection sampling
     """
     srange = (0, 1.0, 3 * ns + 1)
@@ -66,40 +136,14 @@ def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.flo
     # calculate max J for sampling
     J = (G + iota * I) / (modB**2)
 
-    # reorder for device memory acceesses
-    # print("reordering interpolant data from device accesses")
-    s_ncells = int((srange[2] - 1) / 3)
-    t_ncells = int((trange[2] - 1) / 3)
-    z_ncells = int((zrange[2] - 1) / 3)
+    n3d = 4 if vacuum else 7
+    interp_data_3d = reorder_into_cells(quad_info[:, :n3d], srange, trange, zrange)
+    interp_data_1d = flux_data(quad_info, srange, trange, zrange, idx=n3d)
 
-    n_windows = s_ncells * t_ncells * z_ncells
-
-    cell_quad_pts = np.empty((n_windows, quad_info.shape[1], 64))
-
-    for cell_s in range(s_ncells):
-        for cell_t in range(t_ncells):
-            for cell_z in range(z_ncells):
-                window_id = cell_s * t_ncells * z_ncells + cell_t * z_ncells + cell_z
-
-                # iterate over spline locations for this cell
-                window = np.empty((64, quad_info.shape[1]))
-                for i in range(4):
-                    for j in range(4):
-                        for k in range(4):
-                            row_idx = 16 * i + 4 * j + k
-                            window[row_idx, :] = quad_info[
-                                trange[2] * zrange[2] * (3 * cell_s + i)
-                                + zrange[2] * (3 * cell_t + j)
-                                + 3 * cell_z
-                                + k,
-                                :,
-                            ]
-
-                # tranpose each window independently
-                cell_quad_pts[window_id, :, :] = window.T
-
-    cell_quad_pts = np.ascontiguousarray(cell_quad_pts)
-    return srange, trange, zrange, cell_quad_pts.astype(dtype), np.max(J)
+    # create one array with all interpolant data
+    interp_data = np.concatenate((interp_data_3d.ravel(), interp_data_1d.ravel()))
+    interp_data = np.ascontiguousarray(interp_data).astype(dtype)
+    return srange, trange, zrange, interp_data, np.max(J)
 
 
 def boozer_saw_interpolant(field, nfp, ns, ntheta, nzeta, dtype=np.float64):
@@ -157,39 +201,16 @@ def boozer_saw_interpolant(field, nfp, ns, ntheta, nzeta, dtype=np.float64):
     I = field.I()
     J = (G + iota * I) / (modB**2)
 
-    # reorder for device memory acceesses
-    # print("reordering interpolant data from device accesses")
-    s_ncells = int((srange[2] - 1) / 3)
-    t_ncells = int((trange[2] - 1) / 3)
-    z_ncells = int((zrange[2] - 1) / 3)
-    n_windows = s_ncells * t_ncells * z_ncells
+    n3d = 4 
+    interp_data_3d = reorder_into_cells(quad_info[:, :n3d], srange, trange, zrange)
+    interp_data_1d = flux_data(quad_info, srange, trange, zrange, idx=n3d)
 
-    cell_quad_pts = np.empty((n_windows, quad_info.shape[1], 64))
+    # create one array with all interpolant data
+    interp_data = np.concatenate((interp_data_3d.ravel(), interp_data_1d.ravel()))
 
-    for cell_s in range(s_ncells):
-        for cell_t in range(t_ncells):
-            for cell_z in range(z_ncells):
-                window_id = cell_s * t_ncells * z_ncells + cell_t * z_ncells + cell_z
 
-                # iterate over spline locations for this cell
-                window = np.empty((64, quad_info.shape[1]))
-                for i in range(4):
-                    for j in range(4):
-                        for k in range(4):
-                            row_idx = 16 * i + 4 * j + k
-                            window[row_idx, :] = quad_info[
-                                trange[2] * zrange[2] * (3 * cell_s + i)
-                                + zrange[2] * (3 * cell_t + j)
-                                + 3 * cell_z
-                                + k,
-                                :,
-                            ]
-
-                # tranpose each window independently
-                cell_quad_pts[window_id, :, :] = window.T
-
-    cell_quad_pts = np.ascontiguousarray(cell_quad_pts)
-    return srange, trange, zrange, cell_quad_pts.astype(dtype), np.max(J)
+    interp_data = np.ascontiguousarray(interp_data).astype(dtype)
+    return srange, trange, zrange, interp_data, np.max(J)
 
 
 def cartesian_interpolant(
