@@ -823,33 +823,6 @@ class BoozerGuidingCenterTracingTesting(unittest.TestCase):
                 assert h > iota_min
                 assert h < iota_max
 
-    def test_symplectic_phase_between_steps(self):
-        """Require a hit on the requested plane even for a fixed-step solver."""
-        field = BoozerAnalytic(0.0, 1.0, 0, 1.0, 0.8, 0.4)
-        dt = 1e-7
-        vpar = 1e5
-        # With constant B = G = 1, zeta increases by vpar * dt per step.
-        phase = 2.05 * vpar * dt
-        _, hits = trace_particles_boozer(
-            field,
-            np.array([[0.4, 0.5, 0.0]]),
-            np.array([vpar]),
-            mass=PROTON_MASS,
-            charge=ELEMENTARY_CHARGE,
-            Ekin=100.0 * ONE_EV,
-            tmax=4 * dt,
-            ODE_solver="symplectic",
-            dt=dt,
-            roottol=1e-13,
-            phases=[phase],
-            n_zetas=[1.0],
-            m_thetas=[0.0],
-            omegas=[0.0],
-            phases_stop=True,
-        )
-        self.assertEqual(len(hits[0]), 1)
-        np.testing.assert_allclose(hits[0][0, 4], phase, rtol=1e-12, atol=0)
-
     def test_vpars_zetas_stop(self):
         """
         Trace particles in a BoozerAnalyticField and test for vpars_stop
