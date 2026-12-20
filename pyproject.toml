@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "firm3d"
-version = "1.0.1.dev0"
+version = "2.0.0.dev0"
 description = "Fast ion reduced models in 3D magnetic fields"
 readme = "README.md"
 # FIRM3D is LGPLv3. The distribution also includes MIT code and BSD headers.
