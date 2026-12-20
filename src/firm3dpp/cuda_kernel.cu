@@ -831,7 +831,7 @@ __device__ void calc_derivs(int deriv_id, T* __restrict__ derivs, const T* __res
             interpolate<T, n, n, 0>(block_interpolants, quadpts_arr, cell_index_start, shape_fun_vals, is_valid);
         }
     } else {
-        interpolate<T, n, n - n1d, n1d>(block_interpolants, quadpts_arr, cell_index_start, shape_fun_vals, is_valid);
+        interpolate<T, n - n1d, n - n1d, n1d>(block_interpolants, quadpts_arr, cell_index_start, shape_fun_vals, is_valid);
     }
     __syncthreads();
 
@@ -1091,7 +1091,7 @@ __device__ void setup_particle(T* mu, T* t, T* dt, T* dtmax, T* x_temp, bool* sy
     __shared__ T block_interpolants[n*PARTICLES_PER_BLOCK];
 
     constexpr int n1d = map_rhs_to_n_flux<id>();
-    interpolate<T, n, n - n1d, n1d>(block_interpolants, quad_pts, cell_index_start, shape_fun_vals, is_valid);
+    interpolate<T, n - n1d, n - n1d, n1d>(block_interpolants, quad_pts, cell_index_start, shape_fun_vals, is_valid);
     __syncthreads();
 
     if(threadIdx.x < PARTICLES_PER_BLOCK && is_valid[threadIdx.x]){
@@ -2010,7 +2010,7 @@ __global__ void test_gpu_interpolation_kernel(T* quad_pts, T* loc, T* out, T* de
     __syncthreads();
 
     constexpr int n1d = map_rhs_to_n_flux<id>();
-    interpolate<T, n, n-n1d, n1d>(block_interpolants, quad_pts, cell_index_start, shape_fun_vals, is_valid_arr);
+    interpolate<T, n-n1d, n-n1d, n1d>(block_interpolants, quad_pts, cell_index_start, shape_fun_vals, is_valid_arr);
     __syncthreads();
 
     if(is_valid){
