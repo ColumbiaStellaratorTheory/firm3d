@@ -3,6 +3,7 @@
 #SBATCH -C gpu&hbm80g
 #SBATCH -q debug
 #SBATCH --gpus-per-node=4
+#SBATCH --cpus-per-task=32
 #SBATCH -n 1
 #SBATCH --time=00:30:00
 

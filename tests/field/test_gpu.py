@@ -332,13 +332,13 @@ class CATAPULTField:
                 (
                     self.field.modB(),
                     self.field.modB_derivs(),
+                    self.field.K(),
+                    self.field.K_derivs(),
                     self.field.G(),
                     self.field.dGds(),
                     self.field.I(),
                     self.field.dIds(),
                     self.field.iota(),
-                    self.field.K(),
-                    self.field.K_derivs(),
                 )
             )
         else:
