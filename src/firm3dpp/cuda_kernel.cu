@@ -332,21 +332,25 @@ template <typename T, int n, int n3d, int n1d> __device__ void interpolate(T*  o
         // 1d data follows 3d data, similarly contiguous
         if constexpr(n1d > 0){
             // each interpolant needs 4 nodes
-            const int ii = g / 2; 
-            const T shape_i =  shape_fun_vals[ii*PARTICLES_PER_BLOCK + p];
-            const T* interp_data = data + n*n_x23_d + (3*i + ii)*n1d;
+            const int ii = 2*(g % 2); // s node id, responsible for ii and ii+1
+            const int t = g / 2;
+            const T shape_i1 =  shape_fun_vals[ii*PARTICLES_PER_BLOCK + p];
+            const T shape_i2 =  shape_fun_vals[(ii+1)*PARTICLES_PER_BLOCK + p];
+            const T* interp_data = data + n*n_x23_d + 4*n1d*i + ii;
 
             #pragma unroll
-            for(int zz=0; zz < n1d; zz+=2){
-                const int col = zz + (g % 2);
+            for(int zz=0; zz < n1d; zz+=4){ // similar reduction to the 3d case
+                const int col = zz + t;
                 const bool active = p_valid && (col < n1d);
-                T acc = active ? shape_i * interp_data[col] : T(0);
+                T acc = T(0);
+                if(active){
+                    const T2 c0 = *reinterpret_cast<const T2*>(interp_data + 4*col);
+                    acc = shape_i1*c0.x + shape_i2*c0.y;
+                }
+                // add the other pair
+                acc += __shfl_xor_sync(FULL_MASK, acc, 1, 8);
 
-                // sum over the 4 nodes
-                acc += __shfl_xor_sync(FULL_MASK, acc, 2, 8);
-                acc += __shfl_xor_sync(FULL_MASK, acc, 4, 8);
-
-                if(ii == 0 && active){
+                if (g % 2 == 0 && active) {
                     out[PARTICLES_PER_BLOCK*(n3d + col) + p] = acc;
                 }
             }

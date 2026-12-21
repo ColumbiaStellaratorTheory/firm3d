@@ -54,8 +54,8 @@ def reorder_into_cells(quad_info, srange, trange, zrange):
 
 def flux_data(quad_info, srange, trange, zrange, idx):
     r"""
-    Take interpolant data at points and reorder it so that interpolant cells
-    are contiguous
+    Take interpolant data at grid points and reorder it so that interpolant cells
+    are contiguous. This takes a full 3d grid and creates a 1d grid
 
     Args:
         quad_info: interpolant data on a grid
@@ -70,11 +70,15 @@ def flux_data(quad_info, srange, trange, zrange, idx):
     """
     nt = trange[2]
     nz = zrange[2]
-    flux = np.empty((srange[2], quad_info.shape[1] - idx))
-    for i in range(srange[2]):
-        point = i * nt * nz          # grid point (s_i, theta_0, zeta_0)
-        flux[i, :] = quad_info[point, idx:]
-    return flux
+    s_ncells = (srange[2] - 1) // 3
+    n_flux = quad_info.shape[1] - idx
+
+    cell_flux = np.empty((s_ncells, n_flux, 4))
+    for cell_s in range(s_ncells):
+        for i in range(4):
+            point = (3 * cell_s + i) * nt * nz    # grid point (s, theta_0, zeta_0)
+            cell_flux[cell_s, :, i] = quad_info[point, idx:]
+    return cell_flux
 
 def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.float64):
     r"""
