@@ -28,6 +28,26 @@ class CMakeExtension(Extension):
         self.sourcedir = os.path.abspath(sourcedir)
 
 
+def ensure_headers():
+    # Setuptools collects the third-party licenses and sdist files before
+    # build_ext runs CMake. pip's Git installs already have the submodules.
+    libraries = ("xtensor", "xtensor-python", "xsimd", "xtl")
+    missing = [
+        f"thirdparty/{lib}"
+        for lib in libraries
+        if not (Path("thirdparty") / lib / "include").is_dir()
+    ]
+    if not missing:
+        return
+    update_disabled = "-DGIT_SUBMODULE=OFF" in os.getenv("CMAKE_ARGS", "")
+    if not Path(".git").exists() or update_disabled:
+        raise RuntimeError(
+            "Missing C++ headers. Install from a FIRM3D source distribution "
+            "or a Git checkout with 'git submodule update --init'."
+        )
+    subprocess.run(["git", "submodule", "update", "--init", "--", *missing], check=True)
+
+
 class CMakeBuild(build_ext):
     def build_extension(self, ext) -> None:
         # Must be in this form due to bug in .resolve() only fixed in Python 3.10+
@@ -44,10 +64,6 @@ class CMakeBuild(build_ext):
         # Can be set with Conda-Build, for example.
         cmake_generator = os.environ.get("CMAKE_GENERATOR", "")
 
-        # Set Python_EXECUTABLE instead if you use PYBIND11_FINDPYTHON
-        # EXAMPLE_VERSION_INFO shows you how to pass a value into the C++ code
-        # from Python.
-
         # nlohmann-json is required for InterpolatedBoozerField save/load.
         # Install via: pip install nlohmann_json
 
@@ -62,7 +78,7 @@ class CMakeBuild(build_ext):
 
         cmake_args = [
             f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={extdir}{os.sep}",
-            f"-DPYTHON_EXECUTABLE={sys.executable}",
+            f"-DPython_EXECUTABLE={sys.executable}",
             f"-DCMAKE_BUILD_TYPE={cfg}",  # not used on MSVC, but no harm
         ]
 
@@ -75,8 +91,7 @@ class CMakeBuild(build_ext):
         if "CMAKE_ARGS" in os.environ:
             cmake_args += [item for item in os.environ["CMAKE_ARGS"].split(" ") if item]
 
-        # In this example, we pass in the version to C++. You might not need to.
-        cmake_args += [f"-DEXAMPLE_VERSION_INFO={self.distribution.get_version()}"]
+        cmake_args += [f"-DVERSION_INFO={self.distribution.get_version()}"]
 
         if self.compiler.compiler_type != "msvc":
             # Using Ninja-build since it a) is available as a wheel and b)
@@ -146,11 +161,8 @@ class CMakeBuild(build_ext):
         )
 
 
-# The information here can also be placed in setup.cfg - better separation of
-# logic and declaration, and simpler if you include description/version in a file.
+ensure_headers()
 setup(
-    name="firm3d",
-    package_dir={"": "src"},
     ext_modules=[CMakeExtension("firm3dpp")],
     cmdclass={"build_ext": CMakeBuild},
     zip_safe=False,

@@ -82,7 +82,7 @@ These design choices are verified against known conservation laws and an indepen
 
 ![Comparison with SIMPLE. Left: trapped 3.5 MeV alpha particle orbit in the precise QH equilibrium. Right: loss fraction for 5000 3.5 MeV alpha particles in the precise QA equilibrium. \label{fig:simple_orbit}](figures/combined_figure_2.png)
 
-Installation instructions and API documentation are available at [https://firm3d.readthedocs.io/](https://firm3d.readthedocs.io/). Examples are available in the repository at [https://github.com/ColumbiaStellaratorTheory/firm3d](https://github.com/ColumbiaStellaratorTheory/firm3d). FIRM3D is released under the MIT License. A suite of unit and regression tests is run automatically on CPUs and GPUs via continuous integration on GitHub Actions.
+Installation instructions and API documentation are available at [https://firm3d.readthedocs.io/](https://firm3d.readthedocs.io/). Examples are available in the repository at [https://github.com/ColumbiaStellaratorTheory/firm3d](https://github.com/ColumbiaStellaratorTheory/firm3d). FIRM3D is released under the GNU Lesser General Public License version 3 (LGPLv3). A suite of unit and regression tests is run automatically on CPUs and GPUs via continuous integration on GitHub Actions.
 
 # Research impact statement
 

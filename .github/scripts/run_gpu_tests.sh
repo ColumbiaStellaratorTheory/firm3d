@@ -39,6 +39,8 @@ conda activate firm3d-ci
 cd "$FIRM3D_DIR"
 echo "--- Installing firm3d ---"
 export CMAKE_BUILD_PARALLEL_LEVEL=${SLURM_CPUS_PER_TASK:-32}
+# This non-isolated build needs the metadata backend and a fallback for system Boost.
+python -m pip install "setuptools>=77.0.3" "boost-headers==1.85.0.post1"
 env CC=cc CXX=CC CUDAARCHS=native pip install -v --no-build-isolation -e ".[dev]" 2>&1 | tee "$WORK_DIR/build.log"
 
 if ! grep -q "GPU bindings will be compiled with" "$WORK_DIR/build.log"; then
