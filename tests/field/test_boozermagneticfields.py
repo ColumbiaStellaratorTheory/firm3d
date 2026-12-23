@@ -1446,6 +1446,31 @@ class TestingBoozerRadialInterpolantSums(unittest.TestCase):
         np.testing.assert_array_equal(bri.modB(), modB)
         np.testing.assert_array_equal(bri.G(), G)
 
+    def test_K_spectrum_matches_pointwise(self):
+        """
+        compute_K transforms by partial summation over the angle grid when
+        the Boozer modes fill an (m, n) rectangle; it must reproduce the
+        pointwise C++ sums, which are used otherwise.
+        """
+
+        class PointwiseK(BoozerRadialInterpolant):
+            # No mode rectangle: compute_K and _compute_impl take the
+            # pointwise C++ paths.
+            def _mode_rectangle(self, first_mn, last_mn):
+                return None
+
+        for filename in (filename_mhd_wout, filename_mhd_lasym_wout):
+            kwargs = {"mpol": 8, "ntor": 8, "write_boozmn": False, "comm": comm}
+            bri = BoozerRadialInterpolant(filename, 3, **kwargs)
+            # Otherwise both would take the pointwise path.
+            assert bri._mode_rectangle(0, len(bri.xm_b)) is not None
+            reference = PointwiseK(filename, 3, **kwargs)
+            names = ["kmns_splines"] + (["kmnc_splines"] if bri.asym else [])
+            for name in names:
+                c = getattr(bri, name).c
+                c_ref = getattr(reference, name).c
+                assert np.max(np.abs(c - c_ref)) < 1e-11 * np.max(np.abs(c_ref))
+
 
 class TestingBoozerSplineField(unittest.TestCase):
     def test_boozersplinefield_initialization(self):
