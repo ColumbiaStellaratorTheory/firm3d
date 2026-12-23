@@ -67,6 +67,9 @@ protected:
     }
     shared_ptr<BoozerMagneticField> B0;
     Array2 points;
+    // (s, theta, zeta) columns of points, handed to B0; kept as a member so
+    // that set_points reuses it rather than allocating an array per call
+    Array2 points_b0;
     Array2 data_Phi;
     Array2 data_dPhidpsi, data_dPhidtheta, data_dPhidzeta, data_Phidot;
     Array2 data_alpha;
@@ -90,8 +93,13 @@ public:
         memcpy(points.data(), p.data(), 4 * npoints * sizeof(double));
         // Set points for B0 using the first three columns of p
         // (s, theta, zeta):
-        Array2 p_b0 = xt::view(p, xt::all(), xt::range(0, 3));
-        B0->set_points(p_b0);
+        points_b0.resize({npoints, 3});
+        for (long i = 0; i < npoints; ++i) {
+            points_b0(i, 0) = p(i, 0);
+            points_b0(i, 1) = p(i, 1);
+            points_b0(i, 2) = p(i, 2);
+        }
+        B0->set_points(points_b0);
     }
 
     Array2 get_points() {
@@ -620,6 +628,20 @@ public:
 
 private:
   std::vector<ShearAlfvenHarmonic*> harmonics;  // non-owning; parallel to waves
+  Array2 empty;  // stands in for the flux functions a vacuum B0 does not have
+
+  /* dst = src, element by element into dst's existing storage: the getters'
+   * destination is already sized like src (ShearAlfvenWave::X_ref resizes it),
+   * and copy-assigning a pytensor would allocate a new numpy array per call.
+   */
+  static void copy_values(Array2& dst, const Array2& src) {
+    if (dst.dimension() == src.dimension() && dst.shape(0) == src.shape(0)
+        && dst.shape(1) == src.shape(1)) {
+      std::copy(src.data(), src.data() + src.size(), dst.data());
+    } else {
+      dst = src;
+    }
+  }
   Array2 total_Phi, total_dPhidpsi, total_dPhidtheta, total_dPhidzeta,
       total_Phidot, total_alpha, total_alphadot, total_dalphadpsi,
       total_dalphadtheta, total_dalphadzeta;
@@ -646,7 +668,6 @@ private:
     auto& data_iota = B0->iota_ref();
     auto& data_G = B0->G_ref();
     auto& data_diotads = B0->diotads_ref();
-    Array2 empty;
     auto& data_I = vacuum ? empty : B0->I_ref();
     auto& data_dGds = vacuum ? empty : B0->dGds_ref();
     auto& data_dIds = vacuum ? empty : B0->dIds_ref();
@@ -733,42 +754,42 @@ private:
 
 protected:
   void _Phi_impl(Array2& Phi) override {
-    Phi = total_Phi;
+    copy_values(Phi, total_Phi);
   }
 
   void _dPhidpsi_impl(Array2& dPhidpsi) override {
-    dPhidpsi = total_dPhidpsi;
+    copy_values(dPhidpsi, total_dPhidpsi);
   }
 
   void _dPhidtheta_impl(Array2& dPhidtheta) override {
-    dPhidtheta = total_dPhidtheta;
+    copy_values(dPhidtheta, total_dPhidtheta);
   }
 
   void _dPhidzeta_impl(Array2& dPhidzeta) override {
-    dPhidzeta = total_dPhidzeta;
+    copy_values(dPhidzeta, total_dPhidzeta);
   }
 
   void _Phidot_impl(Array2& Phidot) override {
-    Phidot = total_Phidot;
+    copy_values(Phidot, total_Phidot);
   }
 
   void _alpha_impl(Array2& alpha) override {
-    alpha = total_alpha;
+    copy_values(alpha, total_alpha);
   }
 
   void _dalphadpsi_impl(Array2& dalphadpsi) override {
-    dalphadpsi = total_dalphadpsi;
+    copy_values(dalphadpsi, total_dalphadpsi);
   }
 
   void _dalphadtheta_impl(Array2& dalphadtheta) override {
-    dalphadtheta = total_dalphadtheta;
+    copy_values(dalphadtheta, total_dalphadtheta);
   }
 
   void _dalphadzeta_impl(Array2& dalphadzeta) override {
-    dalphadzeta = total_dalphadzeta;
+    copy_values(dalphadzeta, total_dalphadzeta);
   }
 
   void _alphadot_impl(Array2& alphadot) override {
-    alphadot = total_alphadot;
+    copy_values(alphadot, total_alphadot);
   }
 };
