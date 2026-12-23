@@ -2,7 +2,7 @@ name: Perlmutter GPU CI
 
 # Runs GPU tests on NERSC Perlmutter via a self-hosted Actions runner.
 # The runner must be running on a Perlmutter login node; see
-# install/perlmutter/setup_ci_env.sh for the one-time environment setup.
+# .github/scripts/setup_ci_env.sh for the one-time environment setup.
 #
 # Required: NERSC_ACCOUNT GitHub secret (SLURM project account, e.g. m4505)
 
@@ -62,17 +62,11 @@ jobs:
 
           JOB_ID=$(
             account=$NERSC_ACCOUNT
-            batch_args=(--account="$account" --output="$WORK_DIR/slurm-%j.out")
-            test_args=("$WORK_DIR/run_gpu_tests.sh" "$WORK_DIR" "$FIRM3D_DIR")
-            if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
-              # Keep SLURM_SUBMIT_DIR and the build outside the Actions workspace.
-              cd "$WORK_DIR" || exit 1
-              batch_args+=(--export=NONE)
-              test_args+=(--isolate)
-            fi
             unset NERSC_ACCOUNT "${!GITHUB_@}" "${!ACTIONS_@}" "${!RUNNER_@}"
             set -o pipefail
-            sbatch "${batch_args[@]}" "${test_args[@]}" \
+            sbatch --account="$account" \
+              --output="$WORK_DIR/slurm-%j.out" \
+              "$WORK_DIR/run_gpu_tests.sh" "$WORK_DIR" "$FIRM3D_DIR" \
               | awk '{print $NF}')
           echo "Submitted SLURM job $JOB_ID"
           # Cancel the job if this step is cancelled or the runner dies.
@@ -274,8 +268,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: base-checkout
-          # Fetch dependencies before the Slurm builds lose network access.
-          submodules: true
           persist-credentials: false
 
       - name: Checkout the verified test merge
@@ -283,25 +275,15 @@ jobs:
         with:
           ref: ${{ needs.verify-fork.outputs.merge_sha }}
           path: pr-checkout
-          submodules: true
           persist-credentials: false
-
-      - name: Stage independent builds outside the runner workspace
-        id: scratch
-        run: |
-          root=$(mktemp -d "${PSCRATCH:?}/firm3d-ci.XXXXXXXX")
-          echo "path=$root" >> "$GITHUB_OUTPUT"
-          mkdir "$root/base" "$root/merge"
-          cp -a base-checkout "$root/base/source"
-          cp -a pr-checkout "$root/merge/source"
 
       - name: Test master
         id: slurm_base
         working-directory: base-checkout
         env:
           NERSC_ACCOUNT: ${{ secrets.NERSC_ACCOUNT }}
-          FIRM3D_DIR: ${{ steps.scratch.outputs.path }}/base/source
-          WORK_DIR: ${{ steps.scratch.outputs.path }}/base
+          FIRM3D_DIR: ${{ github.workspace }}/base-checkout
+          WORK_DIR: ${{ runner.temp }}/firm3d-base-${{ github.sha }}
         run: *submit
 
       - name: Test the verified merge with the master batch script
@@ -309,30 +291,15 @@ jobs:
         working-directory: base-checkout
         env:
           NERSC_ACCOUNT: ${{ secrets.NERSC_ACCOUNT }}
-          FIRM3D_DIR: ${{ steps.scratch.outputs.path }}/merge/source
-          WORK_DIR: ${{ steps.scratch.outputs.path }}/merge
+          FIRM3D_DIR: ${{ github.workspace }}/pr-checkout
+          WORK_DIR: ${{ runner.temp }}/firm3d-${{ github.sha }}
         run: *submit
-
-      - name: Collect timing data
-        if: ${{ !cancelled() && steps.slurm.outcome != 'skipped' }}
-        env:
-          ROOT: ${{ steps.scratch.outputs.path }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/firm3d-base-$GITHUB_SHA" "$RUNNER_TEMP/firm3d-$GITHUB_SHA"
-          find "$ROOT/base" -maxdepth 1 -type f -name 'gpu_*_results.json' -exec cp {} "$RUNNER_TEMP/firm3d-base-$GITHUB_SHA/" \;
-          find "$ROOT/merge" -maxdepth 1 -type f -name 'gpu_*_results.json' -exec cp {} "$RUNNER_TEMP/firm3d-$GITHUB_SHA/" \;
 
       - name: Compare against master
         id: compare
         if: ${{ !cancelled() && steps.slurm.outcome != 'skipped' }}
         working-directory: base-checkout
         run: *compare
-
-      - name: Remove staged builds
-        if: always() && steps.scratch.outputs.path != ''
-        env:
-          ROOT: ${{ steps.scratch.outputs.path }}
-        run: rm -rf -- "$ROOT"
 
       - *cleanup
 
