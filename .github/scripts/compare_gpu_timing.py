@@ -15,6 +15,7 @@ Example:
 
 import argparse
 import json
+from pathlib import Path
 
 
 def load(path):
@@ -23,6 +24,23 @@ def load(path):
             return json.load(f)
     except FileNotFoundError:
         return {}
+
+
+def is_new_benchmark(base_path, pr_path):
+    """A new benchmark must be listed by the PR and absent from the base suite."""
+    base, pr = Path(base_path), Path(pr_path)
+    try:
+        base_files = base.with_name("benchmarks.txt").read_text().splitlines()
+        pr_files = pr.with_name("benchmarks.txt").read_text().splitlines()
+    except FileNotFoundError:
+        # Older batch scripts did not record the benchmark list.
+        return False
+    return (
+        bool(base_files)
+        and base.name == pr.name
+        and pr.name in pr_files
+        and pr.name not in base_files
+    )
 
 
 def fmt(val, spec=".4f"):
@@ -88,13 +106,12 @@ def format_timing_table(base, pr):
     return "\n".join(lines)
 
 
-def format_example(base_path, pr_path, example_name):
+def format_example(base, pr, example_name, *, new_benchmark=False):
     """Build the markdown section for a single example."""
-    base = load(base_path)
-    pr = load(pr_path)
-
     missing_note = ""
-    if not base or not pr:
+    if new_benchmark:
+        missing_note = "New benchmark. No baseline timing is available.\n\n"
+    elif not base or not pr:
         missing = []
         if not base:
             missing.append("base")
@@ -155,10 +172,20 @@ def parse_args():
 
 def main():
     examples, output_path, pr_status, base_status = parse_args()
-    sections = [
-        format_example(base_path, pr_path, example_name)
-        for base_path, pr_path, example_name in examples
-    ]
+    sections = []
+    missing = []
+    for base_path, pr_path, example_name in examples:
+        base, pr = load(base_path), load(pr_path)
+        new_benchmark = False
+        if base_status == "success" and not base:
+            new_benchmark = bool(pr) and is_new_benchmark(base_path, pr_path)
+            if not new_benchmark:
+                missing.append(base_path)
+        sections.append(
+            format_example(base, pr, example_name, new_benchmark=new_benchmark)
+        )
+        if pr_status == "success" and not pr:
+            missing.append(pr_path)
     status_note = ""
     if pr_status != "success":
         status_note += f"!!! PR GPU job did not succeed ({pr_status}).\n\n"
@@ -171,6 +198,10 @@ def main():
             f.write(output)
     else:
         print(output)
+
+    # Keep the partial report even if a successful job lost a file during collection.
+    if missing:
+        raise SystemExit("Missing GPU timing results: " + ", ".join(missing))
 
 
 if __name__ == "__main__":

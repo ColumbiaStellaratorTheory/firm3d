@@ -45,6 +45,7 @@ class GuidingCenterVacuumBoozerRHS : public BaseRHS {
         Array2 stz = xt::zeros<double>({1, 3});
         shared_ptr<BoozerMagneticField> field;
         double m, q, mu;
+        vector<double> state_scratch = vector<double>(4), deriv_scratch = vector<double>(4);
     public:
         int axis;
         double vnorm, tnorm;
@@ -61,7 +62,8 @@ class GuidingCenterVacuumBoozerRHS : public BaseRHS {
         void set_mu(double mu_new) override { mu = mu_new; }
 
         void operator()(const vector<double> &ys, vector<double> &dydt, const double t) override {
-            vector<double> stzv(Size), stzvdot(Size);
+            // member scratch: every entry is written below before it is read
+            vector<double> &stzv = state_scratch, &stzvdot = deriv_scratch;
             y_to_stzvt(ys, stzv, axis, vnorm, tnorm);
 
             stz(0, 0) = stzv[0];
@@ -74,7 +76,7 @@ class GuidingCenterVacuumBoozerRHS : public BaseRHS {
             double modB = field->modB_ref()(0);
             double G = field->G_ref()(0);
             double iota = field->iota_ref()(0);
-            auto modB_derivs = field->modB_derivs_ref();
+            auto& modB_derivs = field->modB_derivs_ref();
             double dmodBds = modB_derivs(0);
             double dmodBdtheta = modB_derivs(1);
             double dmodBdzeta = modB_derivs(2);
@@ -114,7 +116,11 @@ class GuidingCenterVacuumBoozerPerturbedRHS : public BaseRHS {
     private:
         Array2 stzt = xt::zeros<double>({1, 4});
         shared_ptr<ShearAlfvenWave> perturbed_field;
+        // B0 of perturbed_field, held so that each call does not copy the
+        // shared_ptr (get_B0 returns by value)
+        shared_ptr<BoozerMagneticField> field;
         double m, q, mu;
+        vector<double> state_scratch = vector<double>(5), deriv_scratch = vector<double>(5);
     public:
         int axis;
         double vnorm, tnorm;
@@ -130,6 +136,7 @@ class GuidingCenterVacuumBoozerPerturbedRHS : public BaseRHS {
             double tnorm=1
         ):
             perturbed_field(perturbed_field),
+            field(perturbed_field->get_B0()),
             m(m),
             q(q),
             mu(mu),
@@ -144,7 +151,8 @@ class GuidingCenterVacuumBoozerPerturbedRHS : public BaseRHS {
         void set_mu(double mu_new) override { mu = mu_new; }
 
         void operator()(const vector<double> &ys, vector<double> &dydt, const double t) override {
-            vector<double> stzvt(Size), stzvtdot(Size);
+            // member scratch: every entry is written below before it is read
+            vector<double> &stzvt = state_scratch, &stzvtdot = deriv_scratch;
             y_to_stzvt(ys, stzvt, axis, vnorm, tnorm);
 
             stzt(0, 0) = stzvt[0];
@@ -155,12 +163,11 @@ class GuidingCenterVacuumBoozerPerturbedRHS : public BaseRHS {
             double time = stzvt[4];
 
             perturbed_field->set_points(stzt);
-            auto field = perturbed_field->get_B0();
             auto psi0 = field->psi0;
             double modB = field->modB_ref()(0);
             double G = field->G_ref()(0);
             double iota = field->iota_ref()(0);
-            auto modB_derivs = field->modB_derivs_ref();
+            auto& modB_derivs = field->modB_derivs_ref();
             double dmodBdpsi = modB_derivs(0)/psi0;
             double dmodBdtheta = modB_derivs(1);
             double dmodBdzeta = modB_derivs(2);
@@ -220,7 +227,11 @@ class GuidingCenterNoKBoozerPerturbedRHS : public BaseRHS {
     private:
         Array2 stzt = xt::zeros<double>({1, 4});
         shared_ptr<ShearAlfvenWave> perturbed_field;
+        // B0 of perturbed_field, held so that each call does not copy the
+        // shared_ptr (get_B0 returns by value)
+        shared_ptr<BoozerMagneticField> field;
         double m, q, mu;
+        vector<double> state_scratch = vector<double>(5), deriv_scratch = vector<double>(5);
     public:
         int axis;
         double vnorm, tnorm;
@@ -236,6 +247,7 @@ class GuidingCenterNoKBoozerPerturbedRHS : public BaseRHS {
             double tnorm=1
         ):
         perturbed_field(perturbed_field),
+        field(perturbed_field->get_B0()),
         m(m),
         q(q),
         mu(mu),
@@ -250,7 +262,8 @@ class GuidingCenterNoKBoozerPerturbedRHS : public BaseRHS {
         void set_mu(double mu_new) override { mu = mu_new; }
 
         void operator()(const vector<double> &ys, vector<double> &dydt, const double t) override {
-            vector<double> stzvt(Size), stzvtdot(Size);
+            // member scratch: every entry is written below before it is read
+            vector<double> &stzvt = state_scratch, &stzvtdot = deriv_scratch;
             y_to_stzvt(ys, stzvt, axis, vnorm, tnorm);
 
             stzt(0, 0) = stzvt[0];
@@ -260,7 +273,6 @@ class GuidingCenterNoKBoozerPerturbedRHS : public BaseRHS {
             double v_par = stzvt[3];
 
             perturbed_field->set_points(stzt);
-            auto field = perturbed_field->get_B0();
             auto psi0 = field->psi0;
             double modB = field->modB_ref()(0);
             double G = field->G_ref()(0);
@@ -269,7 +281,7 @@ class GuidingCenterNoKBoozerPerturbedRHS : public BaseRHS {
             double dIdpsi = field->dIds_ref()(0)/psi0;
             double iota = field->iota_ref()(0);
             double diotadpsi = field->diotads_ref()(0)/psi0;
-            auto modB_derivs = field->modB_derivs_ref();
+            auto& modB_derivs = field->modB_derivs_ref();
             double dmodBdpsi = modB_derivs(0)/psi0;
             double dmodBdtheta = modB_derivs(1);
             double dmodBdzeta = modB_derivs(2);
@@ -328,6 +340,7 @@ class GuidingCenterNoKBoozerRHS : public BaseRHS {
         Array2 stz = xt::zeros<double>({1, 3});
         shared_ptr<BoozerMagneticField> field;
         double m, q, mu;
+        vector<double> state_scratch = vector<double>(4), deriv_scratch = vector<double>(4);
     public:
         int axis;
         double vnorm, tnorm;
@@ -344,7 +357,8 @@ class GuidingCenterNoKBoozerRHS : public BaseRHS {
         void set_mu(double mu_new) override { mu = mu_new; }
 
         void operator()(const vector<double> &ys, vector<double> &dydt, const double t) override {
-            vector<double> stzv(Size), stzvdot(Size);
+            // member scratch: every entry is written below before it is read
+            vector<double> &stzv = state_scratch, &stzvdot = deriv_scratch;
             y_to_stzvt(ys, stzv, axis, vnorm, tnorm);
 
             stz(0, 0) = stzv[0];
@@ -360,7 +374,7 @@ class GuidingCenterNoKBoozerRHS : public BaseRHS {
             double dGdpsi = field->dGds_ref()(0)/psi0;
             double dIdpsi = field->dIds_ref()(0)/psi0;
             double iota = field->iota_ref()(0);
-            auto modB_derivs = field->modB_derivs_ref();
+            auto& modB_derivs = field->modB_derivs_ref();
             double dmodBdpsi = modB_derivs(0)/psi0;
             double dmodBdtheta = modB_derivs(1);
             double dmodBdzeta = modB_derivs(2);
@@ -398,6 +412,7 @@ class GuidingCenterBoozerRHS : public BaseRHS {
         Array2 stz = xt::zeros<double>({1, 3});
         shared_ptr<BoozerMagneticField> field;
         double m, q, mu;
+        vector<double> state_scratch = vector<double>(4), deriv_scratch = vector<double>(4);
     public:
         static constexpr int Size = 4;
         int axis;
@@ -414,7 +429,8 @@ class GuidingCenterBoozerRHS : public BaseRHS {
         void set_mu(double mu_new) override { mu = mu_new; }
 
         void operator()(const vector<double> &ys, vector<double> &dydt, const double t) override {
-            vector<double> stzv(Size), stzvdot(Size);
+            // member scratch: every entry is written below before it is read
+            vector<double> &stzv = state_scratch, &stzvdot = deriv_scratch;
             y_to_stzvt(ys, stzv, axis, vnorm, tnorm);
 
             stz(0, 0) = stzv[0];
@@ -426,7 +442,7 @@ class GuidingCenterBoozerRHS : public BaseRHS {
             auto psi0 = field->psi0;
             double modB = field->modB_ref()(0);
             double K = field->K_ref()(0);
-            auto K_derivs = field->K_derivs_ref();
+            auto& K_derivs = field->K_derivs_ref();
             double dKdtheta = K_derivs(0);
             double dKdzeta = K_derivs(1);
 
@@ -435,7 +451,7 @@ class GuidingCenterBoozerRHS : public BaseRHS {
             double dGdpsi = field->dGds_ref()(0)/psi0;
             double dIdpsi = field->dIds_ref()(0)/psi0;
             double iota = field->iota_ref()(0);
-            auto modB_derivs = field->modB_derivs_ref();
+            auto& modB_derivs = field->modB_derivs_ref();
             double dmodBdpsi = modB_derivs(0)/psi0;
             double dmodBdtheta = modB_derivs(1);
             double dmodBdzeta = modB_derivs(2);

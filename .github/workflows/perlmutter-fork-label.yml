@@ -1,0 +1,53 @@
+name: Request Perlmutter GPU CI for a fork
+
+# Only handle GitHub metadata here. This workflow has write permissions and
+# must never check out code, run PR scripts, or run on the Perlmutter runner.
+on:
+  pull_request_target:
+    branches: [master]
+    types: [labeled]
+
+permissions:
+  pull-requests: write
+  actions: write
+
+jobs:
+  request:
+    if: >
+      github.event.label.name == 'GPU CI' &&
+      github.event.pull_request.head.repo.fork == true &&
+      github.event.pull_request.head.repo.full_name != github.repository &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consume the label and request the exact commit it identified
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LABELER: ${{ github.event.sender.login }}
+          LABELER_ID: ${{ github.event.sender.id }}
+          LABELER_TYPE: ${{ github.event.sender.type }}
+        shell: bash
+        run: |
+          # Remove even an unauthorized request so a maintainer can try again.
+          # A missing label or API failure must not start a job.
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api --silent --method DELETE "$repo/issues/$PR_NUMBER/labels/GPU%20CI"
+
+          # Triage users can label PRs too. Check the original sender's access.
+          if [[ $LABELER_TYPE != User ]] || ! gh api "$repo/collaborators/$LABELER/permission" |
+            jq -e --arg id "$LABELER_ID" '
+              (.user.id | tostring) == $id and
+              (.permission == "write" or .permission == "admin")
+            ' >/dev/null; then
+            echo "::error::A maintainer with write access must apply GPU CI."
+            exit 1
+          fi
+
+          # Never resolve the fork branch here. The receiving workflow on
+          # master checks that the PR is still open at the label event's SHA.
+          gh api --method POST "$repo/actions/workflows/perlmutter-ci.yml/dispatches" \
+            -H 'X-GitHub-Api-Version: 2026-03-10' -f ref=master \
+            -f "inputs[pr_number]=$PR_NUMBER" -f "inputs[head_sha]=$HEAD_SHA" \
+            --jq '.html_url'

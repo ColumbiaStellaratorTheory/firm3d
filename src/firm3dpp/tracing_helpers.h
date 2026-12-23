@@ -200,12 +200,12 @@ bool check_stopping_criteria(
     double tau_current,
     double dtau,
     double abstol,
-    vector<double> phases,
-    vector<double> n_zetas,
-    vector<double> m_thetas,
-    vector<double> omegas,
-    vector<shared_ptr<StoppingCriterion>> stopping_criteria,
-    vector<double> vpars,
+    const vector<double>& phases,
+    const vector<double>& n_zetas,
+    const vector<double>& m_thetas,
+    const vector<double>& omegas,
+    const vector<shared_ptr<StoppingCriterion>>& stopping_criteria,
+    const vector<double>& vpars,
     bool phases_stop,
     bool vpars_stop,
     int axis,
@@ -213,7 +213,11 @@ bool check_stopping_criteria(
     double tnorm
 )
 {
-    boost::math::tools::eps_tolerance<double> roottol(-int(std::log2(abstol)));
+    // The symplectic solver passes zero. Use Boost's default tolerance
+    // in that case to avoid converting log2(0) to an integer.
+    using root_tolerance = boost::math::tools::eps_tolerance<double>;
+    const auto roottol = abstol > 0 ? root_tolerance(-int(std::log2(abstol)))
+                                   : root_tolerance();
     uintmax_t rootmaxit = 200;
     vector<double> y(state_size), stzvt(state_size), stzvt_current(state_size);
 
