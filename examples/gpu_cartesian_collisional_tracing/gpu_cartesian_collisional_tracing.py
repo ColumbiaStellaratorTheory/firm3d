@@ -173,7 +173,7 @@ vpar_inits = initialize_velocity_uniform(v0, nparticles)
 # GPU once; the label is what the collision kick evaluates the thermal
 # profiles at, since the Cartesian state does not carry it.
 start_setup = time.perf_counter()
-field_gpu = CatapultCartesianField(bsh, sc_particle, flux_label=flux_label)
+field_gpu = CatapultCartesianField(bsh, sc_particle, flux_label=flux_label, gc=True)
 setup_time_dbl = time.perf_counter() - start_setup
 
 start_dbl = time.perf_counter()

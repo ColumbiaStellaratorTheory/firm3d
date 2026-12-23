@@ -74,7 +74,7 @@ vpar_inits = initialize_velocity_uniform(vpar0, nparticles)
 # particle that crossed the surface.
 # tabulate the field and the boundary distance for the GPU once; the tracing
 # and the check share it
-field_gpu = CatapultCartesianField(bsh, sc_particle)
+field_gpu = CatapultCartesianField(bsh, sc_particle, gc=True)
 
 res_tys, res_hits = trace_particles_cartesian_gpu(
     field_gpu,
