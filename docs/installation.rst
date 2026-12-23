@@ -118,7 +118,8 @@ Platform-specific conda scripts
 
 For an existing conda setup, the following scripts create a separate
 environment and prompt for its name or path. Run them from the **parent**
-of the ``firm3d`` checkout. Both scripts add conda-forge to your channels.
+of the ``firm3d`` checkout. The macOS and Perlmutter scripts add conda-forge
+to your configured channels.
 
 macOS
 ~~~~~
@@ -138,3 +139,22 @@ Perlmutter (NERSC)
 .. code-block:: bash
 
    bash firm3d/install/perlmutter/install_firm3d_perlmutter.sh
+
+Landau (Columbia)
+~~~~~~~~~~~~~~~~~
+
+The Landau script builds FIRM3D with the system GCC and the CUDA and MPI
+tools from the ``nvhpc/26.9`` module. It uses conda-forge without changing
+your configured channels.
+
+.. code-block:: bash
+
+   bash firm3d/install/landau/install_firm3d_landau.sh
+
+After installation, load the module and activate the environment. Replace
+``firm3d-gcc`` with the name or path you entered when prompted.
+
+.. code-block:: bash
+
+   module load nvhpc/26.9
+   conda activate firm3d-gcc
