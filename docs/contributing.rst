@@ -131,3 +131,24 @@ Development Workflow
 
 6. **Push and monitor CI**: Check GitHub Actions for automated tests
 7. **Submit a pull request**
+
+Perlmutter GPU CI for forks
+---------------------------
+
+For a fork PR targeting ``master``, a maintainer with write access can apply
+``GPU CI`` once per reviewed commit. Verify the current head before labeling.
+Treat approval as granting **full access to the shared NERSC account and
+its persistent GitHub Actions runner**. Changes to the runner can affect
+later jobs and expose their credentials.
+
+Review build scripts, dependencies, submodules, tests and examples. Reviewed
+forks use the same ``firm3d-ci`` environment as branches in this repository.
+Their code can access the network and modify shared files and packages.
+
+GitHub removes the label and checks that the PR is still at the labeled SHA.
+The workflow tests GitHub's merge of that commit with ``master`` and compares
+it with the same ``master`` parent. If the merge is unavailable or stale, the
+workflow stops before submitting a job. Check the PR and reapply the label
+to retry or after reviewing a new push.
+
+Follow **Perlmutter GPU CI (fork)** on the PR for results and timings.
