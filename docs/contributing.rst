@@ -77,7 +77,10 @@ Perlmutter GPU CI for forks
 
 For a fork PR targeting ``master``, a maintainer with write access can apply
 ``GPU CI`` once per reviewed commit. Verify the current head before labeling.
-Treat approval as granting **full access to the shared NERSC account**.
+Treat approval as granting **full access to the shared NERSC account and
+its persistent GitHub Actions runner**. Changes to the runner can affect
+later jobs and expose their credentials.
+
 Review build scripts, dependencies, submodules, tests and examples. Reviewed
 forks use the same ``firm3d-ci`` environment as branches in this repository.
 Their code can access the network and modify shared files and packages.
