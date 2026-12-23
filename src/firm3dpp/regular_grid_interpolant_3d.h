@@ -2,6 +2,7 @@
 
 #include "simdhelpers.h"
 #include <map>
+#include <memory>
 #include <algorithm>
 #include <functional>
 #include <iostream>
@@ -112,6 +113,10 @@ class RegularGridInterpolant3D {
         // cells; it is sized nx*ny*nz from construction and evaluate_inplace()
         // keeps cell indices in range, so lookups index it directly.
         Vec local_vals_flat;
+        // The same blocks, when an MPI build put them in memory that the
+        // ranks of a node share read-only (build_local_vals_shared);
+        // local_vals_flat is then empty. Unmapped with the last copy.
+        std::shared_ptr<const double> shared_vals_flat;
         std::vector<int64_t> cell_offsets;
         std::vector<bool> skip_cell; // whether to skip each cell or not
         // since we are skipping some dofs, we need mappings into the list of
@@ -145,6 +150,14 @@ class RegularGridInterpolant3D {
         void evaluate_inplace(double x, double y, double z, double* res);
         void evaluate_local(double x, double y, double z, int cell_idx, double *res);
         void build_local_vals(); // build local_vals_flat/cell_offsets from vals, then free vals
+        void build_cell_offsets(); // cell_offsets from skip_cell
+        void fill_local_vals(double* dest) const; // write the per-cell blocks of vals to dest
+        const double* cell_vals() const {
+            return shared_vals_flat ? shared_vals_flat.get() : local_vals_flat.data();
+        }
+#ifdef USE_MPI
+        bool build_local_vals_shared(MPI_Comm comm); // as build_local_vals, once per node
+#endif
         Vec reconstruct_vals() const; // rebuild the dof-ordered vals array from local_vals_flat
 
         // Fill xsub/ysub/zsub (each of size last-first) with the coordinates
@@ -312,6 +325,11 @@ class RegularGridInterpolant3D {
         //                         for evaluation.
         std::map<std::string, std::vector<double>> get_interpolant_data() const;
         void set_interpolant_data(const std::map<std::string, std::vector<double>>& data);
+
+        // Whether the per-cell values live in memory shared by the ranks of
+        // a node (an MPI build on a node of several ranks) rather than in
+        // this process's own.
+        bool is_node_shared() const { return static_cast<bool>(shared_vals_flat); }
 };
 
 class UniformInterpolationRule : public InterpolationRule {

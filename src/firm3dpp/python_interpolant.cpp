@@ -15,8 +15,8 @@ namespace py = pybind11;
 using firm3dpp::mpi::get_mpi_comm_from_fortran;
 
 // Wrapper function for MPI version of interpolate_batch
-void interpolate_batch_mpi(RegularGridInterpolant3D<Array2>& self, 
-                           std::function<Vec(Vec, Vec, Vec)>& f, 
+void interpolate_batch_mpi(RegularGridInterpolant3D<Array2>& self,
+                           std::function<Vec(Vec, Vec, Vec)>& f,
                            long long fortran_handle) {
     MPI_Comm comm = get_mpi_comm_from_fortran(fortran_handle);
     self.interpolate_batch(f, comm);
@@ -45,7 +45,7 @@ void init_interpolant(py::module_ &m){
             )pbdoc")
         .def(py::init<InterpolationRule, RangeTriplet, RangeTriplet, RangeTriplet, int, bool, std::function<std::vector<bool>(Vec, Vec, Vec)>>())
         .def(py::init<InterpolationRule, RangeTriplet, RangeTriplet, RangeTriplet, int, bool>())
-        .def("interpolate_batch", 
+        .def("interpolate_batch",
              py::overload_cast<std::function<Vec(Vec, Vec, Vec)>&>(&RegularGridInterpolant3D<Array2>::interpolate_batch),
              "Interpolate a function by evaluating the function on all interpolation nodes simultanuously.")
 #ifdef USE_MPI
@@ -60,5 +60,7 @@ void init_interpolant(py::module_ &m){
         .def("evaluate_batch", &RegularGridInterpolant3D<Array2>::evaluate_batch, "Evaluate the interpolant at multiple points (faster than `evaluate` as it uses prefetching).")
         // Serialization for InterpolatedBoozerField save/load
         .def("get_interpolant_data", &RegularGridInterpolant3D<Array2>::get_interpolant_data)
-        .def("set_interpolant_data", &RegularGridInterpolant3D<Array2>::set_interpolant_data);
+        .def("set_interpolant_data", &RegularGridInterpolant3D<Array2>::set_interpolant_data)
+        .def("is_node_shared", &RegularGridInterpolant3D<Array2>::is_node_shared,
+             "Whether the values live in memory shared read-only by the MPI ranks of a node, as an MPI build on a node of several ranks puts them.");
 }
