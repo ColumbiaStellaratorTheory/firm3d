@@ -12,7 +12,7 @@
 #   firm3d_dir  - path to the firm3d checkout ($GITHUB_WORKSPACE on the runner)
 #
 # Expects a conda environment named "firm3d-ci" to already exist.
-# Create it once with tests/perlmutter/setup_ci_env.sh.
+# Create it once with .github/scripts/setup_ci_env.sh.
 
 set -euo pipefail
 
@@ -23,7 +23,7 @@ EXIT_CODE_FILE="$WORK_DIR/test_exit_code.txt"
 echo "=== firm3d GPU CI on $(hostname) ==="
 echo "Work dir  : $WORK_DIR"
 echo "Firm3d dir: $FIRM3D_DIR"
-echo "Commit    : $(git -C $FIRM3D_DIR rev-parse HEAD)"
+echo "Commit    : $(git -C "$FIRM3D_DIR" rev-parse HEAD)"
 echo "Started  : $(date)"
 
 # ── Modules ───────────────────────────────────────────────────────────────────
@@ -38,6 +38,8 @@ conda activate firm3d-ci
 # ── Build firm3d with CUDA ────────────────────────────────────────────────────
 cd "$FIRM3D_DIR"
 echo "--- Installing firm3d ---"
+# This non-isolated build needs the metadata backend and a fallback for system Boost.
+python -m pip install "setuptools>=77.0.3" "boost-headers==1.85.0.post1"
 env CC=cc CXX=CC pip install -v --no-build-isolation -e ".[dev]" 2>&1 | tee "$WORK_DIR/build.log"
 
 if ! grep -q "GPU bindings will be compiled with" "$WORK_DIR/build.log"; then
@@ -61,58 +63,40 @@ set -e
 
 python -m coverage xml -o "$WORK_DIR/coverage.xml" || true
 
-echo "$TEST_EXIT" > "$EXIT_CODE_FILE"
-echo "Finished: $(date)  (exit $TEST_EXIT)"
-if  [ "$TEST_EXIT" -ne 0 ]; then
-    exit $TEST_EXIT
+# A timeout during benchmarks must leave no success marker for the runner.
+echo "Unit tests finished: $(date)  (exit $TEST_EXIT)"
+if [ "$TEST_EXIT" -ne 0 ]; then
+    echo "$TEST_EXIT" > "$EXIT_CODE_FILE"
+    exit "$TEST_EXIT"
 fi
 
-# if the correctness tests were successful, run the regression tests
+# Run every benchmark, but only count it as successful if its timings were saved.
 export FIRM3D_GPU_BENCHMARK=1
+EXAMPLES_EXIT=0
+# Record the expected files so a PR can introduce a benchmark absent from its base.
+: > "$WORK_DIR/benchmarks.txt"
 
-set +e
-(cd examples/gpu_boozer_vacuum_tracing && python gpu_boozer_vacuum_tracing.py)
-BOOZER_VACUUM_EXIT=$?
-cp examples/gpu_boozer_vacuum_tracing/gpu_boozer_vacuum_tracing_results.json "$WORK_DIR/gpu_boozer_vacuum_tracing_results.json"
+run_benchmark() {
+    local example=$1
+    local result="${2:-$1}_results.json"
+    echo "$result" >> "$WORK_DIR/benchmarks.txt"
+    if (cd "examples/$example" && python "$example.py" &&
+        [[ -f $result && -s $result && ! -L $result ]] &&
+        cp "$result" "$WORK_DIR/"); then
+        echo "$example exit: 0"
+    else
+        echo "$example failed to run or save $result (exit $?)" >&2
+        EXAMPLES_EXIT=1
+    fi
+}
 
-(cd examples/gpu_boozer_finitebeta_tracing && python gpu_boozer_finitebeta_tracing.py)
-BOOZER_FINITEBETA_EXIT=$?
-cp examples/gpu_boozer_finitebeta_tracing/gpu_boozer_finitebeta_tracing_results.json "$WORK_DIR/gpu_boozer_finitebeta_tracing_results.json"
-
-(cd examples/gpu_saw_tracing && python gpu_saw_tracing.py)
-SAW_VACUUM_EXIT=$?
-cp examples/gpu_saw_tracing/gpu_boozer_saw_tracing_results.json "$WORK_DIR/gpu_boozer_saw_tracing_results.json"
-
-(cd examples/gpu_saw_nok_tracing && python gpu_saw_nok_tracing.py)
-SAW_NOK_EXIT=$?
-cp examples/gpu_saw_nok_tracing/gpu_saw_nok_tracing_results.json "$WORK_DIR/gpu_saw_nok_tracing_results.json"
-
-(cd examples/gpu_cartesian_tracing && python gpu_cartesian_tracing.py)
-CARTESIAN_EXIT=$?
-cp examples/gpu_cartesian_tracing/gpu_cartesian_tracing_results.json "$WORK_DIR/gpu_cartesian_tracing_results.json"
-
-(cd examples/gpu_cartesian_collisional_tracing && python gpu_cartesian_collisional_tracing.py)
-CARTESIAN_COLLISIONS_EXIT=$?
-cp examples/gpu_cartesian_collisional_tracing/gpu_cartesian_collisional_tracing_results.json "$WORK_DIR/gpu_cartesian_collisional_tracing_results.json"
-
-(cd examples/gpu_boozer_collisional_tracing && python gpu_boozer_collisional_tracing.py)
-BOOZER_COLLISONS_EXIT=$?
-cp examples/gpu_boozer_collisional_tracing/gpu_boozer_collisional_tracing_results.json "$WORK_DIR/gpu_boozer_collisional_tracing_results.json"
-set -e
-
-echo "boozer_vacuum_tracing exit    : $BOOZER_VACUUM_EXIT"
-echo "boozer_finitebeta_tracing exit: $BOOZER_FINITEBETA_EXIT"
-echo "saw_vacuum_tracing exit       : $SAW_VACUUM_EXIT"
-echo "saw_nok_tracing exit          : $SAW_NOK_EXIT"
-echo "cartesian_tracing exit : $CARTESIAN_EXIT"
-echo "cartesian_collisions_tracing exit : $CARTESIAN_COLLISIONS_EXIT"
-echo "boozer_collisions_tracing exit : $BOOZER_COLLISONS_EXIT"
-
-if [ "$BOOZER_VACUUM_EXIT" -ne 0 ] || [ "$BOOZER_FINITEBETA_EXIT" -ne 0 ] || [ "$SAW_VACUUM_EXIT" -ne 0 ] || [ "$CARTESIAN_EXIT" -ne 0 ] || [ "$CARTESIAN_COLLISIONS_EXIT" -ne 0 ] || [ "$BOOZER_COLLISONS_EXIT" -ne 0 ] || [ "$SAW_NOK_EXIT" -ne 0 ] ; then
-  EXAMPLES_EXIT=1
-else
-  EXAMPLES_EXIT=0
-fi
+run_benchmark gpu_boozer_vacuum_tracing
+run_benchmark gpu_boozer_finitebeta_tracing
+run_benchmark gpu_saw_tracing gpu_boozer_saw_tracing
+run_benchmark gpu_saw_nok_tracing
+run_benchmark gpu_cartesian_tracing
+run_benchmark gpu_cartesian_collisional_tracing
+run_benchmark gpu_boozer_collisional_tracing
 
 echo "$EXAMPLES_EXIT" > "$EXIT_CODE_FILE"
 echo "Finished: $(date)  (exit $EXAMPLES_EXIT)"
