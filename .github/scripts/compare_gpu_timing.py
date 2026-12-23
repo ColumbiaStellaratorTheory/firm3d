@@ -88,11 +88,8 @@ def format_timing_table(base, pr):
     return "\n".join(lines)
 
 
-def format_example(base_path, pr_path, example_name):
+def format_example(base, pr, example_name):
     """Build the markdown section for a single example."""
-    base = load(base_path)
-    pr = load(pr_path)
-
     missing_note = ""
     if not base or not pr:
         missing = []
@@ -155,10 +152,15 @@ def parse_args():
 
 def main():
     examples, output_path, pr_status, base_status = parse_args()
-    sections = [
-        format_example(base_path, pr_path, example_name)
-        for base_path, pr_path, example_name in examples
-    ]
+    sections = []
+    missing = []
+    for base_path, pr_path, example_name in examples:
+        base, pr = load(base_path), load(pr_path)
+        sections.append(format_example(base, pr, example_name))
+        if base_status == "success" and not base:
+            missing.append(base_path)
+        if pr_status == "success" and not pr:
+            missing.append(pr_path)
     status_note = ""
     if pr_status != "success":
         status_note += f"!!! PR GPU job did not succeed ({pr_status}).\n\n"
@@ -171,6 +173,10 @@ def main():
             f.write(output)
     else:
         print(output)
+
+    # Keep the partial report even if a successful job lost a file during collection.
+    if missing:
+        raise SystemExit("Missing GPU timing results: " + ", ".join(missing))
 
 
 if __name__ == "__main__":
