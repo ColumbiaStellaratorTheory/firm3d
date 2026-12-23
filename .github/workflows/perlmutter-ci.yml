@@ -143,54 +143,12 @@ jobs:
       - name: Submit SLURM job and wait (base)
         id: slurm_base
         if: github.event_name == 'pull_request' && steps.slurm.outcome == 'success'
+        working-directory: base-checkout
         env:
           NERSC_ACCOUNT: ${{ secrets.NERSC_ACCOUNT }}
+          FIRM3D_DIR: ${{ github.workspace }}/base-checkout
           WORK_DIR: ${{ runner.temp }}/firm3d-base-${{ github.sha }}
-        run: |
-            mkdir -p "$WORK_DIR"
-            cp base-checkout/.github/scripts/run_gpu_tests.sh "$WORK_DIR/run_gpu_tests.sh"
-
-            JOB_ID=$(sbatch \
-              --account="$NERSC_ACCOUNT" \
-              --output="$WORK_DIR/slurm-%j.out" \
-              "$WORK_DIR/run_gpu_tests.sh" "$WORK_DIR" "$GITHUB_WORKSPACE/base-checkout" \
-              | awk '{print $NF}')
-            echo "Submitted SLURM job $JOB_ID"
-            # Cancel the job if this step is cancelled or the runner dies.
-            trap 'scancel "$JOB_ID" 2>/dev/null || true' EXIT
-            trap 'exit 143' INT TERM
-
-            echo "Polling job $JOB_ID every 60 s..."
-            while true; do
-              # Touch a file so the login node doesn't consider this session idle.
-              touch "$WORK_DIR/.runner-keepalive"
-              STATE=$(squeue -j "$JOB_ID" -h -o '%T' 2>/dev/null || true)
-              echo "  $(date '+%H:%M:%S')  state: ${STATE:-DONE}"
-              case "$STATE" in
-                PENDING|CONFIGURING|RUNNING|COMPLETING) sleep 60 & wait $! ;;
-                FAILED|TIMEOUT|CANCELLED|OUT_OF_MEMORY)
-                  cat "$WORK_DIR/slurm-$JOB_ID.out" || true
-                  echo "::error::SLURM job ended in state: $STATE"
-                  exit 1 ;;
-                *) break ;;
-              esac
-            done
-
-            cat "$WORK_DIR/slurm-$JOB_ID.out"
-
-            if [ ! -f "$WORK_DIR/test_exit_code.txt" ]; then
-              echo "::error::SLURM job did not report a final result. Check for a timeout or crash."
-              exit 1
-            fi
-            EXIT_CODE=$(tr -d '[:space:]' < "$WORK_DIR/test_exit_code.txt")
-            if [ "$EXIT_CODE" != "0" ]; then
-              echo "::error::GPU tests failed (exit $EXIT_CODE)"
-              exit 1
-            fi
-            echo "All GPU tests passed."
-
-            # Record whether coverage was produced for the next step.
-            [ -f "$WORK_DIR/coverage.xml" ] && echo "coverage=true" >> "$GITHUB_OUTPUT" || true
+        run: *submit
 
       - name: Compare against base
         id: compare
