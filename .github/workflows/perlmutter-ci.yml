@@ -154,6 +154,8 @@ jobs:
           conda activate firm3d-ci
           # Preserve partial timings in the summary even when comparison fails.
           set -o pipefail
+          report="$RUNNER_TEMP/firm3d-$GITHUB_SHA/pr_comment.md"
+          status=0
           python .github/scripts/compare_gpu_timing.py \
             "${{ runner.temp }}/firm3d-base-${{ github.sha }}/gpu_boozer_vacuum_tracing_results.json" \
             "${{ runner.temp }}/firm3d-${{ github.sha }}/gpu_boozer_vacuum_tracing_results.json" \
@@ -178,13 +180,15 @@ jobs:
             "GC Cartesian Collisions" \
             --pr-status "${{ steps.slurm.outcome }}" \
             --base-status "${{ steps.slurm_base.outcome }}" \
-            | tee "$RUNNER_TEMP/firm3d-$GITHUB_SHA/pr_comment.md" > "$GITHUB_STEP_SUMMARY"
+            | tee "$report" > "$GITHUB_STEP_SUMMARY" || status=$?
+          if [[ -s $report ]]; then echo "report=$report" >> "$GITHUB_OUTPUT"; fi
+          exit "$status"
 
       - name: Comment PR with results
-        if: ${{ !cancelled() && steps.compare.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.compare.outputs.report != '' }}
         uses: thollander/actions-comment-pull-request@v3
         with:
-          file-path: ${{ runner.temp }}/firm3d-${{ github.sha }}/pr_comment.md
+          file-path: ${{ steps.compare.outputs.report }}
           comment-tag: gpu-regression-results
 
       - &cleanup

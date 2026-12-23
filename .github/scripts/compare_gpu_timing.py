@@ -15,6 +15,7 @@ Example:
 
 import argparse
 import json
+from pathlib import Path
 
 
 def load(path):
@@ -23,6 +24,23 @@ def load(path):
             return json.load(f)
     except FileNotFoundError:
         return {}
+
+
+def is_new_benchmark(base_path, pr_path):
+    """A new benchmark must be listed by the PR and absent from the base suite."""
+    base, pr = Path(base_path), Path(pr_path)
+    try:
+        base_files = base.with_name("benchmarks.txt").read_text().splitlines()
+        pr_files = pr.with_name("benchmarks.txt").read_text().splitlines()
+    except FileNotFoundError:
+        # Older batch scripts did not record the benchmark list.
+        return False
+    return (
+        bool(base_files)
+        and base.name == pr.name
+        and pr.name in pr_files
+        and pr.name not in base_files
+    )
 
 
 def fmt(val, spec=".4f"):
@@ -88,10 +106,12 @@ def format_timing_table(base, pr):
     return "\n".join(lines)
 
 
-def format_example(base, pr, example_name):
+def format_example(base, pr, example_name, *, new_benchmark=False):
     """Build the markdown section for a single example."""
     missing_note = ""
-    if not base or not pr:
+    if new_benchmark:
+        missing_note = "New benchmark. No baseline timing is available.\n\n"
+    elif not base or not pr:
         missing = []
         if not base:
             missing.append("base")
@@ -156,9 +176,14 @@ def main():
     missing = []
     for base_path, pr_path, example_name in examples:
         base, pr = load(base_path), load(pr_path)
-        sections.append(format_example(base, pr, example_name))
+        new_benchmark = False
         if base_status == "success" and not base:
-            missing.append(base_path)
+            new_benchmark = bool(pr) and is_new_benchmark(base_path, pr_path)
+            if not new_benchmark:
+                missing.append(base_path)
+        sections.append(
+            format_example(base, pr, example_name, new_benchmark=new_benchmark)
+        )
         if pr_status == "success" and not pr:
             missing.append(pr_path)
     status_note = ""

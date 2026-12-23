@@ -71,10 +71,13 @@ fi
 # Run every benchmark, but only count it as successful if its timings were saved.
 export FIRM3D_GPU_BENCHMARK=1
 EXAMPLES_EXIT=0
+# Record the expected files so a PR can introduce a benchmark absent from its base.
+: > "$WORK_DIR/benchmarks.txt"
 
 run_benchmark() {
     local example=$1
     local result="${2:-$1}_results.json"
+    echo "$result" >> "$WORK_DIR/benchmarks.txt"
     if (cd "examples/$example" && python "$example.py" &&
         [[ -f $result && -s $result && ! -L $result ]] &&
         cp "$result" "$WORK_DIR/"); then
