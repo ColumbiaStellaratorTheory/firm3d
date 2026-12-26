@@ -76,6 +76,10 @@ If given a ``VMEC`` output file, performs a Boozer coordinate transformation usi
 
 The one-time setup (computing Fourier coefficients of ``K`` and building splines) is parallelized over evaluation-grid points across CPUs, given the communicator ``comm``, with the resulting splines then broadcast to all ranks. Field evaluations themselves are parallelized over points with OpenMP. Because the guiding center tracing routines are also parallelized over CPUs with MPI, we don't recommend passing ``comm`` to ``BoozerRadialInterpolant`` if it is being passed to a tracing routine.
 
+The equilibrium gives :math:`|B|` on flux surfaces away from the magnetic axis. On the axis, where :math:`|B|` cannot depend on :math:`\theta`, all :math:`|B|` harmonics with poloidal mode number :math:`m > 0` are zero. Between the axis and the first surface they are interpolated in :math:`s` and do not follow their exact :math:`s^{m/2}` scaling. A particle that starts there leaves the axis more slowly than it should, the more so the closer to the axis it starts, and one that starts exactly at :math:`s = 0` may not leave it at all.
+
+With ``zero_axis_harmonics=False`` the harmonics are extrapolated to the axis instead, as in firm3d 2.0.0 and earlier: :math:`|B|` then varies with :math:`\theta` on the axis, and the energy of a particle changes when its orbit passes there. ``BoozerSplineField`` and ``InterpolatedBoozerField.from_booz_xform()`` take the same argument.
+
 .. note::
    For most use cases, it is recommended to use ``InterpolatedBoozerField.from_booz_xform()`` instead of creating a ``BoozerRadialInterpolant``. The ``from_booz_xform()`` method provides a more convenient interface (through the ``BoozerSplineField`` class) and is the preferred approach in most examples.
 
@@ -174,7 +178,7 @@ Usage Example
 InterpolatedBoozerField
 --------------------------
 
-This field interpolates a magnetic field on a regular grid in :math:`(s,\theta,\zeta)`. This resulting interpolant can then be evaluated very quickly inside the tracing loop.
+This field interpolates a magnetic field on a regular grid in :math:`(\sqrt{s},\theta,\zeta)`. This resulting interpolant can then be evaluated very quickly inside the tracing loop. The grid is uniform in :math:`\sqrt{s}` because :math:`|B|` varies like :math:`\sqrt{s}` next to the magnetic axis; the radial range ``srange`` and the evaluation points are given in :math:`s`.
 
 The recommended way to create an ``InterpolatedBoozerField`` from a ``booz_xform`` output file is using the ``from_booz_xform`` class method, which automatically handles the Boozer coordinate transformation and interpolation setup. Note that ``from_booz_xform`` also defaults to ``no_K=True``, excluding the K component unless ``no_K=False`` is passed explicitly.
 

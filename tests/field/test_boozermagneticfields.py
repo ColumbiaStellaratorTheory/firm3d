@@ -1031,7 +1031,9 @@ class TestingFiniteBeta(unittest.TestCase):
         old_err_Z = 1e6
         old_err_nu = 1e6
         old_err_K = 1e6
-        for n in [4, 8, 16]:
+        # With 4 cells, G and I are not resolved yet: they are smooth in s, and the
+        # grid is uniform in sqrt(s).
+        for n in [8, 16, 32]:
             ssteps = n
             thetasteps = n
             zetasteps = n

@@ -11,8 +11,8 @@ line changed.
 Field objects
 -------------
 
-The kernels read the field from a table on a grid in :math:`(s, \theta,
-\zeta)` (or :math:`(r, \phi, z)`). The table is built once, by an object that
+The kernels read the field from a table on a uniform grid in :math:`(\sqrt{s},
+\theta, \zeta)` (or :math:`(r, \phi, z)`). The table is built once, by an object that
 plays the role :class:`~firm3d.field.boozermagneticfield.InterpolatedBoozerField`
 plays on the CPU:
 

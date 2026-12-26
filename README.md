@@ -89,19 +89,19 @@ Field evaluations are parallelized over the number of Fourier harmonics over CPU
 are also parallelized over CPUs with MPI, we don't recommend passing `comm` to ``BoozerRadialInterpolant`` if it is
 being passed to a tracing routine.
 
-For comparisons involving particles born very close to the magnetic axis,
-`BoozerRadialInterpolant(..., zero_axis_harmonics=True)` sets the axis values
-of every poloidally varying $|B|$ harmonic to zero. It includes sine harmonics
-for asymmetric equilibria and uses derivatives of the resulting value splines
-throughout the radial interval. The default is `False`, preserving the existing
-linear axis extrapolation and independent derivative splines.
+The equilibrium gives $|B|$ on flux surfaces away from the magnetic axis. On the
+axis, where $|B|$ cannot depend on $\theta$, all $|B|$ harmonics with poloidal
+mode number $m > 0$ are zero. Between the axis and the first surface they are
+interpolated in $s$ and do not follow their exact $s^{m/2}$ scaling. A particle
+that starts there leaves the axis more slowly than it should, the more so the
+closer to the axis it starts, and one that starts exactly at $s = 0$ may not leave
+it at all.
 
-This option removes poloidal-angle dependence of $|B|$ at $s=0$ while preserving
-the supplied half-grid values. It changes the field between those surfaces,
-does not enforce the full $s^{m/2}$ near-axis scaling, and leaves the geometry,
-$K$, and flux profiles unchanged. It does not enable exact-axis orbit tracing.
-Build any `InterpolatedBoozerField` or `CatapultBoozerField` from the corrected
-radial interpolant to include the change in its tables.
+With `zero_axis_harmonics=False` the harmonics are extrapolated to the axis
+instead, as in firm3d 2.0.0 and earlier: $|B|$ then varies with $\theta$ on the
+axis, and the energy of a particle changes when its orbit passes there.
+`BoozerSplineField` and `InterpolatedBoozerField.from_booz_xform` take the same
+argument.
 
 ### Preparing `booz_xform` equilibrium
 
@@ -121,7 +121,7 @@ Equilibria produced with the [STELLOPT implementation](https://github.com/Prince
 
 ### InterpolatedBoozerField
 
-This field takes an existing ``BoozerMagneticField`` instance, such as [BoozerRadialInterpolant](#boozerradialinterpolant), and interpolates it on a regular grid in $(s,\theta,\zeta)$. This resulting interpolant can then be evaluated very quickly inside the tracing loop.
+This field takes an existing ``BoozerMagneticField`` instance, such as [BoozerRadialInterpolant](#boozerradialinterpolant), and interpolates it on a regular grid in $(\sqrt{s},\theta,\zeta)$. This resulting interpolant can then be evaluated very quickly inside the tracing loop. The grid is uniform in $\sqrt{s}$ because $|B|$ varies like $\sqrt{s}$ next to the magnetic axis; the radial range `srange` and the evaluation points are given in $s$.
 
 ## Shear Alfvén wave field classes
 

@@ -58,8 +58,8 @@ class CatapultBoozerField(_CatapultBoozerTable):
     An equilibrium magnetic field in Boozer coordinates tabulated for CATAPULT.
 
     The GPU kernels read the field from a table of :math:`|B|`, its
-    derivatives, :math:`G`, :math:`I` and :math:`\iota` on a grid in
-    :math:`(s, \theta, \zeta)`. This class builds that table once, at a chosen
+    derivatives, :math:`G`, :math:`I` and :math:`\iota` on a grid that is uniform
+    in :math:`(\sqrt{s}, \theta, \zeta)`. This class builds that table once, at a chosen
     resolution and precision, so that it can be reused across tracing calls;
     it is the GPU counterpart of :class:`InterpolatedBoozerField`. Pass it as
     the ``field`` argument of :func:`trace_particles_boozer_gpu` or
@@ -81,8 +81,8 @@ class CatapultBoozerField(_CatapultBoozerTable):
 
     Attributes:
         dtype: The numpy dtype matching ``precision``.
-        srange, trange, zrange: ``(start, end, npoints)`` of the grid in each
-            coordinate.
+        srange, trange, zrange: ``(start, end, npoints)`` of the grid in
+            :math:`\sqrt{s}`, :math:`\theta` and :math:`\zeta`.
         quad_info: The tabulated field, in ``dtype``.
         maxJ: The largest Jacobian seen on the grid, for rejection sampling
             of positions.
@@ -136,8 +136,8 @@ class CatapultPerturbedBoozerField(_CatapultBoozerTable):
 
     Attributes:
         dtype: The numpy dtype matching ``precision``.
-        srange, trange, zrange: ``(start, end, npoints)`` of the grid in each
-            coordinate.
+        srange, trange, zrange: ``(start, end, npoints)`` of the grid in
+            :math:`\sqrt{s}`, :math:`\theta` and :math:`\zeta`.
         quad_info: The tabulated equilibrium, in ``dtype``.
         maxJ: The largest Jacobian seen on the grid, for rejection sampling
             of positions.
