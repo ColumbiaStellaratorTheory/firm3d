@@ -64,7 +64,7 @@ HAS_CUDA = hasattr(firm3dpp, "test_gpu_interpolation")
 n_test_pts = 10000
 
 
-def check_single_precision(testcase, run, tmax, columns, factor=3.0):
+def check_single_precision(testcase, run, tmax, columns, factor=3.0, compare=None):
     """
     Single precision holds to the orbits' own sensitivity: run(precision, tol)
     returns the (nparticles, 5) final states, and per column the median and
@@ -72,10 +72,19 @@ def check_single_precision(testcase, run, tmax, columns, factor=3.0):
     |double at tol/10 - double|. That the single precision kernel ran at all
     is checked by the states differing: were a float32 array converted to
     double by the wrong binding, they would be identical.
+
+    compare: mask of the particles the percentiles are taken over, by default
+    all. Those that start on the magnetic axis have to be left out: dB/dtheta
+    vanishes there, so they hardly move, and what is left of their motion is
+    rounding in either precision. They still have to end at a finite state.
     """
     out64 = run("double", 1e-8)
     out32 = run("single", 1e-8)
     tighter = run("double", 1e-9)
+    for out in (out64, out32, tighter):
+        testcase.assertTrue(np.all(np.isfinite(out)))
+    if compare is None:
+        compare = np.ones(len(out64), dtype=bool)
     diff = out32[:, columns] - out64[:, columns]
     reference = tighter[:, columns] - out64[:, columns]
     testcase.assertTrue(np.any(diff != 0), "single precision matched double exactly")
@@ -84,8 +93,8 @@ def check_single_precision(testcase, run, tmax, columns, factor=3.0):
     testcase.assertTrue(np.all(out32[survived, 0] >= 0.999 * tmax))
     for c in range(diff.shape[1]):
         for q in (50, 90):
-            got = np.percentile(np.abs(diff[:, c]), q)
-            ref = np.percentile(np.abs(reference[:, c]), q)
+            got = np.percentile(np.abs(diff[compare, c]), q)
+            ref = np.percentile(np.abs(reference[compare, c]), q)
             testcase.assertLessEqual(
                 got,
                 factor * ref + 1e-12,
@@ -875,7 +884,8 @@ class TestGPUTracingBoozerVacuum(unittest.TestCase):
             )
             return final_states(res_tys)
 
-        check_single_precision(self, run, 1e-6, [1, 2, 4])
+        off_axis = stz[:, 0] > 0
+        check_single_precision(self, run, 1e-6, [1, 2, 4], compare=off_axis)
 
     def test_cpu_format(self):
         # trace_particles_boozer_gpu returns what trace_particles_boozer
@@ -1009,7 +1019,8 @@ class TestGPUTracingBoozerFiniteBeta(unittest.TestCase):
             )
             return final_states(res_tys)
 
-        check_single_precision(self, run, 1e-6, [1, 2, 4])
+        off_axis = stz[:, 0] > 0
+        check_single_precision(self, run, 1e-6, [1, 2, 4], compare=off_axis)
 
 
 @unittest.skipUnless(HAS_CUDA, "CUDA support not available")
@@ -1111,7 +1122,8 @@ class TestGPUTracingBoozerVacuumSAW(unittest.TestCase):
             )
             return final_states(res_tys)
 
-        check_single_precision(self, run, 1e-6, [1, 2, 4])
+        off_axis = stz[inside, 0] > 0
+        check_single_precision(self, run, 1e-6, [1, 2, 4], compare=off_axis)
 
 
 @unittest.skipUnless(HAS_CUDA, "CUDA support not available")
@@ -1206,7 +1218,8 @@ class TestGPUTracingBoozerNoKSAW(unittest.TestCase):
             )
             return final_states(res_tys)
 
-        check_single_precision(self, run, 1e-6, [1, 2, 4])
+        off_axis = stz[:, 0] > 0
+        check_single_precision(self, run, 1e-6, [1, 2, 4], compare=off_axis)
 
 
 @unittest.skipUnless(HAS_SIMSOPT and HAS_CUDA, "simsopt or CUDA not available")
