@@ -12,6 +12,7 @@
 #
 import os
 import sys
+from importlib import metadata
 
 sys.path.insert(0, os.path.abspath(".."))
 sys.path.insert(0, os.path.abspath("../src"))
@@ -23,7 +24,10 @@ copyright = "2024, FIRM3D Contributors"
 author = "FIRM3D Contributors"
 
 # The full version, including alpha/beta/rc tags
-release = "0.1.0"
+try:
+    release = metadata.version("firm3d")
+except metadata.PackageNotFoundError:
+    release = "development"
 
 # -- General configuration ---------------------------------------------------
 

@@ -94,9 +94,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
               this->field->set_points(old_points_py);
               status_psip = true;
           }
-          Array2 stz = this->get_points_ref();
+          Array2& stz = this->get_points_ref();
           points_sym.resize({npoints, 3});
-          Array2 stz0 = this->get_sym_points_ref();
+          Array2& stz0 = this->get_sym_points_ref();
           exploit_fluxfunction_points(stz, stz0);
           interp_psip->evaluate_batch(stz0, psip);
       }
@@ -116,9 +116,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_G = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz0 = this->get_sym_points_ref();
+            Array2& stz0 = this->get_sym_points_ref();
             exploit_fluxfunction_points(stz, stz0);
             interp_G->evaluate_batch(stz0, G);
         }
@@ -138,9 +138,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_I = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz0 = this->get_sym_points_ref();
+            Array2& stz0 = this->get_sym_points_ref();
             exploit_fluxfunction_points(stz, stz0);
             interp_I->evaluate_batch(stz0, I);
         }
@@ -160,9 +160,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_iota = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz0 = this->get_sym_points_ref();
+            Array2& stz0 = this->get_sym_points_ref();
             exploit_fluxfunction_points(stz, stz0);
             interp_iota->evaluate_batch(stz0, iota);
         }
@@ -182,9 +182,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_dGds = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz0 = this->get_sym_points_ref();
+            Array2& stz0 = this->get_sym_points_ref();
             exploit_fluxfunction_points(stz, stz0);
             interp_dGds->evaluate_batch(stz0, dGds);
         }
@@ -204,9 +204,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_dIds = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz0 = this->get_sym_points_ref();
+            Array2& stz0 = this->get_sym_points_ref();
             exploit_fluxfunction_points(stz, stz0);
             interp_dIds->evaluate_batch(stz0, dIds);
         }
@@ -226,9 +226,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_diotads = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz0 = this->get_sym_points_ref();
+            Array2& stz0 = this->get_sym_points_ref();
             exploit_fluxfunction_points(stz, stz0);
             interp_diotads->evaluate_batch(stz0, diotads);
         }
@@ -248,9 +248,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_K = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz_sym = this->get_sym_points_ref();
+            Array2& stz_sym = this->get_sym_points_ref();
             exploit_symmetries_points(stz, stz_sym);
             interp_K->evaluate_batch(stz_sym, K);
             if(stellsym){
@@ -273,9 +273,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_dKdtheta = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz_sym = this->get_sym_points_ref();
+            Array2& stz_sym = this->get_sym_points_ref();
             exploit_symmetries_points(stz, stz_sym);
             interp_dKdtheta->evaluate_batch(stz_sym, dKdtheta);
         }
@@ -295,9 +295,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_dKdzeta = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz_sym = this->get_sym_points_ref();
+            Array2& stz_sym = this->get_sym_points_ref();
             exploit_symmetries_points(stz, stz_sym);
             interp_dKdzeta->evaluate_batch(stz_sym, dKdzeta);
         }
@@ -317,9 +317,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_K_derivs = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz_sym = this->get_sym_points_ref();
+            Array2& stz_sym = this->get_sym_points_ref();
             exploit_symmetries_points(stz, stz_sym);
             interp_K_derivs->evaluate_batch(stz_sym, K_derivs);
         }
@@ -339,9 +339,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_nu = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz_sym = this->get_sym_points_ref();
+            Array2& stz_sym = this->get_sym_points_ref();
             exploit_symmetries_points(stz, stz_sym);
             interp_nu->evaluate_batch(stz_sym, nu);
             if (stellsym) {
@@ -364,9 +364,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 this->field->set_points(old_points_py);
                 status_dnudtheta = true;
             }
-            Array2 stz = this->get_points_ref();
+            Array2& stz = this->get_points_ref();
             points_sym.resize({npoints, 3});
-            Array2 stz_sym = this->get_sym_points_ref();
+            Array2& stz_sym = this->get_sym_points_ref();
             exploit_symmetries_points(stz, stz_sym);
             interp_dnudtheta->evaluate_batch(stz_sym, dnudtheta);
         }
