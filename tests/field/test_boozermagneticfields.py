@@ -1,6 +1,12 @@
 import functools
+import itertools
+import pickle
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 from scipy.interpolate import InterpolatedUnivariateSpline
@@ -48,6 +54,57 @@ try:
     comm = MPI.COMM_WORLD
 except ImportError:
     comm = None
+
+
+class ThreadComm:
+    """
+    One rank of a stand-in for an MPI communicator. The ranks are threads of this
+    process, so a test of several ranks needs neither mpiexec nor mpi4py.
+    """
+
+    def __init__(self, rank, size, barrier, sent):
+        self.rank = rank
+        self.size = size
+        self._barrier = barrier
+        self._sent = sent
+
+    def _allgather(self, data):
+        # Pickled, so that every rank gets a copy of its own, as from mpi4py.
+        self._sent[self.rank] = pickle.dumps(data)
+        self._barrier.wait()
+        received = [pickle.loads(sent) for sent in self._sent]
+        self._barrier.wait()
+        return received
+
+    def bcast(self, data, root=0):
+        return self._allgather(data)[root]
+
+    def Allreduce(self, sendbuf, recvbuf, op):
+        recvbuf[...] = op(self._allgather(sendbuf[0]))
+
+
+def run_on_ranks(size, function):
+    """
+    Call ``function(comm)`` on every rank of a ``ThreadComm`` with ``size`` ranks and
+    return the results in the order of the ranks.
+    """
+    barrier = threading.Barrier(size, timeout=60)
+    sent = [None] * size
+
+    def run(rank):
+        try:
+            return function(ThreadComm(rank, size, barrier, sent))
+        except Exception:
+            barrier.abort()  # the other ranks would wait for this one
+            raise
+
+    with ThreadPoolExecutor(size) as pool:
+        futures = [pool.submit(run, rank) for rank in range(size)]
+    for error in [future.exception() for future in futures]:
+        # The rank that failed says more than the ranks that waited for it.
+        if error and not isinstance(error, threading.BrokenBarrierError):
+            raise error
+    return [future.result() for future in futures]
 
 
 class TestingAnalytic(unittest.TestCase):
@@ -1669,6 +1726,51 @@ class TestingBoozerSplineField(unittest.TestCase):
         assert np.allclose(nu_derivs[:, 0], bsf.dnuds()[:, 0])
         assert np.allclose(nu_derivs[:, 1], bsf.dnudtheta()[:, 0])
         assert np.allclose(nu_derivs[:, 2], bsf.dnudzeta()[:, 0])
+
+    @staticmethod
+    def _evaluate_all(filename, spline_deriv, comm):
+        """Every quantity of a small BoozerSplineField at three points."""
+        bsf = BoozerSplineField(
+            filename,
+            ntheta=4,
+            nzeta=4,
+            no_K=False,
+            comm=comm,
+            spline_deriv=spline_deriv,
+        )
+        bsf.set_points(np.array([[0.3, 0.7, 0.2], [0.6, 2.0, 0.1], [0.8, 4.5, 0.4]]))
+        names = ["psip", "G", "dGds", "I", "dIds", "iota", "diotads"]
+        names += ["K", "dKdtheta", "dKdzeta"]
+        for name in ["modB", "R", "Z", "nu"]:
+            names += [name, f"d{name}ds", f"d{name}dtheta", f"d{name}dzeta"]
+        return {name: np.copy(getattr(bsf, name)()) for name in names}
+
+    def test_boozersplinefield_on_several_ranks(self):
+        """
+        Every rank holds the field that a single process computes. Without
+        stellarator symmetry each quantity is the sum of two transforms.
+        """
+        for filename, spline_deriv in itertools.product(
+            [filename_mhd_lasym, filename_vac], [True, False]
+        ):
+            evaluate = functools.partial(self._evaluate_all, filename, spline_deriv)
+            expected = evaluate(None)
+            # The module takes DOUBLE and SUM from mpi4py, which may be missing.
+            with mock.patch(
+                "firm3d.field.boozermagneticfield.MPI",
+                SimpleNamespace(DOUBLE=None, SUM=sum),
+            ):
+                ranks = run_on_ranks(3, evaluate)
+            for rank, name in itertools.product(range(3), expected):
+                with self.subTest(
+                    file=Path(filename).name,
+                    spline_deriv=spline_deriv,
+                    rank=rank,
+                    quantity=name,
+                ):
+                    np.testing.assert_allclose(
+                        ranks[rank][name], expected[name], rtol=1e-12, atol=1e-12
+                    )
 
 
 class TestingShearAlfvenWavesSuperposition(unittest.TestCase):
