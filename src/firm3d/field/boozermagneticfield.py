@@ -940,6 +940,7 @@ class BoozerSplineField(BoozerMagneticField):
         field_type=None,
         comm=None,
         spline_deriv=True,
+        zero_axis_harmonics=True,
     ):
         r"""
         Initialize a BoozerSplineField object. The field is interpolated on the
@@ -992,6 +993,20 @@ class BoozerSplineField(BoozerMagneticField):
                 evaluated for the angles, and centered differences are used for the
                 radial derivative. While ``False`` is more accurate, ``True`` is faster
                 due to a reduction in the number of spline evaluations.
+            zero_axis_harmonics: (bool) If ``True``, all :math:`|B|` harmonics with
+                poloidal mode number :math:`m > 0` are zero on the magnetic axis, so
+                that :math:`|B|` has one value there for every :math:`\theta`. The
+                radial derivative of :math:`|B|` is then the derivative of its
+                spline, also if ``spline_deriv`` is ``False``. The surfaces of the
+                equilibrium keep their values, and :math:`K`, :math:`R`, :math:`Z`
+                and :math:`\nu` do not change. Between the axis and the first
+                surface the harmonics do not follow the exact :math:`s^{m/2}`
+                scaling: a particle that starts there leaves the axis more slowly
+                than it should, and one that starts exactly at :math:`s = 0` may
+                not leave it at all. If ``False``, the spline through the surfaces
+                is extended to the axis, as in firm3d 2.0.0 and earlier, and
+                :math:`|B|` varies with :math:`\theta` there. (defaults to
+                ``True``)
 
         Returns:
             :class:`BoozerSplineField` object.
@@ -1000,6 +1015,7 @@ class BoozerSplineField(BoozerMagneticField):
         self.comm = comm
         self.verbose = self.comm is None or self.comm.rank == 0
         self.spline_deriv = spline_deriv
+        self.zero_axis_harmonics = zero_axis_harmonics
 
         if field_type is not None:
             field_type = field_type.lower()
@@ -1497,6 +1513,40 @@ class BoozerSplineField(BoozerMagneticField):
             self.compute_K(self.K_grid)
             self.K_spline = self._build_3d_interpolator(self.s_full, self.K_grid)
 
+        if self.zero_axis_harmonics:
+            self._zero_axis_field_harmonics()
+
+    def _zero_axis_field_harmonics(self):
+        # Apply after compute_K so the correction changes only |B| and its
+        # derivatives, as in BoozerRadialInterpolant.
+        def add_axis(harmonics):
+            # The m = 0 harmonics keep the value to which their splines extend.
+            axis = make_interp_spline(self.s_half, harmonics, k=3, axis=1)(0.0)
+            axis[self.xm_b > 0] = 0.0
+            return np.column_stack((axis, harmonics))
+
+        m, n = self.xm_b[:, None], self.xn_b[:, None]
+        bmnc = add_axis(self.bmnc)
+        if self.asym:
+            bmns = add_axis(self.bmns)
+            parity = parity_derivs = "even_odd"
+            modB = (bmnc, bmns)
+            dmodBdtheta = (bmns * m, -bmnc * m)
+            dmodBdzeta = (-bmns * n, bmnc * n)
+        else:
+            parity, parity_derivs = "even", "odd"
+            modB, dmodBdtheta, dmodBdzeta = bmnc, -bmnc * m, bmnc * n
+
+        self.modB_spline = self.compute_spline(modB, parity, "half_axis", "modB")
+        if not self.spline_deriv:
+            self.dmodBds_spline = self.modB_spline.derivative(0)
+            self.dmodBdtheta_spline = self.compute_spline(
+                dmodBdtheta, parity_derivs, "half_axis", "dmodBdtheta"
+            )
+            self.dmodBdzeta_spline = self.compute_spline(
+                dmodBdzeta, parity_derivs, "half_axis", "dmodBdzeta"
+            )
+
     def compute_spline(self, harmonics, even_odd, half_full="half", field_name=None):
         r"""
         Compute the spline field for the given harmonics.
@@ -1509,9 +1559,9 @@ class BoozerSplineField(BoozerMagneticField):
                 symmetry is present, the harmonics are either even or odd (sin or cos).
                 Otherwise, both even and odd harmonics are present. Use "flux" for
                 flux functions that depend only on s.
-            half_full: string, "half", "full", or "full_reduced". Whether to use
-                the half grid, full grid, or full reduced grid (excluding boundary
-                points).
+            half_full: string, "half", "half_axis", "full", or "full_reduced".
+                Whether to use the half grid, half grid and magnetic axis, full
+                grid, or full reduced grid (excluding boundary points).
             field_name: string, optional. If provided, the grid data will be saved
                 for later use in direct interpolation.
         Returns:
@@ -1520,12 +1570,16 @@ class BoozerSplineField(BoozerMagneticField):
         """
         if half_full == "half":
             s_grid = self.s_half
+        elif half_full == "half_axis":
+            s_grid = np.insert(self.s_half, 0, 0.0)
         elif half_full == "full":
             s_grid = self.s_full
         elif half_full == "full_reduced":
             s_grid = self.s_full_reduced
         else:
-            raise ValueError("half_full must be 'half', 'full', or 'full_reduced'")
+            raise ValueError(
+                "half_full must be 'half', 'half_axis', 'full', or 'full_reduced'"
+            )
 
         if even_odd == "flux":
             field_grid = harmonics
@@ -1571,8 +1625,9 @@ class BoozerSplineField(BoozerMagneticField):
                 cos or sin transform.
             field_grid: array-like (n_s, n_theta, n_zeta) output array to store the
                 transformed field values.
-            half_full: string, "half", "full", or "full_reduced". Whether to use the
-                half grid, full grid, or full reduced grid (excluding boundary points).
+            half_full: string, "half", "half_axis", "full", or "full_reduced".
+                Whether to use the half grid, half grid and magnetic axis, full
+                grid, or full reduced grid (excluding boundary points).
         Returns:
             field_grid: array-like (n_s, n_theta, n_zeta)
                 The field grid (modified in place).
@@ -1587,12 +1642,14 @@ class BoozerSplineField(BoozerMagneticField):
         # Parallelize over surfaces
         if half_full == "half":
             first, last = parallel_loop_bounds(self.comm, self.ns_half)
-        elif half_full == "full":
+        elif half_full in ("half_axis", "full"):
             first, last = parallel_loop_bounds(self.comm, self.ns_half + 1)
         elif half_full == "full_reduced":
             first, last = parallel_loop_bounds(self.comm, self.ns_half - 1)
         else:
-            raise ValueError("half_full must be 'half' or 'full' or 'full_reduced'")
+            raise ValueError(
+                "half_full must be 'half', 'half_axis', 'full', or 'full_reduced'"
+            )
 
         # Pre-flatten theta and zeta grids for efficiency
         # meshgrid with indexing="ij" creates (ntheta, nzeta) arrays
@@ -1980,6 +2037,19 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             ``'vac'``, ``'nok'``, or ``''``.  By default, this is determined
             from the options ``enforce_vacuum``
             and ``no_K``.
+        zero_axis_harmonics: If True, all :math:`|B|` harmonics with poloidal
+            mode number :math:`m > 0` are zero on the magnetic axis, so that
+            :math:`|B|` has one value there for every :math:`\theta`, and
+            :math:`\partial |B|/\partial s` is the derivative of the splines of
+            :math:`|B|`. The surfaces of the equilibrium keep their values.
+            Between the axis and the first surface the harmonics do not follow
+            the exact :math:`s^{m/2}` scaling: a particle that starts there
+            leaves the axis more slowly than it should, and one that starts
+            exactly at :math:`s = 0` may not leave it at all. :math:`K`,
+            :math:`R`, :math:`Z` and :math:`\nu` do not change. If False, the
+            harmonics are extrapolated linearly to the axis, as in firm3d 2.0.0
+            and earlier, and :math:`|B|` varies with :math:`\theta` there.
+            (defaults to ``True``)
     """
 
     def __init__(
@@ -1998,6 +2068,7 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         verbose=0,
         no_shear=False,
         field_type=None,
+        zero_axis_harmonics=True,
     ):
         # Set by _get_points_cache to (points, unique s, theta, zeta values).
         self._points_cache = None
@@ -2072,6 +2143,7 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             raise ValueError("Incorrect equil type passed to BoozerRadialInterpolant.")
 
         self.no_shear = no_shear
+        self.zero_axis_harmonics = zero_axis_harmonics
         self.order = order
         self.helicity_M = helicity_M
         self.helicity_N = helicity_N
@@ -2186,6 +2258,9 @@ class BoozerRadialInterpolant(BoozerMagneticField):
 
         if not self.no_K:
             self.compute_K()
+
+        if self.zero_axis_harmonics:
+            self._zero_axis_field_harmonics()
 
         BoozerMagneticField.__init__(
             self, self.psi0, self.field_type, self.nfp, self.asym == 0
@@ -2391,6 +2466,17 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             self.dzmncds_splines = make_interp_spline(
                 s_full[1:-1], dzmncds.T, k=self.order, axis=0
             )
+
+    def _zero_axis_field_harmonics(self):
+        # Apply after compute_K so the correction changes only |B| and its
+        # derivatives, matching the scope of the field-level comparison.
+        for name in ["bmnc"] + (["bmns"] if self.asym else []):
+            values = getattr(self, name + "_splines")(self.s_half_ext)
+            values[0, self.xm_b > 0] = 0.0
+            spline = make_interp_spline(self.s_half_ext, values, k=self.order, axis=0)
+            setattr(self, name + "_splines", spline)
+            # Derive gradients everywhere, avoiding an arbitrary radial switch.
+            setattr(self, "d" + name + "ds_splines", spline.derivative())
 
     def compute_K(self):
         ntheta = 2 * (2 * self.mpol + 1)
@@ -3115,8 +3201,11 @@ class BoozerRadialInterpolant(BoozerMagneticField):
 class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField):
     r"""
     This field takes an existing :class:`BoozerMagneticField` and interpolates it on a
-    regular grid in :math:`s,\theta,\zeta`. the field is represented as a piecewise
-    polynomial in (s,theta,zeta) of a given degree. The number of nodes in
+    regular grid in :math:`\sqrt{s},\theta,\zeta`. The field is represented as a
+    piecewise polynomial in :math:`(\sqrt{s},\theta,\zeta)` of a given degree. The grid
+    is uniform in :math:`\sqrt{s}` because :math:`|B|` varies like :math:`\sqrt{s}` next
+    to the magnetic axis; points are given in :math:`(s,\theta,\zeta)`, as for every
+    :class:`BoozerMagneticField`. The number of nodes in
     each direction
     are defined by ns_interp, ntheta_interp, and nzeta_interp. It is recommended to use
     this field representation in the tracing loop due to its speed in comparison to
@@ -3144,17 +3233,21 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
             field: the underlying :class:`firm3d.field.boozermagneticfield.
                 BoozerMagneticField` to be interpolated.
             degree: the degree of the piecewise polynomial interpolant.
-            ns_interp: number of grid points in the :math:`s` direction.
+            ns_interp: number of grid points in the radial direction.
             ntheta_interp: number of grid points in the :math:`\theta` direction.
             nzeta_interp: number of grid points in the :math:`\zeta` direction
-            srange: a 3-tuple of the form ``(smin, smax, ns)``. This mean that
-                the interval ``[smin, smax]`` is split into ``ns`` many subintervals.
+            srange: a 3-tuple of the form ``(smin, smax, ns)``. This means that
+                the interval ``[smin, smax]`` in :math:`s` is split into ``ns`` many
+                subintervals, which have the same width in :math:`\sqrt{s}`.
+                smin must be >= 0.
             thetarange: a 3-tuple of the form ``(thetamin, thetamax, ntheta)``.
                 thetamin must be >= 0, and thetamax must be <=2*pi.
             zetarange: a 3-tuple of the form ``(zetamin, zetamax, nzeta)``.
                 zetamin must be >= 0, and thetamax must be <=2*pi.
             extrapolate: whether to extrapolate the field when evaluate outside
-                         the integration domain or to throw an error.
+                         the integration domain or to throw an error. With
+                         extrapolation, a point with ``s < 0`` is evaluated at
+                         ``|s|``.
             nfp: Whether to exploit rotational symmetry. In this case any toroidal angle
                  is always mapped into the interval :math:`[0, 2\pi/\mathrm{nfp})`,
                  hence it makes sense to use ``zetamin=0`` and
@@ -3232,6 +3325,8 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
             zetarange = (0, 2 * np.pi / nfp, nzeta_interp)
 
         BoozerMagneticField.__init__(self, field.psi0, self.field_type, nfp)
+        if srange[0] < 0:
+            raise ValueError("smin must be >= 0")
         if np.any(np.asarray(thetarange[0:2]) < 0) or np.any(
             np.asarray(thetarange[0:2]) > 2 * np.pi
         ):
@@ -3293,6 +3388,10 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
         This class method creates a new InterpolatedBoozerField instance by loading
         pre-computed interpolant data from JSON file, avoiding recomputation.
 
+        Files saved by firm3d 2.0.0 and earlier hold a grid that is uniform in
+        :math:`s`. They are evaluated on that grid, so the field is the one that was
+        saved, and a ``RuntimeWarning`` is issued.
+
         Args:
             json_file_path: Path to the JSON file containing the saved field data.
 
@@ -3325,6 +3424,15 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
             instance.get_stellsym(),
         )
 
+        if not instance.get_uniform_in_sqrt_s():
+            warnings.warn(
+                f"{json_file_path} was saved by an older version of firm3d. Its "
+                "|B| may vary with theta on the magnetic axis. Build the field "
+                "again and save it to update the file.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
         return instance
 
     @classmethod
@@ -3348,6 +3456,7 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
         spline_deriv=True,
         extrapolate=True,
         initialize=None,
+        zero_axis_harmonics=True,
     ):
         r"""
         Create an InterpolatedBoozerField from a Booz_xform equilibrium.
@@ -3355,7 +3464,7 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
         This is a convenience class method that creates a :class:`BoozerSplineField`
         from the equilibrium and then wraps it with an :class:`InterpolatedBoozerField`.
         The resulting field is represented as a piecewise polynomial interpolant
-        on a regular grid in :math:`(s, \theta, \zeta)` coordinates.
+        on a regular grid in :math:`(\sqrt{s}, \theta, \zeta)` coordinates.
 
         Args:
             equil: Instance of :class:`Booz_xform` or string containing the
@@ -3369,7 +3478,7 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
                 Only used if a wout_*.nc file is passed.
             ntor: Number of toroidal mode numbers for BOOZXFORM (default: 32).
                 Only used if a wout_*.nc file is passed.
-            ns: Number of grid points in the :math:`s` direction for interpolation.
+            ns: Number of grid points in the radial direction for interpolation.
                 If None, uses the number of flux surfaces from the equilibrium
                 (default: None).
             ntheta: Number of grid points in the :math:`\theta` direction (default: 48).
@@ -3410,6 +3519,10 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
                 quantity (e.g., ``'modB'``, ``'G'``, ``'I'``) to be initialized
                 when the interpolant is created. If None, the list is determined
                 by ``field_type`` (default: None).
+            zero_axis_harmonics: If True, all :math:`|B|` harmonics with poloidal
+                mode number :math:`m > 0` are zero on the magnetic axis, so that
+                :math:`|B|` has one value there for every :math:`\theta`; see
+                :class:`BoozerSplineField` (default: True).
 
         Returns:
             :class:`InterpolatedBoozerField`: An interpolated field instance
@@ -3450,6 +3563,7 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
             field_type=field_type,
             comm=comm,
             spline_deriv=spline_deriv,
+            zero_axis_harmonics=zero_axis_harmonics,
         )
         if ns is None:
             ns = bsf.ns_b

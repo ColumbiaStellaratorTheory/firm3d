@@ -773,7 +773,7 @@ __device__ void map_to_grid_boozer(T* interp_pt, T* x_temp, bool* symmetry_explo
     T x1 = x_temp[1*PARTICLES_PER_BLOCK + threadIdx.x];
     T x2 = x_temp[2*PARTICLES_PER_BLOCK + threadIdx.x];
     T s = hypot(x1, x2);
-    interp_pt[threadIdx.x] = s;
+    interp_pt[threadIdx.x] = sqrt(s); // the grid is uniform in sqrt(s)
     symmetry_exploited[threadIdx.x] = x2 < 0;
 
     // we want to exploit periodicity in the B-field, but leave sin(theta) unchanged

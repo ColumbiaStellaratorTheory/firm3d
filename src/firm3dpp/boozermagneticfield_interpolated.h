@@ -46,6 +46,12 @@ class InterpolatedBoozerField : public BoozerMagneticField {
         const bool extrapolate;
         const bool stellsym = false;
         const int nfp = 1;
+        // The grid is uniform in sqrt(s), because |B| varies like sqrt(s) next to
+        // the magnetic axis. Only a field loaded from a file of an older version
+        // of firm3d has a grid that is uniform in s.
+        bool uniform_in_sqrt_s = true;
+        // s_range in the coordinate in which the grid is uniform
+        RangeTriplet radial_range;
         vector<bool> symmetries = vector<bool>(1, false);
 #ifdef USE_MPI
         bool mpi_comm_set = false;
@@ -81,7 +87,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
       void _psip_impl(Array2& psip) override {
           if(!interp_psip)
-              interp_psip = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, angle0_range, angle0_range, 1, extrapolate);
+              interp_psip = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, angle0_range, angle0_range, 1, extrapolate);
           if(!status_psip) {
               require_field();
               Array2 old_points = this->field->get_points();
@@ -103,7 +109,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _G_impl(Array2& G) override {
             if(!interp_G)
-                interp_G = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, angle0_range, angle0_range, 1, extrapolate);
+                interp_G = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, angle0_range, angle0_range, 1, extrapolate);
             if(!status_G) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -125,7 +131,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _I_impl(Array2& I) override {
             if(!interp_I)
-                interp_I = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, angle0_range, angle0_range, 1, extrapolate);
+                interp_I = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, angle0_range, angle0_range, 1, extrapolate);
             if(!status_I) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -147,7 +153,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _iota_impl(Array2& iota) override {
             if(!interp_iota)
-                interp_iota = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, angle0_range, angle0_range, 1, extrapolate);
+                interp_iota = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, angle0_range, angle0_range, 1, extrapolate);
             if(!status_iota) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -169,7 +175,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dGds_impl(Array2& dGds) override {
             if(!interp_dGds)
-                interp_dGds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, angle0_range, angle0_range, 1, extrapolate);
+                interp_dGds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, angle0_range, angle0_range, 1, extrapolate);
             if(!status_dGds) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -191,7 +197,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dIds_impl(Array2& dIds) override {
             if(!interp_dIds)
-                interp_dIds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, angle0_range, angle0_range, 1, extrapolate);
+                interp_dIds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, angle0_range, angle0_range, 1, extrapolate);
             if(!status_dIds) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -213,7 +219,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _diotads_impl(Array2& diotads) override {
             if(!interp_diotads)
-                interp_diotads = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, angle0_range, angle0_range, 1, extrapolate);
+                interp_diotads = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, angle0_range, angle0_range, 1, extrapolate);
             if(!status_diotads) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -235,7 +241,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _K_impl(Array2& K) override {
             if(!interp_K)
-                interp_K = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_K = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_K) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -260,7 +266,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dKdtheta_impl(Array2& dKdtheta) override {
             if(!interp_dKdtheta)
-                interp_dKdtheta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dKdtheta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dKdtheta) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -282,7 +288,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dKdzeta_impl(Array2& dKdzeta) override {
             if(!interp_dKdzeta)
-                interp_dKdzeta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dKdzeta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dKdzeta) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -304,7 +310,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _K_derivs_impl(Array2& K_derivs) override {
             if(!interp_K_derivs)
-                interp_K_derivs = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 2, extrapolate);
+                interp_K_derivs = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 2, extrapolate);
             if(!status_K_derivs) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -326,7 +332,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _nu_impl(Array2& nu) override {
             if(!interp_nu)
-                interp_nu = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_nu = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_nu) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -351,7 +357,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dnudtheta_impl(Array2& dnudtheta) override {
             if(!interp_dnudtheta)
-                interp_dnudtheta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dnudtheta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dnudtheta) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -373,7 +379,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dnudzeta_impl(Array2& dnudzeta) override {
             if(!interp_dnudzeta)
-                interp_dnudzeta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dnudzeta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dnudzeta) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -394,7 +400,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dnuds_impl(Array2& dnuds) override {
             if(!interp_dnuds)
-                interp_dnuds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dnuds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dnuds) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -418,7 +424,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _nu_derivs_impl(Array2& nu_derivs) override {
             if(!interp_nu_derivs)
-                interp_nu_derivs = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 3, extrapolate);
+                interp_nu_derivs = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 3, extrapolate);
             if(!status_nu_derivs) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -442,7 +448,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _R_impl(Array2& R) override {
             if(!interp_R)
-                interp_R = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_R = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_R) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -463,7 +469,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dRdtheta_impl(Array2& dRdtheta) override {
             if(!interp_dRdtheta)
-                interp_dRdtheta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dRdtheta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dRdtheta) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -487,7 +493,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dRdzeta_impl(Array2& dRdzeta) override {
             if(!interp_dRdzeta)
-                interp_dRdzeta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dRdzeta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dRdzeta) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -511,7 +517,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dRds_impl(Array2& dRds) override {
             if(!interp_dRds)
-                interp_dRds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dRds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dRds) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -532,7 +538,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _R_derivs_impl(Array2& R_derivs) override {
             if(!interp_R_derivs)
-                interp_R_derivs = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 3, extrapolate);
+                interp_R_derivs = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 3, extrapolate);
             if(!status_R_derivs) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -556,7 +562,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _Z_impl(Array2& Z) override {
             if(!interp_Z)
-                interp_Z = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_Z = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_Z) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -580,7 +586,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dZdtheta_impl(Array2& dZdtheta) override {
             if(!interp_dZdtheta)
-                interp_dZdtheta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dZdtheta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dZdtheta) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -601,7 +607,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dZdzeta_impl(Array2& dZdzeta) override {
             if(!interp_dZdzeta)
-                interp_dZdzeta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dZdzeta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dZdzeta) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -622,7 +628,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dZds_impl(Array2& dZds) override {
             if(!interp_dZds)
-                interp_dZds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dZds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dZds) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -646,7 +652,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _Z_derivs_impl(Array2& Z_derivs) override {
             if(!interp_Z_derivs)
-                interp_Z_derivs = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 3, extrapolate);
+                interp_Z_derivs = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 3, extrapolate);
             if(!status_Z_derivs) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -670,7 +676,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _modB_impl(Array2& modB) override {
             if(!interp_modB)
-                interp_modB = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_modB = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_modB) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -691,7 +697,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dmodBdtheta_impl(Array2& dmodBdtheta) override {
             if(!interp_dmodBdtheta)
-                interp_dmodBdtheta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dmodBdtheta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dmodBdtheta) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -715,7 +721,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dmodBdzeta_impl(Array2& dmodBdzeta) override {
             if(!interp_dmodBdzeta)
-                interp_dmodBdzeta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dmodBdzeta = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dmodBdzeta) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -739,7 +745,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _dmodBds_impl(Array2& dmodBds) override {
             if(!interp_dmodBds)
-                interp_dmodBds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                interp_dmodBds = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
             if(!status_dmodBds) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -760,7 +766,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         void _modB_derivs_impl(Array2& modB_derivs) override {
             if(!interp_modB_derivs)
-                interp_modB_derivs = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 3, extrapolate);
+                interp_modB_derivs = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 3, extrapolate);
             if(!status_modB_derivs) {
                 require_field();
                 Array2 old_points = this->field->get_points();
@@ -782,13 +788,24 @@ class InterpolatedBoozerField : public BoozerMagneticField {
             }
         }
 
+        // Coordinate of the grid at s. An orbit solver may try s < 0 next to the
+        // magnetic axis: such a point is evaluated at |s| or, without
+        // extrapolation, is outside the grid.
+        double radial_coordinate(double s) const {
+            if (!uniform_in_sqrt_s) {
+                return s;
+            }
+            double sqrt_s = std::sqrt(std::abs(s));
+            return (s < 0 && !extrapolate) ? -sqrt_s : sqrt_s;
+        }
+
         void exploit_fluxfunction_points(Array2& stz, Array2& stz0){
             int npoints = stz.shape(0);
             double* dataptr = &(stz(0, 0));
             double* datasymptr = &(stz0(0, 0));
             for (int i = 0; i < npoints; ++i) {
                 double s = dataptr[3*i+0];
-                datasymptr[3*i+0] = s;
+                datasymptr[3*i+0] = radial_coordinate(s);
                 datasymptr[3*i+1] = 0.;
                 datasymptr[3*i+2] = 0.;
             }
@@ -838,7 +855,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 } else{
                     symmetries[i] = false;
                 }
-                datasymptr[3*i+0] = s;
+                datasymptr[3*i+0] = radial_coordinate(s);
                 datasymptr[3*i+1] = theta;
                 datasymptr[3*i+2] = zeta;
             }
@@ -867,11 +884,11 @@ class InterpolatedBoozerField : public BoozerMagneticField {
             }
         }
 
-        Vec fbatch_scalar(Vec s, Vec theta, Vec zeta, string which_scalar) {
-            int npoints = s.size();
+        Vec fbatch_scalar(Vec sqrt_s, Vec theta, Vec zeta, string which_scalar) {
+            int npoints = sqrt_s.size();
             Array2 points = xt::zeros<double>({npoints, 3});
             for(int i=0; i<npoints; i++) {
-                points(i, 0) = s[i];
+                points(i, 0) = sqrt_s[i]*sqrt_s[i];
                 if ((which_scalar != "G") && (which_scalar != "I") && (which_scalar != "iota") && (which_scalar != "dGds") && (which_scalar != "dIds") && (which_scalar != "diotads")) {
                   points(i, 1) = theta[i];
                   points(i, 2) = zeta[i];
@@ -964,7 +981,9 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 RangeTriplet s_range, RangeTriplet theta_range, RangeTriplet zeta_range,
                 bool extrapolate, int nfp, bool stellsym, string field_type) :
             BoozerMagneticField(field->psi0, field->field_type), field(field), rule(rule), s_range(s_range), theta_range(theta_range), zeta_range(zeta_range), extrapolate(extrapolate), nfp(nfp), stellsym(stellsym)
-        {}
+        {
+            radial_range = {std::sqrt(std::get<0>(s_range)), std::sqrt(std::get<1>(s_range)), std::get<2>(s_range)};
+        }
 
         InterpolatedBoozerField(
                 shared_ptr<BoozerMagneticField> field, int degree,
@@ -973,7 +992,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
                 std::pair<double, double> estimate_error_modB(int samples) {
                     if(!interp_modB) {
-                      interp_modB = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                      interp_modB = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
                     }
                     std::function<Vec(Vec, Vec, Vec)> fbatch = [this](Vec s, Vec theta, Vec zeta) {
                       return fbatch_scalar(s,theta,zeta,"modB");
@@ -991,7 +1010,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
                 std::pair<double, double> estimate_error_K(int samples) {
                     if(!interp_K) {
-                      interp_K = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                      interp_K = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
                     }
                     std::function<Vec(Vec, Vec, Vec)> fbatch = [this](Vec s, Vec theta, Vec zeta) {
                       return fbatch_scalar(s,theta,zeta,"K");
@@ -1009,7 +1028,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
                 std::pair<double, double> estimate_error_R(int samples) {
                     if(!interp_R) {
-                      interp_R = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                      interp_R = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
                     }
                     std::function<Vec(Vec, Vec, Vec)> fbatch = [this](Vec s, Vec theta, Vec zeta) {
                       return fbatch_scalar(s,theta,zeta,"R");
@@ -1027,7 +1046,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
                 std::pair<double, double> estimate_error_Z(int samples) {
                     if(!interp_Z) {
-                      interp_Z = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                      interp_Z = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
                     }
                     std::function<Vec(Vec, Vec, Vec)> fbatch = [this](Vec s, Vec theta, Vec zeta) {
                       return fbatch_scalar(s,theta,zeta,"Z");
@@ -1045,7 +1064,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
                 std::pair<double, double> estimate_error_nu(int samples) {
                     if(!interp_nu) {
-                      interp_nu = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, theta_range, zeta_range, 1, extrapolate);
+                      interp_nu = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, theta_range, zeta_range, 1, extrapolate);
                     }
                     std::function<Vec(Vec, Vec, Vec)> fbatch = [this](Vec s, Vec theta, Vec zeta) {
                       return fbatch_scalar(s,theta,zeta,"nu");
@@ -1063,7 +1082,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
                 std::pair<double, double> estimate_error_G(int samples) {
                     if(!interp_G) {
-                      interp_G = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, angle0_range, angle0_range, 1, extrapolate);
+                      interp_G = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, angle0_range, angle0_range, 1, extrapolate);
                     }
                     std::function<Vec(Vec, Vec, Vec)> fbatch = [this](Vec s, Vec theta, Vec zeta) {
                       return fbatch_scalar(s,theta,zeta,"G");
@@ -1081,7 +1100,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
                 std::pair<double, double> estimate_error_I(int samples) {
                     if(!interp_I) {
-                      interp_I = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, angle0_range, angle0_range, 1, extrapolate);
+                      interp_I = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, angle0_range, angle0_range, 1, extrapolate);
                     }
                     std::function<Vec(Vec, Vec, Vec)> fbatch = [this](Vec s, Vec theta, Vec zeta) {
                       return fbatch_scalar(s,theta,zeta,"I");
@@ -1099,7 +1118,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
                 std::pair<double, double> estimate_error_iota(int samples) {
                     if(!interp_iota) {
-                      interp_iota = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, s_range, angle0_range, angle0_range, 1, extrapolate);
+                      interp_iota = std::make_shared<RegularGridInterpolant3D<Array2>>(rule, radial_range, angle0_range, angle0_range, 1, extrapolate);
                     }
                     std::function<Vec(Vec, Vec, Vec)> fbatch = [this](Vec s, Vec theta, Vec zeta) {
                       return fbatch_scalar(s,theta,zeta,"iota");
@@ -1117,17 +1136,22 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         /**
          * JSON Save/Load for InterpolatedBoozerField
-         * 
+         *
          * Computing interpolants can take 10+ minutes for large grids. This save/load
          * mechanism stores pre-computed data to JSON for instant reload:
-         * 
+         *
          *   field.to_json("field.json");                          // save
          *   auto loaded = InterpolatedBoozerField("field.json");  // load
-         * 
+         *
          * The JSON file contains field parameters (psi0, nfp, grid ranges, etc.) and
          * the vals array from each computed interpolant. When loading, status flags
          * are set to true for each quantity, which prevents recomputation: the
          * _*_impl() methods check if(!status_X) before calling interpolate_batch().
+         *
+         * The radial range is saved as "sqrt_s_range" for a grid that is uniform in
+         * sqrt(s), and as "s_range" for one that is uniform in s, as in the files of
+         * older versions of firm3d. Those versions look for "s_range", so they
+         * refuse the files that they would misread.
          */
         InterpolatedBoozerField(const std::string& json_path) :
             BoozerMagneticField(0.0, ""),
@@ -1144,10 +1168,13 @@ class InterpolatedBoozerField : public BoozerMagneticField {
             file >> j;
             file.close();
 
+            uniform_in_sqrt_s = !j.contains("s_range");
+            const std::string radial_key = radial_range_key();
+
             // Require keys written by to_json(); throw clear error if any are missing
             const std::vector<std::string> required_keys = {
                 "psi0", "field_type", "nfp", "stellsym", "extrapolate",
-                "s_range", "theta_range", "zeta_range", "degree"
+                radial_key, "theta_range", "zeta_range", "degree"
             };
             for (const auto& key : required_keys) {
                 if (!j.contains(key)) {
@@ -1161,10 +1188,15 @@ class InterpolatedBoozerField : public BoozerMagneticField {
             const_cast<bool&>(stellsym) = j["stellsym"].get<bool>();
             const_cast<bool&>(extrapolate) = j["extrapolate"].get<bool>();
 
-            auto s_vec = j["s_range"].get<std::vector<double>>();
+            auto radial_vec = j[radial_key].get<std::vector<double>>();
             auto theta_vec = j["theta_range"].get<std::vector<double>>();
             auto zeta_vec = j["zeta_range"].get<std::vector<double>>();
-            const_cast<RangeTriplet&>(s_range) = {s_vec[0], s_vec[1], static_cast<int>(s_vec[2])};
+            radial_range = {radial_vec[0], radial_vec[1], static_cast<int>(radial_vec[2])};
+            const_cast<RangeTriplet&>(s_range) = radial_range;
+            if (uniform_in_sqrt_s) {
+                std::get<0>(const_cast<RangeTriplet&>(s_range)) *= radial_vec[0];
+                std::get<1>(const_cast<RangeTriplet&>(s_range)) *= radial_vec[1];
+            }
             const_cast<RangeTriplet&>(theta_range) = {theta_vec[0], theta_vec[1], static_cast<int>(theta_vec[2])};
             const_cast<RangeTriplet&>(zeta_range) = {zeta_vec[0], zeta_vec[1], static_cast<int>(zeta_vec[2])};
 
@@ -1178,21 +1210,21 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 }
             }
         }
-        
+
         /// Save all computed interpolants to a JSON file for later loading.
         void to_json(const std::string& json_path) const {
             nlohmann::json j;
-            
+
             j["psi0"] = psi0;
             j["field_type"] = field_type;
             j["nfp"] = nfp;
             j["stellsym"] = stellsym;
             j["extrapolate"] = extrapolate;
             j["degree"] = rule.degree;
-            j["s_range"] = {std::get<0>(s_range), std::get<1>(s_range), std::get<2>(s_range)};
+            j[radial_range_key()] = {std::get<0>(radial_range), std::get<1>(radial_range), std::get<2>(radial_range)};
             j["theta_range"] = {std::get<0>(theta_range), std::get<1>(theta_range), std::get<2>(theta_range)};
             j["zeta_range"] = {std::get<0>(zeta_range), std::get<1>(zeta_range), std::get<2>(zeta_range)};
-            
+
             j["interpolants"] = nlohmann::json::object();
             save_interpolant_if_computed(j, "modB", interp_modB, status_modB);
             save_interpolant_if_computed(j, "dmodBdtheta", interp_dmodBdtheta, status_dmodBdtheta);
@@ -1225,7 +1257,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
             save_interpolant_if_computed(j, "dZdzeta", interp_dZdzeta, status_dZdzeta);
             save_interpolant_if_computed(j, "dZds", interp_dZds, status_dZds);
             save_interpolant_if_computed(j, "Z_derivs", interp_Z_derivs, status_Z_derivs);
-            
+
             std::ofstream file(json_path);
             const int json_indent = 2;  // spaces per indent level so that JSON is readable
             file << j.dump(json_indent);
@@ -1234,6 +1266,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         // Getters for Python from_json(): nfp, stellsym, extrapolate are private
         // so pybind11 cannot expose them with def_readonly.
+        bool get_uniform_in_sqrt_s() const { return uniform_in_sqrt_s; }
         int get_nfp() const { return nfp; }
         bool get_stellsym() const { return stellsym; }
         bool get_extrapolate() const { return extrapolate; }
@@ -1244,7 +1277,11 @@ class InterpolatedBoozerField : public BoozerMagneticField {
         // Serialization helpers for to_json() and the JSON constructor.
         // save_interpolant_if_computed: exports one interpolant's data if status flag is true.
         // load_single_interpolant: creates interpolant from JSON, sets status flag to prevent recomputation.
-        
+
+        std::string radial_range_key() const {
+            return uniform_in_sqrt_s ? "sqrt_s_range" : "s_range";
+        }
+
         void save_interpolant_if_computed(nlohmann::json& j, const std::string& name,
                 const shared_ptr<RegularGridInterpolant3D<Array2>>& interp, bool is_computed) const {
             // In this class is_computed and interp are always set together, so is_computed true
@@ -1259,14 +1296,14 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 }
             }
         }
-        
+
         void load_single_interpolant(const std::string& name, const nlohmann::json& data) {
             std::map<std::string, std::vector<double>> data_map;
             for (auto& [key, value] : data.items()) {
                 if (value.is_array()) {
                     data_map[key] = value.get<std::vector<double>>();
                 } else if (value.is_number()) {
-                    data_map[key] = {value.get<double>()}; 
+                    data_map[key] = {value.get<double>()};
                     //.get<double> from nlohmann library safely converts
                     // acceptable types to double. But just in case,
                     // we provide explicity numeric check
@@ -1274,7 +1311,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                     throw std::runtime_error("Interpolant data key '" + key + "': expected array or number, got non-numeric JSON type");
                 }
             }
-            
+
             // Flux functions (G, I, iota, psip, etc.) depend only on s, so they use
             // a degenerate grid (angle0_range). Other quantities use the full 3D grid.
             bool is_flux_function = (name == "G" || name == "I" || name == "iota" ||
@@ -1282,15 +1319,15 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                                      name == "psip");
             RangeTriplet y_range = is_flux_function ? angle0_range : theta_range;
             RangeTriplet z_range = is_flux_function ? angle0_range : zeta_range;
-            
+
             int value_size = 1;
             if (name == "K_derivs") value_size = 2;
             else if (name.find("_derivs") != std::string::npos) value_size = 3;
-            
+
             auto interp = std::make_shared<RegularGridInterpolant3D<Array2>>(
-                rule, s_range, y_range, z_range, value_size, extrapolate);
+                rule, radial_range, y_range, z_range, value_size, extrapolate);
             interp->set_interpolant_data(data_map);
-            
+
             // Set status_X = true (same meaning as is_computed) so _*_impl() skips interpolate_batch().
             // Member names stay status_* to match the rest of the class (e.g. if(!status_modB)).
             if (name == "modB") { interp_modB = interp; status_modB = true; }

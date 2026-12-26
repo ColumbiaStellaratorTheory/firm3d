@@ -17,7 +17,8 @@ def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.flo
             to use for interpolation
 
     Returns:
-        srange : (s_start, s_end, number of grid points in s for interpolation)
+        srange : (start, end, number of grid points) of the grid in sqrt(s), in
+            which it is uniform
         trange : same as srange, but for theta
         zrange : same as srange, but for zeta
         cell_quad_pts : The interpolant data. Each row is a point in the grid,
@@ -28,7 +29,8 @@ def boozer_interpolant(field, nfp, ns, ntheta, nzeta, vacuum=False, dtype=np.flo
     trange = (0, np.pi, 3 * ntheta + 1)
     zrange = (0, 2 * np.pi / nfp, 3 * nzeta + 1)
 
-    s_grid = np.linspace(srange[0], srange[1], srange[2])
+    # uniform in sqrt(s), because |B| varies like sqrt(s) next to the magnetic axis
+    s_grid = np.linspace(srange[0], srange[1], srange[2]) ** 2
     theta_grid = np.linspace(trange[0], trange[1], trange[2])
     zeta_grid = np.linspace(zrange[0], zrange[1], zrange[2])
 
@@ -113,7 +115,8 @@ def boozer_saw_interpolant(field, nfp, ns, ntheta, nzeta, dtype=np.float64):
             to use for interpolation
 
     Returns:
-        srange : (s_start, s_end, number of grid points in s for interpolation)
+        srange : (start, end, number of grid points) of the grid in sqrt(s), in
+            which it is uniform
         trange : same as srange, but for theta
         zrange : same as srange, but for zeta
         cell_quad_pts : The interpolant data. Each row is a point in the grid,
@@ -126,7 +129,8 @@ def boozer_saw_interpolant(field, nfp, ns, ntheta, nzeta, dtype=np.float64):
     trange = (0, np.pi, 3 * ntheta + 1)
     zrange = (0, 2 * np.pi / nfp, 3 * nzeta + 1)
 
-    s_grid = np.linspace(srange[0], srange[1], srange[2])
+    # uniform in sqrt(s), because |B| varies like sqrt(s) next to the magnetic axis
+    s_grid = np.linspace(srange[0], srange[1], srange[2]) ** 2
     theta_grid = np.linspace(trange[0], trange[1], trange[2])
     zeta_grid = np.linspace(zrange[0], zrange[1], zrange[2])
 

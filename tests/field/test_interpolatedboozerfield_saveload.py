@@ -24,6 +24,7 @@ that exception propagates after the finally block runs (cleanup only). We do
 not catch exceptions, so the test runner correctly reports FAILED.
 """
 
+import json
 import os
 import tempfile
 import unittest
@@ -718,6 +719,39 @@ class TestInterpolatedBoozerFieldSaveLoad(unittest.TestCase):
         """Test that loading from non-existent file raises an error."""
         with self.assertRaises(RuntimeError):
             InterpolatedBoozerField.from_json("/nonexistent/path/field.json")
+
+    def test_load_file_of_older_version(self):
+        """
+        Older versions of firm3d saved a grid that is uniform in s, with the key
+        "s_range". Such a file is evaluated on that grid, with a warning, also
+        after it has been saved again. New files do not have the key, so that
+        older versions refuse them.
+        """
+        bri, field, _ = self._create_field(TEST_CONFIGS["vac_qa"], grid_size=4)
+        s = np.linspace(0.45, 0.89, 20)
+        points = np.column_stack((s, 3 * s, s))
+        with tempfile.TemporaryDirectory() as folder:
+            json_path = os.path.join(folder, "field.json")
+            field.to_json(json_path)
+            with open(json_path) as f:
+                data = json.load(f)
+            self.assertNotIn("s_range", data)
+            # The values of the new file, on a grid that is uniform in s: at s,
+            # this field is the new one at s**2.
+            data["s_range"] = data.pop("sqrt_s_range")
+            with open(json_path, "w") as f:
+                json.dump(data, f)
+            field.set_points(np.column_stack((s**2, 3 * s, s)))
+            for _ in range(2):
+                with self.assertWarns(RuntimeWarning):
+                    old = InterpolatedBoozerField.from_json(json_path)
+                self.assertEqual(old.s_range, tuple(data["s_range"]))
+                old.set_points(points)
+                for name in ["modB", "modB_derivs", "G", "iota", "psip"]:
+                    np.testing.assert_allclose(
+                        getattr(old, name)(), getattr(field, name)(), rtol=1e-12
+                    )
+                old.to_json(json_path)
 
     def test_multiple_save_load_cycles(self):
         """Test that multiple save/load cycles preserve data integrity."""

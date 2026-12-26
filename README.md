@@ -89,6 +89,20 @@ Field evaluations are parallelized over the number of Fourier harmonics over CPU
 are also parallelized over CPUs with MPI, we don't recommend passing `comm` to ``BoozerRadialInterpolant`` if it is
 being passed to a tracing routine.
 
+The equilibrium gives $|B|$ on flux surfaces away from the magnetic axis. On the
+axis, where $|B|$ cannot depend on $\theta$, all $|B|$ harmonics with poloidal
+mode number $m > 0$ are zero. Between the axis and the first surface they are
+interpolated in $s$ and do not follow their exact $s^{m/2}$ scaling. A particle
+that starts there leaves the axis more slowly than it should, the more so the
+closer to the axis it starts, and one that starts exactly at $s = 0$ may not leave
+it at all.
+
+With `zero_axis_harmonics=False` the harmonics are extrapolated to the axis
+instead, as in firm3d 2.0.0 and earlier: $|B|$ then varies with $\theta$ on the
+axis, and the energy of a particle changes when its orbit passes there.
+`BoozerSplineField` and `InterpolatedBoozerField.from_booz_xform` take the same
+argument.
+
 ### Preparing `booz_xform` equilibrium
 
 As stated above, the `booz_xform` equilibrium must be performed with all surfaces on the VMEC half grid, and with `phip`, `chi`, `pres`, and `phi` saved in the file. This can be done using the [C++ implementation](https://github.com/hiddenSymmetries/booz_xform) with the main branch, by passing `flux=True` to `read_wout()`:
@@ -107,7 +121,7 @@ Equilibria produced with the [STELLOPT implementation](https://github.com/Prince
 
 ### InterpolatedBoozerField
 
-This field takes an existing ``BoozerMagneticField`` instance, such as [BoozerRadialInterpolant](#boozerradialinterpolant), and interpolates it on a regular grid in $(s,\theta,\zeta)$. This resulting interpolant can then be evaluated very quickly inside the tracing loop.
+This field takes an existing ``BoozerMagneticField`` instance, such as [BoozerRadialInterpolant](#boozerradialinterpolant), and interpolates it on a regular grid in $(\sqrt{s},\theta,\zeta)$. This resulting interpolant can then be evaluated very quickly inside the tracing loop. The grid is uniform in $\sqrt{s}$ because $|B|$ varies like $\sqrt{s}$ next to the magnetic axis; the radial range `srange` and the evaluation points are given in $s$.
 
 ## Shear Alfvén wave field classes
 
