@@ -436,13 +436,15 @@ void init_boozermagneticfields(py::module_ &m){
 #ifdef USE_MPI
       .def(
           "set_mpi_comm",
-          [](InterpolatedBoozerField& self, long long fortran_handle) {
+          [](InterpolatedBoozerField& self, long long fortran_handle, bool share) {
               MPI_Comm comm = get_mpi_comm_from_fortran(fortran_handle);
-              self.set_mpi_comm(comm);
+              self.set_mpi_comm(comm, share);
           },
           py::arg("comm_fortran"),
+          py::arg("share") = false,
           "Set the MPI communicator to use for interpolate_batch. "
-          "Takes a Fortran MPI communicator handle (obtained from comm.py2f() in Python)."
+          "Takes a Fortran MPI communicator handle (obtained from comm.py2f() in Python). "
+          "With 'share', the ranks running in one memory domain of a node share one copy of each interpolant's values."
       )
 #endif
       .def(

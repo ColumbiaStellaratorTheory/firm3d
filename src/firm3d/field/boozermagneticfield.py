@@ -3113,6 +3113,7 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
         stellsym=None,
         initialize=None,
         comm=None,
+        share_memory=False,
     ):
         r"""
         Args:
@@ -3146,6 +3147,14 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
             comm: (MPI.Comm, optional) MPI communicator for parallel interpolation.
                 If provided, interpolation operations will be parallelized across
                 MPI processes. Default is None (sequential).
+            share_memory: With ``comm``, keep each interpolant's table once per
+                memory domain (NUMA node) of a compute node, in memory that the
+                ranks running there share, instead of once per rank. This saves
+                memory on a machine that is short of it (about 0.5 GB per rank
+                for ``modB`` and its derivatives at 64^3, degree 3) and gives the
+                same values. Give the same value on every rank, and bind the
+                ranks to cores, so that each stays next to the table it reads.
+                Default is False: each rank keeps its own copy.
         """
         if initialize is None:
             initialize = []
@@ -3254,7 +3263,7 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
         if comm is not None:
             # Convert mpi4py communicator to Fortran handle using py2f()
             comm_fortran = comm.py2f()
-            self.set_mpi_comm(comm_fortran)
+            self.set_mpi_comm(comm_fortran, share_memory)
 
         if initialize:
             for item in initialize:
@@ -3323,6 +3332,7 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
         spline_deriv=True,
         extrapolate=True,
         initialize=None,
+        share_memory=False,
     ):
         r"""
         Create an InterpolatedBoozerField from a Booz_xform equilibrium.
@@ -3385,6 +3395,14 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
                 quantity (e.g., ``'modB'``, ``'G'``, ``'I'``) to be initialized
                 when the interpolant is created. If None, the list is determined
                 by ``field_type`` (default: None).
+            share_memory: With ``comm``, keep each interpolant's table once per
+                memory domain (NUMA node) of a compute node, in memory that the
+                ranks running there share, instead of once per rank. This saves
+                memory on a machine that is short of it (about 0.5 GB per rank
+                for ``modB`` and its derivatives at 64^3, degree 3) and gives the
+                same values. Give the same value on every rank, and bind the
+                ranks to cores, so that each stays next to the table it reads.
+                Default is False: each rank keeps its own copy.
 
         Returns:
             :class:`InterpolatedBoozerField`: An interpolated field instance
@@ -3439,6 +3457,7 @@ class InterpolatedBoozerField(sopp.InterpolatedBoozerField, BoozerMagneticField)
             stellsym=bsf.stellsym,
             initialize=initialize,
             comm=comm,
+            share_memory=share_memory,
         )
 
 
@@ -4268,6 +4287,7 @@ class InterpolatedShearAlfvenWave(ShearAlfvenWave):
         extrapolate=True,
         initialize=None,
         comm=None,
+        share_memory=False,
     ):
         r"""
         Args:
@@ -4290,6 +4310,14 @@ class InterpolatedShearAlfvenWave(ShearAlfvenWave):
                 interpolant is created. By default, all quantities are initialized.
             comm: MPI communicator for parallelizing grid evaluation.
                 If None, evaluation is done serially.
+            share_memory: With ``comm``, keep each interpolant's table once per
+                memory domain (NUMA node) of a compute node, in memory that the
+                ranks running there share, instead of once per rank. This saves
+                memory on a machine that is short of it (about 0.27 GB per rank
+                for each quantity at 64^3, degree 3) and gives the same
+                values. Give the same value on every rank, and bind the ranks
+                to cores, so that each stays next to the table it reads.
+                Default is False: each rank keeps its own copy.
         """
         if not isinstance(field, ShearAlfvenWave):
             raise TypeError("field must be an instance of ShearAlfvenWave.")
@@ -4346,6 +4374,7 @@ class InterpolatedShearAlfvenWave(ShearAlfvenWave):
         self.degree = degree
         self.extrapolate = extrapolate
         self.comm = comm
+        self.share_memory = share_memory
 
         # Set up grid ranges
         # Note: Waves generally break rotational and stellarator symmetry,
@@ -4466,8 +4495,8 @@ class InterpolatedShearAlfvenWave(ShearAlfvenWave):
 
         if self.comm is not None:
             comm_handle = self.comm.py2f()
-            interpolant_sin.interpolate_batch(f_sin, comm_handle)
-            interpolant_cos.interpolate_batch(f_cos, comm_handle)
+            interpolant_sin.interpolate_batch(f_sin, comm_handle, self.share_memory)
+            interpolant_cos.interpolate_batch(f_cos, comm_handle, self.share_memory)
         else:
             interpolant_sin.interpolate_batch(f_sin)
             interpolant_cos.interpolate_batch(f_cos)

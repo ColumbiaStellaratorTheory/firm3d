@@ -17,9 +17,9 @@ using firm3dpp::mpi::get_mpi_comm_from_fortran;
 // Wrapper function for MPI version of interpolate_batch
 void interpolate_batch_mpi(RegularGridInterpolant3D<Array2>& self,
                            std::function<Vec(Vec, Vec, Vec)>& f,
-                           long long fortran_handle) {
+                           long long fortran_handle, bool share, int domain) {
     MPI_Comm comm = get_mpi_comm_from_fortran(fortran_handle);
-    self.interpolate_batch(f, comm);
+    self.interpolate_batch(f, comm, share, domain);
 }
 #endif
 
@@ -50,11 +50,13 @@ void init_interpolant(py::module_ &m){
              "Interpolate a function by evaluating the function on all interpolation nodes simultanuously.")
 #ifdef USE_MPI
         .def("interpolate_batch",
-             [](RegularGridInterpolant3D<Array2>& self, std::function<Vec(Vec, Vec, Vec)>& f, long long fortran_handle) {
-                 interpolate_batch_mpi(self, f, fortran_handle);
+             [](RegularGridInterpolant3D<Array2>& self, std::function<Vec(Vec, Vec, Vec)>& f, long long fortran_handle, bool share, int domain) {
+                 interpolate_batch_mpi(self, f, fortran_handle, share, domain);
              },
-             py::arg("f"), py::arg("comm_fortran"),
-             "Interpolate a function with MPI parallelization. 'comm_fortran' should be a Fortran MPI communicator handle (obtained from comm.py2f() in Python).")
+             py::arg("f"), py::arg("comm_fortran"), py::arg("share") = false, py::arg("domain") = -1,
+             "Interpolate a function with MPI parallelization. 'comm_fortran' should be a Fortran MPI communicator handle (obtained from comm.py2f() in Python). "
+             "Every rank keeps its own copy of the values, unless 'share' is set (on all ranks alike): the ranks running in one memory domain (NUMA node) of a node then share one copy read-only. "
+             "'domain' names this rank's domain, for a caller that groups the ranks itself; by default it is the domain the rank is running in.")
 #endif
         .def("evaluate", &RegularGridInterpolant3D<Array2>::evaluate, "Evaluate the interpolant at a point.")
         .def("evaluate_batch", &RegularGridInterpolant3D<Array2>::evaluate_batch, "Evaluate the interpolant at multiple points (faster than `evaluate` as it uses prefetching).")
@@ -62,5 +64,5 @@ void init_interpolant(py::module_ &m){
         .def("get_interpolant_data", &RegularGridInterpolant3D<Array2>::get_interpolant_data)
         .def("set_interpolant_data", &RegularGridInterpolant3D<Array2>::set_interpolant_data)
         .def("is_node_shared", &RegularGridInterpolant3D<Array2>::is_node_shared,
-             "Whether the values live in memory shared read-only by the MPI ranks of a node, as an MPI build on a node of several ranks puts them.");
+             "Whether the values live in memory shared read-only with other MPI ranks of the node, as an MPI build with 'share' puts them where several ranks run in one memory domain.");
 }

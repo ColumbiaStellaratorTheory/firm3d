@@ -12,6 +12,9 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #endif
 
 #define _EPS_ 1e-13
@@ -84,26 +87,47 @@ static inline bool reserve_shared(int fd, size_t bytes) {
     return true;
 }
 
-// As build_local_vals(), but the per-cell blocks are written once per node,
-// into POSIX shared memory that every rank of the node maps read-only:
-// identical on all ranks after interpolate_batch()'s Allgatherv, they would
-// otherwise take a copy per rank (~0.5 GB for a Boozer field's modB and its
-// derivatives at 64^3, degree 3). Collective over comm. The object is
-// unlinked as soon as every rank of the node has mapped it, before it is
-// filled, so nothing outlives the processes, and each rank unmaps it on its own when its
+// The memory domain (NUMA node) this process is running in: 0 where the
+// system has one domain or does not say. A rank that is not bound to cores
+// may move to another domain later; it then reads its table from further
+// away, no more.
+static inline int memory_domain() {
+#ifdef __linux__
+    unsigned cpu = 0, domain = 0;
+    if (syscall(SYS_getcpu, &cpu, &domain, nullptr) == 0)
+        return (int)domain;
+#endif
+    return 0;
+}
+
+// As build_local_vals(), but the per-cell blocks are written once per memory
+// domain of each node, into POSIX shared memory that every rank of the
+// domain maps read-only: identical on all ranks after interpolate_batch()'s
+// Allgatherv, they would otherwise take a copy per rank (~0.5 GB for a
+// Boozer field's modB and its derivatives at 64^3, degree 3). The ranks of a
+// node share by domain, not all together, because the system places a block
+// in the domain of the rank that fills it: one block for a node of several
+// domains would have most ranks read every value from another domain, which
+// slows tracing. domain is this rank's domain, or negative for the one it is
+// running in. Collective over comm. The object is unlinked as soon as every
+// rank that shares it has mapped it, before it is filled, so nothing
+// outlives the processes, and each rank unmaps it on its own when its
 // interpolant goes, which needs no collective. Returns false, leaving vals
-// for build_local_vals(), when a node has a single rank or any of its ranks
-// cannot have the memory.
+// for build_local_vals(), when the rank is alone in its domain or any rank
+// of the domain cannot have the memory.
 template<class Array>
-bool RegularGridInterpolant3D<Array>::build_local_vals_shared(MPI_Comm comm) {
-    MPI_Comm node;
+bool RegularGridInterpolant3D<Array>::build_local_vals_shared(MPI_Comm comm, int domain) {
+    // group: the ranks of this rank's node that are in its memory domain
+    MPI_Comm node, group;
     MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node);
-    int node_rank, node_size;
-    MPI_Comm_rank(node, &node_rank);
-    MPI_Comm_size(node, &node_size);
+    MPI_Comm_split(node, domain < 0 ? memory_domain() : domain, 0, &group);
+    MPI_Comm_free(&node);
+    int group_rank, group_size;
+    MPI_Comm_rank(group, &group_rank);
+    MPI_Comm_size(group, &group_size);
     size_t bytes = (size_t)cells_to_keep * local_vals_size * sizeof(double);
-    if (node_size == 1 || bytes == 0) {
-        MPI_Comm_free(&node);
+    if (group_size == 1 || bytes == 0) {
+        MPI_Comm_free(&group);
         return false;
     }
     build_cell_offsets();
@@ -112,7 +136,7 @@ bool RegularGridInterpolant3D<Array>::build_local_vals_shared(MPI_Comm comm) {
     static int instance = 0;
     char name[32] = {0};
     void* block = MAP_FAILED;
-    if (node_rank == 0) {
+    if (group_rank == 0) {
         snprintf(name, sizeof(name), "/firm3d.%d.%d", (int)getpid(), instance++);
         int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
         if (fd >= 0) {
@@ -125,16 +149,16 @@ bool RegularGridInterpolant3D<Array>::build_local_vals_shared(MPI_Comm comm) {
         if (block == MAP_FAILED)
             name[0] = 0;
     }
-    // The node's other ranks map the block by its name, which rank 0 then
-    // removes before filling the block: a job killed during the fill, the
-    // long part, leaves no shared-memory object behind. An empty name tells
-    // them that the block could not be had.
-    MPI_Bcast(name, sizeof(name), MPI_CHAR, 0, node);
+    // The group's other ranks map the block by its name, which its rank 0
+    // then removes before filling the block: a job killed during the fill,
+    // the long part, leaves no shared-memory object behind. An empty name
+    // tells them that the block could not be had.
+    MPI_Bcast(name, sizeof(name), MPI_CHAR, 0, group);
     if (name[0] == 0) {
-        MPI_Comm_free(&node);
+        MPI_Comm_free(&group);
         return false;
     }
-    if (node_rank != 0) {
+    if (group_rank != 0) {
         int fd = shm_open(name, O_RDONLY, 0);
         if (fd >= 0) {
             block = mmap(nullptr, bytes, PROT_READ, MAP_SHARED, fd, 0);
@@ -142,22 +166,22 @@ bool RegularGridInterpolant3D<Array>::build_local_vals_shared(MPI_Comm comm) {
         }
     }
     int mapped = block != MAP_FAILED, all_mapped = 0;
-    MPI_Allreduce(&mapped, &all_mapped, 1, MPI_INT, MPI_MIN, node);
-    if (node_rank == 0)
+    MPI_Allreduce(&mapped, &all_mapped, 1, MPI_INT, MPI_MIN, group);
+    if (group_rank == 0)
         shm_unlink(name);
     if (!all_mapped) {
-        MPI_Comm_free(&node);
+        MPI_Comm_free(&group);
         if (block != MAP_FAILED)
             munmap(block, bytes);
         return false;
     }
-    if (node_rank == 0) {
+    if (group_rank == 0) {
         fill_local_vals(static_cast<double*>(block));
         mprotect(block, bytes, PROT_READ);
     }
-    // the other ranks read the block only once rank 0 has filled it
-    MPI_Barrier(node);
-    MPI_Comm_free(&node);
+    // the other ranks read the block only once the group's rank 0 has filled it
+    MPI_Barrier(group);
+    MPI_Comm_free(&group);
     shared_vals_flat = std::shared_ptr<const double>(
         static_cast<const double*>(block),
         [bytes](const double* p) { munmap(const_cast<double*>(p), bytes); });
@@ -218,7 +242,7 @@ void RegularGridInterpolant3D<Array>::interpolate_batch(std::function<Vec(Vec, V
 
 #ifdef USE_MPI
 template<class Array>
-void RegularGridInterpolant3D<Array>::interpolate_batch(std::function<Vec(Vec, Vec, Vec)> &f, MPI_Comm comm) {
+void RegularGridInterpolant3D<Array>::interpolate_batch(std::function<Vec(Vec, Vec, Vec)> &f, MPI_Comm comm, bool share, int domain) {
     int rank, size;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
@@ -266,9 +290,9 @@ void RegularGridInterpolant3D<Array>::interpolate_batch(std::function<Vec(Vec, V
         MPI_DOUBLE,
         comm
     );
-    // Build the per-cell evaluation storage (same on all ranks), once per
-    // node where the node's ranks can share it
-    if (!build_local_vals_shared(comm))
+    // Build the per-cell evaluation storage (same on all ranks): a copy per
+    // rank, or with share one per memory domain where its ranks can share it
+    if (!(share && build_local_vals_shared(comm, domain)))
         build_local_vals();
 }
 #endif

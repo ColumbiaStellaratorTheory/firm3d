@@ -1,9 +1,9 @@
 """
-An interpolant built across MPI ranks keeps its per-cell values once per node,
-in memory the node's ranks share read-only, rather than once per rank (about
-0.5 GB per rank for a 64^3 Boozer field). It must evaluate exactly as a serial
-build does. The MPI checks run in interpolant_node_shared_worker.py under
-mpiexec with two ranks.
+An interpolant built across MPI ranks can keep its per-cell values once per
+memory domain of a node, in memory the ranks there share read-only, rather
+than once per rank (about 0.5 GB per rank for a 64^3 Boozer field). It does so
+only when asked, and must evaluate exactly as a serial build does. The MPI
+checks run in interpolant_node_shared_worker.py under mpiexec with four ranks.
 """
 
 import importlib.util
@@ -17,7 +17,7 @@ from pathlib import Path
 import firm3dpp as sopp
 import numpy as np
 
-RANKS = 2
+RANKS = 4  # as the worker expects: two memory domains of two ranks
 WORKER = Path(__file__).with_name("interpolant_node_shared_worker.py")
 
 
