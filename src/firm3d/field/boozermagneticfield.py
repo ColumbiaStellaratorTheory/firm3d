@@ -1639,9 +1639,6 @@ class BoozerSplineField(BoozerMagneticField):
             )
         # Accumulate all field_grid data to all processes
         if self.comm is not None:
-            # field_grid may hold the result of an earlier call (the even harmonics,
-            # when the odd ones are added), which is complete on every rank. Keep it
-            # on the surfaces of this rank only, or the sum counts it once per rank.
             field_grid[:first] = 0
             field_grid[last:] = 0
             # Ensure field_grid is contiguous for MPI operations
