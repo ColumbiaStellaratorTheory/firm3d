@@ -89,6 +89,12 @@ Field evaluations are parallelized over the number of Fourier harmonics over CPU
 are also parallelized over CPUs with MPI, we don't recommend passing `comm` to ``BoozerRadialInterpolant`` if it is
 being passed to a tracing routine.
 
+By default, $|B|$ is independent of the poloidal angle on axis. Radial
+derivatives come from the $|B|$ splines throughout the domain. For `order=3`,
+the last cubic extends to $s=1$. Set `zero_axis_harmonics=False` to restore
+linear endpoint extrapolation and independent derivative splines. Tracing
+through the axis remains unsupported.
+
 ### Preparing `booz_xform` equilibrium
 
 As stated above, the `booz_xform` equilibrium must be performed with all surfaces on the VMEC half grid, and with `phip`, `chi`, `pres`, and `phi` saved in the file. This can be done using the [C++ implementation](https://github.com/hiddenSymmetries/booz_xform) with the main branch, by passing `flux=True` to `read_wout()`:
