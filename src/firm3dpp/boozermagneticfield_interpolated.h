@@ -30,9 +30,13 @@ class InterpolatedBoozerField : public BoozerMagneticField {
           status_R_derivs = false, status_Z_derivs = false, status_nu_derivs = false, \
           status_modB_derivs = false;
 #ifdef USE_MPI
-        void set_mpi_comm(MPI_Comm comm) {
+        // share: keep each interpolant's values once per memory domain of a
+        // node, shared by the ranks there, instead of once per rank (see
+        // RegularGridInterpolant3D::interpolate_batch)
+        void set_mpi_comm(MPI_Comm comm, bool share = false) {
             mpi_comm = comm;
             mpi_comm_set = true;
+            mpi_share = share;
         }
 #endif
     private:
@@ -49,6 +53,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
         vector<bool> symmetries = vector<bool>(1, false);
 #ifdef USE_MPI
         bool mpi_comm_set = false;
+        bool mpi_share = false;
         MPI_Comm mpi_comm = MPI_COMM_NULL;
 #endif
 
@@ -59,7 +64,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 #ifdef USE_MPI
             if (mpi_comm_set) {
                 auto start = std::chrono::high_resolution_clock::now();
-                interp->interpolate_batch(fbatch, mpi_comm);
+                interp->interpolate_batch(fbatch, mpi_comm, mpi_share);
                 auto end = std::chrono::high_resolution_clock::now();
                 return;
             }
@@ -1117,13 +1122,13 @@ class InterpolatedBoozerField : public BoozerMagneticField {
 
         /**
          * JSON Save/Load for InterpolatedBoozerField
-         * 
+         *
          * Computing interpolants can take 10+ minutes for large grids. This save/load
          * mechanism stores pre-computed data to JSON for instant reload:
-         * 
+         *
          *   field.to_json("field.json");                          // save
          *   auto loaded = InterpolatedBoozerField("field.json");  // load
-         * 
+         *
          * The JSON file contains field parameters (psi0, nfp, grid ranges, etc.) and
          * the vals array from each computed interpolant. When loading, status flags
          * are set to true for each quantity, which prevents recomputation: the
@@ -1178,11 +1183,11 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 }
             }
         }
-        
+
         /// Save all computed interpolants to a JSON file for later loading.
         void to_json(const std::string& json_path) const {
             nlohmann::json j;
-            
+
             j["psi0"] = psi0;
             j["field_type"] = field_type;
             j["nfp"] = nfp;
@@ -1192,7 +1197,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
             j["s_range"] = {std::get<0>(s_range), std::get<1>(s_range), std::get<2>(s_range)};
             j["theta_range"] = {std::get<0>(theta_range), std::get<1>(theta_range), std::get<2>(theta_range)};
             j["zeta_range"] = {std::get<0>(zeta_range), std::get<1>(zeta_range), std::get<2>(zeta_range)};
-            
+
             j["interpolants"] = nlohmann::json::object();
             save_interpolant_if_computed(j, "modB", interp_modB, status_modB);
             save_interpolant_if_computed(j, "dmodBdtheta", interp_dmodBdtheta, status_dmodBdtheta);
@@ -1225,7 +1230,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
             save_interpolant_if_computed(j, "dZdzeta", interp_dZdzeta, status_dZdzeta);
             save_interpolant_if_computed(j, "dZds", interp_dZds, status_dZds);
             save_interpolant_if_computed(j, "Z_derivs", interp_Z_derivs, status_Z_derivs);
-            
+
             std::ofstream file(json_path);
             const int json_indent = 2;  // spaces per indent level so that JSON is readable
             file << j.dump(json_indent);
@@ -1244,7 +1249,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
         // Serialization helpers for to_json() and the JSON constructor.
         // save_interpolant_if_computed: exports one interpolant's data if status flag is true.
         // load_single_interpolant: creates interpolant from JSON, sets status flag to prevent recomputation.
-        
+
         void save_interpolant_if_computed(nlohmann::json& j, const std::string& name,
                 const shared_ptr<RegularGridInterpolant3D<Array2>>& interp, bool is_computed) const {
             // In this class is_computed and interp are always set together, so is_computed true
@@ -1259,14 +1264,14 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                 }
             }
         }
-        
+
         void load_single_interpolant(const std::string& name, const nlohmann::json& data) {
             std::map<std::string, std::vector<double>> data_map;
             for (auto& [key, value] : data.items()) {
                 if (value.is_array()) {
                     data_map[key] = value.get<std::vector<double>>();
                 } else if (value.is_number()) {
-                    data_map[key] = {value.get<double>()}; 
+                    data_map[key] = {value.get<double>()};
                     //.get<double> from nlohmann library safely converts
                     // acceptable types to double. But just in case,
                     // we provide explicity numeric check
@@ -1274,7 +1279,7 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                     throw std::runtime_error("Interpolant data key '" + key + "': expected array or number, got non-numeric JSON type");
                 }
             }
-            
+
             // Flux functions (G, I, iota, psip, etc.) depend only on s, so they use
             // a degenerate grid (angle0_range). Other quantities use the full 3D grid.
             bool is_flux_function = (name == "G" || name == "I" || name == "iota" ||
@@ -1282,15 +1287,15 @@ class InterpolatedBoozerField : public BoozerMagneticField {
                                      name == "psip");
             RangeTriplet y_range = is_flux_function ? angle0_range : theta_range;
             RangeTriplet z_range = is_flux_function ? angle0_range : zeta_range;
-            
+
             int value_size = 1;
             if (name == "K_derivs") value_size = 2;
             else if (name.find("_derivs") != std::string::npos) value_size = 3;
-            
+
             auto interp = std::make_shared<RegularGridInterpolant3D<Array2>>(
                 rule, s_range, y_range, z_range, value_size, extrapolate);
             interp->set_interpolant_data(data_map);
-            
+
             // Set status_X = true (same meaning as is_computed) so _*_impl() skips interpolate_batch().
             // Member names stay status_* to match the rest of the class (e.g. if(!status_modB)).
             if (name == "modB") { interp_modB = interp; status_modB = true; }
