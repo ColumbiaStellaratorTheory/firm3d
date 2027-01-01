@@ -24,8 +24,7 @@ plays on the CPU:
 ``CatapultPerturbedBoozerField`` does the same for a
 ``ShearAlfvenWavesSuperposition``, and ``CatapultCartesianField`` for a simsopt
 ``InterpolatedField`` together with the ``SurfaceClassifier`` that defines the
-boundary. Building the table is the expensive step (minutes at production
-resolution), so build it once and trace as often as needed.
+boundary. Build the table once and trace as often as needed.
 
 Tracing
 -------
