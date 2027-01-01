@@ -12,6 +12,7 @@ namespace py = pybind11;
 #include "collisions.h"
 #include <curand_kernel.h>
 #include <algorithm>
+#include <stdexcept>
 
 #define THREADS_PER_BLOCK 32
 #define PARTICLES_PER_BLOCK 8
@@ -26,6 +27,33 @@ inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=t
       if (abort) exit(code);
    }
 }
+
+// Frees device allocations on exception unwind while preserving checked frees on normal exit.
+template <typename U>
+struct DeviceBuffer {
+    U* ptr = nullptr;
+    DeviceBuffer() = default;
+    DeviceBuffer(const DeviceBuffer&) = delete;
+    DeviceBuffer& operator=(const DeviceBuffer&) = delete;
+    ~DeviceBuffer() {
+        if (ptr) cudaFree(ptr);
+    }
+    void alloc(size_t count) {
+        free_checked();
+        if (count == 0) return;
+        gpuErrchk(cudaMalloc((void**)&ptr, count * sizeof(U)));
+    }
+    void upload(const U* host_ptr, size_t count) {
+        alloc(count);
+        if (count == 0) return;
+        gpuErrchk(cudaMemcpy(ptr, host_ptr, count * sizeof(U), cudaMemcpyHostToDevice));
+    }
+    void free_checked() {
+        U* p = ptr;
+        ptr = nullptr;
+        if (p) gpuErrchk(cudaFree(p));
+    }
+};
 
 // enum used for templating
 // https://stackoverflow.com/questions/9116267/how-can-i-use-an-enumeration-as-a-template-parameter
@@ -145,7 +173,7 @@ __constant__ double coll_mass_d[COLL_MAX_SPECIES];
 __constant__ double coll_charge_d[COLL_MAX_SPECIES];
 
 // global counter for workstealing
-__device__ int next_particle_d;
+__device__ unsigned int next_particle_d;
 
 // interpolate performs tricubic interpolation in the r, phi, z coordinates
 // which we assume is on a regular grid
@@ -984,20 +1012,20 @@ template<typename T, RHS id, bool coll, typename... Args>
 __global__ void setup_kernel(T* init_pos, const T* __restrict__ quadpts_arr, T* mu, T* dt, T* dtmax,
                                 T* t, T* derivs, int nparticles, Args... args){
 
-    int idx = threadIdx.x + blockIdx.x*PARTICLES_PER_BLOCK;
+    size_t idx = (size_t)threadIdx.x + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
     __shared__ T x_temp[5*PARTICLES_PER_BLOCK];
-    T* block_derivs = derivs + 7*map_rhs_to_n_deriv_outputs<id, coll>()*blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_derivs = derivs + (size_t)7*map_rhs_to_n_deriv_outputs<id, coll>()*(size_t)blockIdx.x*PARTICLES_PER_BLOCK;
     __shared__ bool symmetry_exploited[PARTICLES_PER_BLOCK];
     __shared__ int cell_index_start[3*PARTICLES_PER_BLOCK];
     __shared__ T shape_fun_vals[12*PARTICLES_PER_BLOCK];
     __shared__ T state[4*PARTICLES_PER_BLOCK];
 
-    T* block_dt = dt + blockIdx.x*PARTICLES_PER_BLOCK;
-    T* block_t = t + blockIdx.x*PARTICLES_PER_BLOCK;
-    T* block_mu = mu + blockIdx.x*PARTICLES_PER_BLOCK;
-    T* block_dtmax = dtmax + blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_dt = dt + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_t = t + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_mu = mu + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_dtmax = dtmax + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
 
-    bool is_valid = idx < nparticles && threadIdx.x < PARTICLES_PER_BLOCK;
+    bool is_valid = nparticles > 0 && idx < (size_t)nparticles && threadIdx.x < PARTICLES_PER_BLOCK;
     __shared__ bool is_valid_arr[PARTICLES_PER_BLOCK];
     if(threadIdx.x < PARTICLES_PER_BLOCK){
         is_valid_arr[threadIdx.x] = is_valid;
@@ -1238,10 +1266,10 @@ __device__ void dp5_one_step(T* x_temp, T* derivs, const T* __restrict__ quadpts
 template<typename T, RHS id, bool coll, typename... Args>
 __global__ void  particle_trace_kernel(T* out, T* init_pos, const T* __restrict__ quadpts_arr, T* derivs, T* mu,
                                             double* tmax,T* t, T* dt, T* dtmax, Args... args){
-    int idx = threadIdx.x + blockIdx.x*PARTICLES_PER_BLOCK;
+    size_t idx = (size_t)threadIdx.x + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
 
     __shared__ T x_temp[5 * PARTICLES_PER_BLOCK];
-    T* block_derivs = derivs + blockIdx.x*PARTICLES_PER_BLOCK*7*map_rhs_to_n_deriv_outputs<id, coll>();
+    T* block_derivs = derivs + (size_t)blockIdx.x*PARTICLES_PER_BLOCK*7*map_rhs_to_n_deriv_outputs<id, coll>();
     __shared__ double block_tmax[PARTICLES_PER_BLOCK];
     __shared__ T block_dt[PARTICLES_PER_BLOCK];
     __shared__ bool symmetry_exploited[PARTICLES_PER_BLOCK];
@@ -1262,7 +1290,7 @@ __global__ void  particle_trace_kernel(T* out, T* init_pos, const T* __restrict_
     constexpr int ncols = coll ? 8 : 7;
 
 
-    bool is_valid = idx < nparticles_d && threadIdx.x < PARTICLES_PER_BLOCK;
+    bool is_valid = nparticles_d > 0 && idx < (size_t)nparticles_d && threadIdx.x < PARTICLES_PER_BLOCK;
     __shared__ bool is_valid_arr[PARTICLES_PER_BLOCK];
     if(threadIdx.x < PARTICLES_PER_BLOCK){
         is_valid_arr[threadIdx.x] = is_valid;
@@ -1296,14 +1324,14 @@ __global__ void  particle_trace_kernel(T* out, T* init_pos, const T* __restrict_
 
         // write out initial state if tmax is 0
         if(block_tmax[threadIdx.x] == 0.0){
-            out[ncols*idx] = block_t[threadIdx.x];
+            out[(size_t)ncols*idx] = block_t[threadIdx.x];
             for(int i=0; i<4; ++i){
-                out[ncols*idx + i + 1] = state[i*PARTICLES_PER_BLOCK + threadIdx.x];
+                out[(size_t)ncols*idx + i + 1] = state[i*PARTICLES_PER_BLOCK + threadIdx.x];
             }
-            out[ncols*idx + 5] = block_dt[threadIdx.x];
-            out[ncols*idx + 6] = block_mu[threadIdx.x];
+            out[(size_t)ncols*idx + 5] = block_dt[threadIdx.x];
+            out[(size_t)ncols*idx + 6] = block_mu[threadIdx.x];
             if constexpr (coll){
-                out[ncols*idx + 7] = v_tot[threadIdx.x];
+                out[(size_t)ncols*idx + 7] = v_tot[threadIdx.x];
             }
         }
     }
@@ -1354,20 +1382,19 @@ __global__ void  particle_trace_kernel(T* out, T* init_pos, const T* __restrict_
         if(threadIdx.x < PARTICLES_PER_BLOCK && is_valid_arr[threadIdx.x] && \
             (block_t[threadIdx.x] >= block_tmax[threadIdx.x] || has_left[threadIdx.x])){
             // write output for current particle
-            out[ncols*idx] = block_t[threadIdx.x];
+            out[(size_t)ncols*idx] = block_t[threadIdx.x];
             for(int i=0; i<4; ++i){
-                out[ncols*idx + i + 1] = state[i*PARTICLES_PER_BLOCK + threadIdx.x];
+                out[(size_t)ncols*idx + i + 1] = state[i*PARTICLES_PER_BLOCK + threadIdx.x];
             }
-            out[ncols*idx + 5] = block_dt[threadIdx.x];
-            out[ncols*idx + 6] = block_mu[threadIdx.x];
+            out[(size_t)ncols*idx + 5] = block_dt[threadIdx.x];
+            out[(size_t)ncols*idx + 6] = block_mu[threadIdx.x];
             if constexpr (coll){
-                out[ncols*idx + 7] = v_tot[threadIdx.x];
+                out[(size_t)ncols*idx + 7] = v_tot[threadIdx.x];
             }
 
             // load the next particle
-            idx = atomicAdd(&next_particle_d, 1);
-            if(idx < nparticles_d){
-                T* loc_arr = init_pos + 4*idx;
+            idx = (size_t)atomicAdd(&next_particle_d, 1U);
+            if(nparticles_d > 0 && idx < (size_t)nparticles_d){
                 for(int i=0; i<4; ++i){
                     state[i*PARTICLES_PER_BLOCK + threadIdx.x] = init_pos[4*idx + i];
                 }
@@ -1460,10 +1487,36 @@ static void release_collision_backgrounds(double* owned)
     gpuErrchk(cudaFree(owned));
 }
 
+struct CollisionBackgroundGuard {
+    double* owned = nullptr;
+    bool released = false;
+    explicit CollisionBackgroundGuard(double* p) : owned(p) {}
+    CollisionBackgroundGuard(const CollisionBackgroundGuard&) = delete;
+    CollisionBackgroundGuard& operator=(const CollisionBackgroundGuard&) = delete;
+    ~CollisionBackgroundGuard() {
+        if (!released) {
+            int zero = 0;
+            cudaMemcpyToSymbol(coll_n_backgrounds_d, &zero, sizeof(int));
+            cudaFree(owned);
+        }
+    }
+    void release() {
+        released = true;
+        release_collision_backgrounds(owned);
+    }
+};
+
 template<typename T, RHS id, bool coll, typename... Args>
 vector<T> gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> x1_range, py::array_t<double> x2_range, py::array_t<double> x3_range,
     py::array_t<T> loc_init, double m, double q, double vtotal, py::array_t<T> vtang, py::array_t<double> tmax, double tol, py::array_t<T> dt_in, py::array_t<T> mu_in,
     int nparticles, Args... args){
+
+    if (nparticles < 0) {
+        throw std::invalid_argument("nparticles must be non-negative");
+    }
+    if (nparticles == 0) {
+        return {};
+    }
 
     //  read data in from python
     T* loc_init_arr = create_array(loc_init);
@@ -1517,52 +1570,47 @@ vector<T> gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> x1_range, py:
     gpuErrchk(cudaMemcpyToSymbol(n_x23_d, &n_x23, sizeof(int)) );
     gpuErrchk(cudaMemcpyToSymbol(nparticles_d, &nparticles, sizeof(int)));
 
-    T init_pos[4*nparticles];
+    const size_t particle_count = (size_t)nparticles;
+    std::vector<T> init_pos(4 * particle_count);
     // load initial conditions
     for(int i=0; i<nparticles; ++i){
-        int start = 3*i;
-
-        T s = loc_init_arr[start];
-        T theta = loc_init_arr[start+1];
+        size_t start = 3 * (size_t)i;
 
         for(int j=0; j<3; j++){
-            init_pos[4*i + j] = loc_init_arr[start + j];
+            init_pos[4*(size_t)i + j] = loc_init_arr[start + j];
         }
-        init_pos[4*i + 3] = vtang_arr[i];
+        init_pos[4*(size_t)i + 3] = vtang_arr[i];
     }
 
-    T* init_pos_d;
-    gpuErrchk(cudaMalloc((void**)&init_pos_d, 4 * nparticles * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(init_pos_d, init_pos, 4 * nparticles * sizeof(T), cudaMemcpyHostToDevice) );
+    DeviceBuffer<T> init_pos_d;
+    init_pos_d.upload(init_pos.data(), init_pos.size());
 
-    T* quadpts_d;
-    gpuErrchk(cudaMalloc((void**)&quadpts_d, quad_pts.size() * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(quadpts_d, quadpts_arr, quad_pts.size() * sizeof(T), cudaMemcpyHostToDevice) );
+    DeviceBuffer<T> quadpts_d;
+    quadpts_d.upload(quadpts_arr, (size_t)quad_pts.size());
 
-    T* dt_d;
-    gpuErrchk(cudaMalloc((void**)&dt_d, dt_in.size() * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(dt_d, dt_in_arr, dt_in.size() * sizeof(T), cudaMemcpyHostToDevice) );
+    DeviceBuffer<T> dt_d;
+    dt_d.upload(dt_in_arr, (size_t)dt_in.size());
 
     // scratch spaces
-    T* mu_d;
-    gpuErrchk(cudaMalloc((void**)&mu_d, nparticles * sizeof(T)) );
-    gpuErrchk(cudaMemcpy(mu_d, mu_in_arr, nparticles * sizeof(T), cudaMemcpyHostToDevice) );
+    DeviceBuffer<T> mu_d;
+    mu_d.upload(mu_in_arr, particle_count);
 
-    T* t_d;
-    cudaMalloc((void**)&t_d, nparticles*sizeof(T));
-    cudaMemset(t_d, 0, nparticles*sizeof(T));
+    DeviceBuffer<T> t_d;
+    t_d.alloc(particle_count);
+    gpuErrchk(cudaMemset(t_d.ptr, 0, particle_count*sizeof(T)));
 
-    double* tmax_d;
-    gpuErrchk(cudaMalloc((void**)&tmax_d, nparticles * sizeof(double)) );
-    gpuErrchk(cudaMemcpy(tmax_d, tmax_arr, nparticles * sizeof(double), cudaMemcpyHostToDevice) );
+    DeviceBuffer<double> tmax_d;
+    tmax_d.upload(tmax_arr, particle_count);
 
-    T* dtmax_d;
-    gpuErrchk(cudaMalloc((void**)&dtmax_d, nparticles * sizeof(T)) );
+    DeviceBuffer<T> dtmax_d;
+    dtmax_d.alloc(particle_count);
 
     // a collisional launch appends the total speed, which the kick changes
     constexpr int ncols = coll ? 8 : 7;
-    T* out_d;
-    gpuErrchk(cudaMalloc((void**)&out_d, ncols * nparticles * sizeof(T)) );
+    const size_t out_count = (size_t)ncols * particle_count;
+    const size_t out_bytes = out_count * sizeof(T);
+    DeviceBuffer<T> out_d;
+    out_d.alloc(out_count);
 
     // launch params
     int nthreads = THREADS_PER_BLOCK;
@@ -1577,35 +1625,33 @@ vector<T> gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> x1_range, py:
     int nblks = blocks_per_sm * numSMs;
 
     int scratch_nblks = max(setup_nblks, nblks);
-    T* derivs_d;
-    cudaMalloc((void**)&derivs_d, 7*map_rhs_to_n_deriv_outputs<id, coll>()*scratch_nblks*PARTICLES_PER_BLOCK*sizeof(T));
+    DeviceBuffer<T> derivs_d;
+    const size_t derivs_count = (size_t)7 * map_rhs_to_n_deriv_outputs<id, coll>()
+        * (size_t)scratch_nblks * PARTICLES_PER_BLOCK;
+    derivs_d.alloc(derivs_count);
 
 
-    setup_kernel<T, id, coll><<<setup_nblks, nthreads>>>(init_pos_d, quadpts_d, mu_d, dt_d, dtmax_d,
-                                            t_d, derivs_d, nparticles, args...);
+    setup_kernel<T, id, coll><<<setup_nblks, nthreads>>>(init_pos_d.ptr, quadpts_d.ptr, mu_d.ptr, dt_d.ptr, dtmax_d.ptr,
+                                            t_d.ptr, derivs_d.ptr, nparticles, args...);
 
 
     // initialize global counter
-    int n_total_threads = nblks*PARTICLES_PER_BLOCK;
-    gpuErrchk(cudaMemcpyToSymbol(next_particle_d, &n_total_threads, sizeof(int)) );
-    particle_trace_kernel<T, id, coll><<<nblks, nthreads>>>(out_d, init_pos_d, quadpts_d, derivs_d, mu_d, tmax_d, t_d, dt_d, dtmax_d, args...);
+    unsigned int n_total_threads = (unsigned int)nblks * PARTICLES_PER_BLOCK;
+    gpuErrchk(cudaMemcpyToSymbol(next_particle_d, &n_total_threads, sizeof(unsigned int)) );
+    particle_trace_kernel<T, id, coll><<<nblks, nthreads>>>(out_d.ptr, init_pos_d.ptr, quadpts_d.ptr, derivs_d.ptr, mu_d.ptr, tmax_d.ptr, t_d.ptr, dt_d.ptr, dtmax_d.ptr, args...);
 
-    T out[ncols*nparticles];
-    gpuErrchk(cudaMemcpy(out, out_d, ncols * nparticles * sizeof(T), cudaMemcpyDeviceToHost) );
+    std::vector<T> particle_output(out_count);
+    gpuErrchk(cudaMemcpy(particle_output.data(), out_d.ptr, out_bytes, cudaMemcpyDeviceToHost) );
 
-    gpuErrchk( cudaFree(quadpts_d) );
-    gpuErrchk( cudaFree(init_pos_d) );
-    gpuErrchk( cudaFree(out_d) );
-    gpuErrchk(cudaFree(derivs_d));
-    gpuErrchk(cudaFree(dt_d));
-    gpuErrchk(cudaFree(t_d));
-    gpuErrchk(cudaFree(tmax_d));
-    gpuErrchk(cudaFree(dtmax_d));
-    gpuErrchk(cudaFree(mu_d));
-    vector<T> particle_output(ncols*nparticles);
-    for(int i=0; i<ncols*nparticles; ++i){
-        particle_output[i] = out[i];
-    }
+    quadpts_d.free_checked();
+    init_pos_d.free_checked();
+    out_d.free_checked();
+    derivs_d.free_checked();
+    dt_d.free_checked();
+    t_d.free_checked();
+    tmax_d.free_checked();
+    dtmax_d.free_checked();
+    mu_d.free_checked();
 
     return particle_output;
 }
@@ -1685,10 +1731,10 @@ vector<double> cartesian_collision_gpu_tracing(py::array_t<double> quad_pts, py:
     py::array_t<double> mu_in = py::array_t<double>(nparticles);
     std::fill_n(mu_in.mutable_data(), nparticles, -1.0);
 
-    double* owned = upload_collision_backgrounds(backgrounds, rng_seed);
+    CollisionBackgroundGuard bg_guard(upload_collision_backgrounds(backgrounds, rng_seed));
     vector<double> results = gpu_tracing<double, RHS::GC_CartesianVacuum, true>(
         quad_pts, rrange, phirange, zrange, xyz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles);
-    release_collision_backgrounds(owned);
+    bg_guard.release();
     return results;
 }
 
@@ -1710,7 +1756,7 @@ vector<double> boozer_collision_gpu_tracing(py::array_t<double> quad_pts, py::ar
     py::array_t<double> mu_in = py::array_t<double>(nparticles);
     std::fill_n(mu_in.mutable_data(), nparticles, -1.0);
 
-    double* owned = upload_collision_backgrounds(backgrounds, rng_seed);
+    CollisionBackgroundGuard bg_guard(upload_collision_backgrounds(backgrounds, rng_seed));
     vector<double> results;
     if (vacuum) {
         results = gpu_tracing<double, RHS::GC_BoozerVacuum, true>(
@@ -1719,7 +1765,7 @@ vector<double> boozer_collision_gpu_tracing(py::array_t<double> quad_pts, py::ar
         results = gpu_tracing<double, RHS::GC_Boozer, true>(
             quad_pts, srange, trange, zrange, stz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles);
     }
-    release_collision_backgrounds(owned);
+    bg_guard.release();
     return results;
 }
 
@@ -1735,17 +1781,14 @@ vector<T> boozer_saw_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> sr
     int* saw_n_arr = create_array(saw_n);
     T* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    gpuErrchk( cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int)) );
-    gpuErrchk( cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice) );
+    DeviceBuffer<int> saw_m_d;
+    saw_m_d.upload(saw_m_arr, (size_t)saw_m.size());
 
-    int* saw_n_d;
-    gpuErrchk( cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int)) );
-    gpuErrchk( cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice) );
+    DeviceBuffer<int> saw_n_d;
+    saw_n_d.upload(saw_n_arr, (size_t)saw_n.size());
 
-    T* saw_phihats_d;
-    gpuErrchk( cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T)) );
-    gpuErrchk( cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice) );
+    DeviceBuffer<T> saw_phihats_d;
+    saw_phihats_d.upload(saw_phihats_arr, (size_t)saw_phihats.size());
 
     // for(int i=0; i<nparticles; ++i){
     //     T s = stz_init_arr[3*i];
@@ -1768,11 +1811,11 @@ vector<T> boozer_saw_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double> sr
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
 
     std::vector<T> results =  gpu_tracing<T, RHS::GC_BoozerVacuumSAW, false>(quad_pts, srange, trange, zrange, stz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
 
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
+    saw_m_d.free_checked();
+    saw_n_d.free_checked();
+    saw_phihats_d.free_checked();
 
     // for(int i=0; i<nparticles; ++i){
     //     T x1 = results[7*i+1];
@@ -1805,17 +1848,14 @@ vector<T> boozer_saw_nok_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double
     int* saw_n_arr = create_array(saw_n);
     T* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
+    DeviceBuffer<int> saw_m_d;
+    saw_m_d.upload(saw_m_arr, (size_t)saw_m.size());
 
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
+    DeviceBuffer<int> saw_n_d;
+    saw_n_d.upload(saw_n_arr, (size_t)saw_n.size());
 
-    T* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice);
+    DeviceBuffer<T> saw_phihats_d;
+    saw_phihats_d.upload(saw_phihats_arr, (size_t)saw_phihats.size());
 
     // for(int i=0; i<nparticles; ++i){
     //     T s = stz_init_arr[3*i];
@@ -1838,11 +1878,11 @@ vector<T> boozer_saw_nok_gpu_tracing(py::array_t<T> quad_pts, py::array_t<double
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
 
     std::vector<T> results =  gpu_tracing<T, RHS::GC_BoozerNoKSAW, false>(quad_pts, srange, trange, zrange, stz_init, m, q, vtotal, vtang, tmax, tol, dt_in, mu_in, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
 
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
+    saw_m_d.free_checked();
+    saw_n_d.free_checked();
+    saw_phihats_d.free_checked();
 
     // for(int i=0; i<nparticles; ++i){
     //     T x1 = results[7*i+1];
@@ -1921,23 +1961,23 @@ __device__ void account_for_symmetry_rhs(T* interpolants, bool* symmetry_exploit
 
 template <typename T, RHS id, int n>
 __global__ void test_gpu_interpolation_kernel(T* quad_pts, T* loc, T* out, T* derivs, T* dt, T* t, int n_points){
-    int idx = threadIdx.x + blockIdx.x*PARTICLES_PER_BLOCK;
+    size_t idx = (size_t)threadIdx.x + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
 
     __shared__ T x_temp[5 * PARTICLES_PER_BLOCK];
     __shared__ bool symmetry_exploited[PARTICLES_PER_BLOCK];
     __shared__ int cell_index_start[3*PARTICLES_PER_BLOCK];
     __shared__ T shape_fun_vals[12*PARTICLES_PER_BLOCK];
     __shared__ T state[4 * PARTICLES_PER_BLOCK];
-    T* block_derivs = derivs + 7*map_rhs_to_n_deriv_outputs<id, false>()*blockIdx.x*PARTICLES_PER_BLOCK;
-    T* block_dt = dt + blockIdx.x*PARTICLES_PER_BLOCK;
-    T* block_t = t + blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_derivs = derivs + (size_t)7*map_rhs_to_n_deriv_outputs<id, false>()*(size_t)blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_dt = dt + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_t = t + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
 
     __shared__ T block_interpolants[n*PARTICLES_PER_BLOCK];
 
     T* loc_arr = loc + 3*idx;
-    T* out_arr  =  out + idx*n;
+    T* out_arr  =  out + idx*(size_t)n;
 
-    bool is_valid = idx < n_points && threadIdx.x < PARTICLES_PER_BLOCK;
+    bool is_valid = n_points > 0 && idx < (size_t)n_points && threadIdx.x < PARTICLES_PER_BLOCK;
 
     __shared__ bool is_valid_arr[PARTICLES_PER_BLOCK];
     if(threadIdx.x < PARTICLES_PER_BLOCK){
@@ -1977,34 +2017,8 @@ __global__ void test_gpu_interpolation_kernel(T* quad_pts, T* loc, T* out, T* de
 
 template<typename T>
 py::array_t<T> test_gpu_interpolation(py::array_t<T> quad_pts, py::array_t<double> x1_range, py::array_t<double> x2_range, py::array_t<double> x3_range, py::array_t<T> loc, std::string rhs, int n_points){
-    // read data in from python
-    T* quadpts_arr = create_array<T>(quad_pts);
-    double* x1_range_arr = create_array(x1_range);
-    double* x2_range_arr = create_array(x2_range);
-    double* x3_range_arr = create_array(x3_range);
-    T* loc_arr = create_array<T>(loc);
-
-    // map input data
-    // Cartesian Coordinates
-    if(rhs == "cartesian_vacuum"){
-        for(int i=0; i<n_points; ++i){
-            T x = loc_arr[3*i] * cos(loc_arr[3*i + 1]);
-            T y = loc_arr[3*i] * sin(loc_arr[3*i + 1]);
-
-            loc_arr[3*i] = x;
-            loc_arr[3*i+1] = y;
-        }
-    }
-
-    // Boozer Coordinates
-    if((rhs == "boozer_vacuum") || (rhs == "boozer_saw_vacuum") || (rhs == "boozer") || (rhs == "boozer_saw_nok")){
-        for(int i=0; i<n_points; ++i){
-            T x1 = loc_arr[3*i] * cos(loc_arr[3*i + 1]);
-            T x2 = loc_arr[3*i] * sin(loc_arr[3*i + 1]);
-
-            loc_arr[3*i] = x1;
-            loc_arr[3*i+1] = x2;
-        }
+    if (n_points < 0) {
+        throw std::invalid_argument("n_points must be non-negative");
     }
 
     int n;
@@ -2016,6 +2030,44 @@ py::array_t<T> test_gpu_interpolation(py::array_t<T> quad_pts, py::array_t<doubl
         n = 10;
     } else if(rhs == "boozer"){
         n = 12;
+    } else {
+        throw std::invalid_argument("Unrecognized rhs type");
+    }
+
+    if (n_points == 0) {
+        return py::array_t<T>(0);
+    }
+
+    // read data in from python
+    T* quadpts_arr = create_array<T>(quad_pts);
+    double* x1_range_arr = create_array(x1_range);
+    double* x2_range_arr = create_array(x2_range);
+    double* x3_range_arr = create_array(x3_range);
+    T* loc_arr = create_array<T>(loc);
+
+    // map input data
+    // Cartesian Coordinates
+    if(rhs == "cartesian_vacuum"){
+        for(int i=0; i<n_points; ++i){
+            size_t base = 3 * (size_t)i;
+            T x = loc_arr[base] * cos(loc_arr[base + 1]);
+            T y = loc_arr[base] * sin(loc_arr[base + 1]);
+
+            loc_arr[base] = x;
+            loc_arr[base+1] = y;
+        }
+    }
+
+    // Boozer Coordinates
+    if((rhs == "boozer_vacuum") || (rhs == "boozer_saw_vacuum") || (rhs == "boozer") || (rhs == "boozer_saw_nok")){
+        for(int i=0; i<n_points; ++i){
+            size_t base = 3 * (size_t)i;
+            T x1 = loc_arr[base] * cos(loc_arr[base + 1]);
+            T x2 = loc_arr[base] * sin(loc_arr[base + 1]);
+
+            loc_arr[base] = x1;
+            loc_arr[base+1] = x2;
+        }
     }
 
     // allocate and copy to device memory
@@ -2051,45 +2103,48 @@ py::array_t<T> test_gpu_interpolation(py::array_t<T> quad_pts, py::array_t<doubl
     gpuErrchk(cudaMemcpyToSymbol(n_x3_d, &n_x3, sizeof(int)) );
     gpuErrchk(cudaMemcpyToSymbol(n_x23_d, &n_x23, sizeof(int)) );
 
-    T* quadpts_d;
-    cudaMalloc((void**)&quadpts_d, quad_pts.size() * sizeof(T));
-    cudaMemcpy(quadpts_d, quadpts_arr, quad_pts.size() * sizeof(T), cudaMemcpyHostToDevice);
+    DeviceBuffer<T> quadpts_d;
+    quadpts_d.upload(quadpts_arr, (size_t)quad_pts.size());
 
-    T* loc_d;
-    cudaMalloc((void**)&loc_d, loc.size() * sizeof(T));
-    cudaMemcpy(loc_d, loc_arr, loc.size() * sizeof(T), cudaMemcpyHostToDevice);
+    DeviceBuffer<T> loc_d;
+    loc_d.upload(loc_arr, (size_t)loc.size());
 
-    T* derivs_d;
-    cudaMalloc((void**)&derivs_d, 7*5*n_points * sizeof(T));
-    T* dt_d;
-    cudaMalloc((void**)&dt_d, n_points * sizeof(T));
+    DeviceBuffer<T> derivs_d;
+    derivs_d.alloc((size_t)7 * 5 * (size_t)n_points);
+    DeviceBuffer<T> dt_d;
+    dt_d.alloc((size_t)n_points);
 
-    T* t_d;
-    cudaMalloc((void**)&t_d, n_points * sizeof(T));
+    DeviceBuffer<T> t_d;
+    t_d.alloc((size_t)n_points);
 
-    T* out_d;
-    cudaMalloc((void**)&out_d, n*n_points * sizeof(T));
+    const size_t out_count = (size_t)n * (size_t)n_points;
+    const size_t out_bytes = out_count * sizeof(T);
+    DeviceBuffer<T> out_d;
+    out_d.alloc(out_count);
 
     int nthreads = THREADS_PER_BLOCK;
     int nblks = n_points / PARTICLES_PER_BLOCK + 1;
 
     if(rhs == "cartesian_vacuum"){
-        test_gpu_interpolation_kernel<T, RHS::GC_CartesianVacuum, 7><<<nblks, nthreads>>>(quadpts_d, loc_d, out_d, derivs_d, dt_d, t_d, n_points);
+        test_gpu_interpolation_kernel<T, RHS::GC_CartesianVacuum, 7><<<nblks, nthreads>>>(quadpts_d.ptr, loc_d.ptr, out_d.ptr, derivs_d.ptr, dt_d.ptr, t_d.ptr, n_points);
     } else if(rhs == "boozer_vacuum") {
-        test_gpu_interpolation_kernel<T, RHS::GC_BoozerVacuum, 6><<<nblks, nthreads>>>(quadpts_d, loc_d, out_d, derivs_d, dt_d, t_d, n_points);
+        test_gpu_interpolation_kernel<T, RHS::GC_BoozerVacuum, 6><<<nblks, nthreads>>>(quadpts_d.ptr, loc_d.ptr, out_d.ptr, derivs_d.ptr, dt_d.ptr, t_d.ptr, n_points);
     } else if(rhs == "boozer_saw_vacuum" || rhs == "boozer_saw_nok") {
-        test_gpu_interpolation_kernel<T, RHS::GC_BoozerVacuumSAW, 10><<<nblks, nthreads>>>(quadpts_d, loc_d, out_d, derivs_d, dt_d, t_d, n_points);
+        test_gpu_interpolation_kernel<T, RHS::GC_BoozerVacuumSAW, 10><<<nblks, nthreads>>>(quadpts_d.ptr, loc_d.ptr, out_d.ptr, derivs_d.ptr, dt_d.ptr, t_d.ptr, n_points);
     } else if(rhs == "boozer") {
-        test_gpu_interpolation_kernel<T, RHS::GC_Boozer, 12><<<nblks, nthreads>>>(quadpts_d, loc_d, out_d, derivs_d, dt_d, t_d, n_points);
+        test_gpu_interpolation_kernel<T, RHS::GC_Boozer, 12><<<nblks, nthreads>>>(quadpts_d.ptr, loc_d.ptr, out_d.ptr, derivs_d.ptr, dt_d.ptr, t_d.ptr, n_points);
     }
-    T out[n*n_points];
-    gpuErrchk( cudaMemcpy(&out, out_d, n*n_points * sizeof(T), cudaMemcpyDeviceToHost) );
+    py::array_t<T> result(out_count);
+    if (out_bytes > 0) {
+        gpuErrchk( cudaMemcpy(result.mutable_data(), out_d.ptr, out_bytes, cudaMemcpyDeviceToHost) );
+    }
 
-    auto result = py::array_t<T>(n*n_points, out);
-
-    gpuErrchk( cudaFree(quadpts_d) );
-    gpuErrchk( cudaFree(loc_d) );
-    gpuErrchk( cudaFree(out_d) );
+    quadpts_d.free_checked();
+    loc_d.free_checked();
+    derivs_d.free_checked();
+    dt_d.free_checked();
+    t_d.free_checked();
+    out_d.free_checked();
 
     return result;
 
@@ -2101,22 +2156,22 @@ template py::array_t<float> test_gpu_interpolation<float>(py::array_t<float> qua
 
 template<typename T, RHS id, typename... Args>
 __global__ void test_gpu_derivs_kernel(T* quad_pts, T* init_pos, T* time, T* out, T* derivs, T* mu, T* dt, T* dtmax, int n_points, Args... args){
-    int idx = threadIdx.x + blockIdx.x*PARTICLES_PER_BLOCK;
+    size_t idx = (size_t)threadIdx.x + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
     T* loc_arr = init_pos + 4*idx;
     T* out_arr  =  out + 4*idx;
 
     __shared__ T x_temp[5 * PARTICLES_PER_BLOCK];
-    T* block_derivs = derivs + 7*map_rhs_to_n_deriv_outputs<id, false>()*blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_derivs = derivs + (size_t)7*map_rhs_to_n_deriv_outputs<id, false>()*(size_t)blockIdx.x*PARTICLES_PER_BLOCK;
     __shared__ bool symmetry_exploited[PARTICLES_PER_BLOCK];
     __shared__ int cell_index_start[3*PARTICLES_PER_BLOCK];
     __shared__ T shape_fun_vals[12*PARTICLES_PER_BLOCK];
-    T* block_mu = mu + blockIdx.x*PARTICLES_PER_BLOCK;
-    T* block_dt = dt + blockIdx.x*PARTICLES_PER_BLOCK;
-    T* block_t = time + blockIdx.x*PARTICLES_PER_BLOCK;
-    T* block_dtmax = dtmax + blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_mu = mu + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_dt = dt + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_t = time + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
+    T* block_dtmax = dtmax + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
     __shared__ T state[4 * PARTICLES_PER_BLOCK];
 
-    bool is_valid = idx < n_points && threadIdx.x < PARTICLES_PER_BLOCK;
+    bool is_valid = n_points > 0 && idx < (size_t)n_points && threadIdx.x < PARTICLES_PER_BLOCK;
     __shared__ bool is_valid_arr[PARTICLES_PER_BLOCK];
     if(threadIdx.x < PARTICLES_PER_BLOCK){
         is_valid_arr[threadIdx.x] = is_valid;
@@ -2148,6 +2203,13 @@ template<typename T, RHS id, typename... Args>
 py::array_t<T> test_gpu_derivatives(py::array_t<T> quad_pts, py::array_t<double> x1_range, py::array_t<double> x2_range, py::array_t<double> x3_range,
                                  py::array_t<T> loc, py::array_t<T> vpar, py::array_t<T> time, double v_total, double m, double q, int n_points, Args... args){
 
+    if (n_points < 0) {
+        throw std::invalid_argument("n_points must be non-negative");
+    }
+    if (n_points == 0) {
+        return py::array_t<T>(0);
+    }
+
     T* quadpts_arr = create_array<T>(quad_pts);
     double* x1_range_arr = create_array<double>(x1_range);
     double* x2_range_arr = create_array<double>(x2_range);
@@ -2156,48 +2218,45 @@ py::array_t<T> test_gpu_derivatives(py::array_t<T> quad_pts, py::array_t<double>
     T* vpar_arr = create_array<T>(vpar);
     T* time_arr = create_array<T>(time);
 
-    T init_pos[4*n_points];
+    const size_t n_values = 4 * (size_t)n_points;
+    std::vector<T> init_pos(n_values);
     // load initial conditions
     for(int i=0; i<n_points; ++i){
-        T x1 = loc_arr[3*i + 0] * cos(loc_arr[3*i + 1]);
-        T x2 = loc_arr[3*i + 0] * sin(loc_arr[3*i + 1]);
-        init_pos[4*i + 0] = x1;
-        init_pos[4*i + 1] = x2;
-        init_pos[4*i + 2] = loc_arr[3*i + 2];
-        init_pos[4*i + 3] = vpar_arr[i];
+        size_t base = 3 * (size_t)i;
+        T x1 = loc_arr[base + 0] * cos(loc_arr[base + 1]);
+        T x2 = loc_arr[base + 0] * sin(loc_arr[base + 1]);
+        init_pos[4*(size_t)i + 0] = x1;
+        init_pos[4*(size_t)i + 1] = x2;
+        init_pos[4*(size_t)i + 2] = loc_arr[base + 2];
+        init_pos[4*(size_t)i + 3] = vpar_arr[i];
     }
 
-    T* quadpts_d;
-    cudaMalloc((void**)&quadpts_d, quad_pts.size() * sizeof(T));
-    cudaMemcpy(quadpts_d, quadpts_arr, quad_pts.size() * sizeof(T), cudaMemcpyHostToDevice);
+    DeviceBuffer<T> quadpts_d;
+    quadpts_d.upload(quadpts_arr, (size_t)quad_pts.size());
 
-    T* init_pos_d;
-    cudaMalloc((void**)&init_pos_d, 4*n_points * sizeof(T));
-    cudaMemcpy(init_pos_d, init_pos, 4*n_points * sizeof(T), cudaMemcpyHostToDevice);
+    DeviceBuffer<T> init_pos_d;
+    init_pos_d.upload(init_pos.data(), init_pos.size());
 
-    T* time_d;
-    cudaMalloc((void**)&time_d, n_points*sizeof(T));
-    cudaMemcpy(time_d, time_arr, n_points * sizeof(T), cudaMemcpyHostToDevice);
+    DeviceBuffer<T> time_d;
+    time_d.upload(time_arr, (size_t)n_points);
 
     // scratch spaces
-    T* derivs_d;
-    cudaMalloc((void**)&derivs_d, 7*map_rhs_to_n_deriv_outputs<id, false>()*n_points*sizeof(T));
+    DeviceBuffer<T> derivs_d;
+    derivs_d.alloc((size_t)7 * map_rhs_to_n_deriv_outputs<id, false>() * (size_t)n_points);
 
     std::vector<T> dt_init(n_points, T(-1.0));
-    T* dt_d;
-    cudaMalloc((void**)&dt_d, n_points*sizeof(T));
-    cudaMemcpy(dt_d, dt_init.data(), n_points*sizeof(T), cudaMemcpyHostToDevice);
+    DeviceBuffer<T> dt_d;
+    dt_d.upload(dt_init.data(), (size_t)n_points);
 
-    T* dtmax_d;
-    cudaMalloc((void**)&dtmax_d, n_points*sizeof(T));
+    DeviceBuffer<T> dtmax_d;
+    dtmax_d.alloc((size_t)n_points);
 
     std::vector<T> mu_init(n_points, T(-1.0));
-    T* mu_d;
-    cudaMalloc((void**)&mu_d, n_points*sizeof(T));
-    cudaMemcpy(mu_d, mu_init.data(), n_points*sizeof(T), cudaMemcpyHostToDevice);
+    DeviceBuffer<T> mu_d;
+    mu_d.upload(mu_init.data(), (size_t)n_points);
 
-    T* out_d;
-    cudaMalloc((void**)&out_d, 4*n_points * sizeof(T));
+    DeviceBuffer<T> out_d;
+    out_d.alloc(n_values);
 
     // allocate and copy to device memory
     double x1_range_ext[4];
@@ -2242,23 +2301,24 @@ py::array_t<T> test_gpu_derivatives(py::array_t<T> quad_pts, py::array_t<double>
     int nthreads = THREADS_PER_BLOCK;
     int nblks = n_points / PARTICLES_PER_BLOCK + 1;
 
-    setup_kernel<T, id, false><<<nblks, nthreads>>>(init_pos_d, quadpts_d, mu_d, dt_d, dtmax_d,
-                                                time_d, derivs_d, n_points, args...);
-    test_gpu_derivs_kernel<T, id><<<nblks, nthreads>>>(quadpts_d, init_pos_d, time_d, out_d, derivs_d, mu_d,
-                                                             dt_d, dtmax_d, n_points, args...);
+    setup_kernel<T, id, false><<<nblks, nthreads>>>(init_pos_d.ptr, quadpts_d.ptr, mu_d.ptr, dt_d.ptr, dtmax_d.ptr,
+                                                time_d.ptr, derivs_d.ptr, n_points, args...);
+    test_gpu_derivs_kernel<T, id><<<nblks, nthreads>>>(quadpts_d.ptr, init_pos_d.ptr, time_d.ptr, out_d.ptr, derivs_d.ptr, mu_d.ptr,
+                                                             dt_d.ptr, dtmax_d.ptr, n_points, args...);
 
-    T out[4*n_points];
-    gpuErrchk( cudaMemcpy(&out, out_d, 4*n_points * sizeof(T), cudaMemcpyDeviceToHost) );
-    auto result = py::array_t<T>(4*n_points, out);
+    py::array_t<T> result(n_values);
+    if (n_values > 0) {
+        gpuErrchk( cudaMemcpy(result.mutable_data(), out_d.ptr, n_values * sizeof(T), cudaMemcpyDeviceToHost) );
+    }
 
-    gpuErrchk( cudaFree(quadpts_d) );
-    gpuErrchk( cudaFree(init_pos_d) );
-    gpuErrchk( cudaFree(time_d) );
-    gpuErrchk( cudaFree(derivs_d) );
-    gpuErrchk( cudaFree(mu_d) );
-    gpuErrchk( cudaFree(dt_d) );
-    gpuErrchk( cudaFree(dtmax_d) );
-    gpuErrchk( cudaFree(out_d) );
+    quadpts_d.free_checked();
+    init_pos_d.free_checked();
+    time_d.free_checked();
+    derivs_d.free_checked();
+    mu_d.free_checked();
+    dt_d.free_checked();
+    dtmax_d.free_checked();
+    out_d.free_checked();
 
     return result;
 }
@@ -2306,17 +2366,14 @@ py::array_t<T> test_derivatives_saw(py::array_t<T> quad_pts, py::array_t<double>
     int* saw_n_arr = create_array(saw_n);
     T* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
+    DeviceBuffer<int> saw_m_d;
+    saw_m_d.upload(saw_m_arr, (size_t)saw_m.size());
 
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
+    DeviceBuffer<int> saw_n_d;
+    saw_n_d.upload(saw_n_arr, (size_t)saw_n.size());
 
-    T* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice);
+    DeviceBuffer<T> saw_phihats_d;
+    saw_phihats_d.upload(saw_phihats_arr, (size_t)saw_phihats.size());
 
     // allocate and copy to device memory
     double saw_srange_ext[4];
@@ -2332,11 +2389,11 @@ py::array_t<T> test_derivatives_saw(py::array_t<T> quad_pts, py::array_t<double>
     gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
 
     py::array_t<T> out = test_gpu_derivatives<T, RHS::GC_BoozerVacuumSAW>(quad_pts, x1_range, x2_range, x3_range, loc, vpar, time, v_total, m, q, n_points,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
 
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
+    saw_m_d.free_checked();
+    saw_n_d.free_checked();
+    saw_phihats_d.free_checked();
     return out;
 }
 
@@ -2357,17 +2414,14 @@ py::array_t<T> test_derivatives_saw_nok(py::array_t<T> quad_pts, py::array_t<dou
     int* saw_n_arr = create_array(saw_n);
     T* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
+    DeviceBuffer<int> saw_m_d;
+    saw_m_d.upload(saw_m_arr, (size_t)saw_m.size());
 
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
+    DeviceBuffer<int> saw_n_d;
+    saw_n_d.upload(saw_n_arr, (size_t)saw_n.size());
 
-    T* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(T));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(T), cudaMemcpyHostToDevice);
+    DeviceBuffer<T> saw_phihats_d;
+    saw_phihats_d.upload(saw_phihats_arr, (size_t)saw_phihats.size());
 
     // allocate and copy to device memory
     double saw_srange_ext[4];
@@ -2382,10 +2436,10 @@ py::array_t<T> test_derivatives_saw_nok(py::array_t<T> quad_pts, py::array_t<dou
     gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
 
     py::array_t<T> out = test_gpu_derivatives<T, RHS::GC_BoozerNoKSAW>(quad_pts, x1_range, x2_range, x3_range, loc, vpar, time, v_total, m, q, n_points,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
+    saw_m_d.free_checked();
+    saw_n_d.free_checked();
+    saw_phihats_d.free_checked();
 
     return out;
 }
@@ -2400,14 +2454,14 @@ template py::array_t<float> test_derivatives_saw_nok<float>(py::array_t<float> q
 template<RHS id, typename... Args>
 __global__ void test_gpu_timestep_kernel(double* out, double* init_pos, double* quadpts_arr, double* derivs, double* mu,
                                             double* tmax, double* t, double* dt, double* dtmax, int nparticles, Args... args){
-    int idx = threadIdx.x + blockIdx.x*PARTICLES_PER_BLOCK;
+    size_t idx = (size_t)threadIdx.x + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
     double* loc_arr = init_pos + 4*idx;
 
     __shared__ double x_temp[5 * PARTICLES_PER_BLOCK];
     __shared__ double block_dt[PARTICLES_PER_BLOCK];
     __shared__ bool symmetry_exploited[PARTICLES_PER_BLOCK];
-    double* block_derivs = derivs + 7*map_rhs_to_n_deriv_outputs<id, false>()*blockIdx.x*PARTICLES_PER_BLOCK;
-    double* block_tmax = tmax + blockIdx.x*PARTICLES_PER_BLOCK;
+    double* block_derivs = derivs + (size_t)7*map_rhs_to_n_deriv_outputs<id, false>()*(size_t)blockIdx.x*PARTICLES_PER_BLOCK;
+    double* block_tmax = tmax + (size_t)blockIdx.x*PARTICLES_PER_BLOCK;
     __shared__ int cell_index_start[3 * PARTICLES_PER_BLOCK];
     __shared__ double shape_fun_vals[12 * PARTICLES_PER_BLOCK];
     __shared__ double block_mu[PARTICLES_PER_BLOCK];
@@ -2416,7 +2470,7 @@ __global__ void test_gpu_timestep_kernel(double* out, double* init_pos, double* 
     __shared__ double state[4 * PARTICLES_PER_BLOCK];
     __shared__ bool has_left[PARTICLES_PER_BLOCK];
 
-    bool is_valid = idx < nparticles && threadIdx.x < PARTICLES_PER_BLOCK;
+    bool is_valid = nparticles > 0 && idx < (size_t)nparticles && threadIdx.x < PARTICLES_PER_BLOCK;
     __shared__ bool is_valid_arr[PARTICLES_PER_BLOCK];
     if(threadIdx.x < PARTICLES_PER_BLOCK){
         is_valid_arr[threadIdx.x] = is_valid;
@@ -2464,8 +2518,8 @@ __global__ void test_gpu_timestep_kernel(double* out, double* init_pos, double* 
             }
 
             // load the next particle
-            idx = atomicAdd(&next_particle_d, 1);
-            if(idx < nparticles){
+            idx = (size_t)atomicAdd(&next_particle_d, 1U);
+            if(nparticles > 0 && idx < (size_t)nparticles){
                 loc_arr = init_pos + 4*idx;
                 for(int i=0; i<4; ++i){
                     state[i*PARTICLES_PER_BLOCK + threadIdx.x] = loc_arr[i];
@@ -2491,18 +2545,27 @@ vector<double> test_gpu_timestep(py::array_t<double> quad_pts, py::array_t<doubl
         py::array_t<double> x2_range, py::array_t<double> x3_range, py::array_t<double> loc_init, double m, double q, double vtotal, py::array_t<double> vtang,
         double tol, int nparticles, Args... args){
 
+    if (nparticles < 0) {
+        throw std::invalid_argument("nparticles must be non-negative");
+    }
+    if (nparticles == 0) {
+        return {};
+    }
+
     //  read data in from python
     double* loc_init_arr = create_array(loc_init);
     double* vtang_arr = create_array(vtang);
-    double init_pos[4*nparticles];
+    const size_t particle_count = (size_t)nparticles;
+    std::vector<double> init_pos(4 * particle_count);
     // load initial conditions
     for(int i=0; i<nparticles; ++i){
-        double s     = loc_init_arr[3*i];
-        double theta = loc_init_arr[3*i + 1];
-        init_pos[4*i + 0] = s * cos(theta);
-        init_pos[4*i + 1] = s * sin(theta);
-        init_pos[4*i + 2] = loc_init_arr[3*i + 2];
-        init_pos[4*i + 3] = vtang_arr[i];
+        size_t base = 3 * (size_t)i;
+        double s     = loc_init_arr[base];
+        double theta = loc_init_arr[base + 1];
+        init_pos[4*(size_t)i + 0] = s * cos(theta);
+        init_pos[4*(size_t)i + 1] = s * sin(theta);
+        init_pos[4*(size_t)i + 2] = loc_init_arr[base + 2];
+        init_pos[4*(size_t)i + 3] = vtang_arr[i];
     }
 
     double* quadpts_arr = create_array(quad_pts);
@@ -2549,39 +2612,35 @@ vector<double> test_gpu_timestep(py::array_t<double> quad_pts, py::array_t<doubl
     gpuErrchk(cudaMemcpyToSymbol(n_x3_d, &n_x3, sizeof(int)) );
     gpuErrchk(cudaMemcpyToSymbol(n_x23_d, &n_x23, sizeof(int)) );
 
-    double* init_pos_d;
-    gpuErrchk(cudaMalloc((void**)&init_pos_d, 4 * nparticles * sizeof(double)) );
-    gpuErrchk(cudaMemcpy(init_pos_d, init_pos, 4 * nparticles * sizeof(double), cudaMemcpyHostToDevice) );
+    DeviceBuffer<double> init_pos_d;
+    init_pos_d.upload(init_pos.data(), init_pos.size());
 
-    double* quadpts_d;
-    gpuErrchk( cudaMalloc((void**)&quadpts_d, quad_pts.size() * sizeof(double)) );
-    gpuErrchk( cudaMemcpy(quadpts_d, quadpts_arr, quad_pts.size() * sizeof(double), cudaMemcpyHostToDevice) );
+    DeviceBuffer<double> quadpts_d;
+    quadpts_d.upload(quadpts_arr, (size_t)quad_pts.size());
 
     std::vector<double> mu_init(nparticles, -1.0);
-    double* mu_d;
-    cudaMalloc((void**)&mu_d, nparticles*sizeof(double));
-    cudaMemcpy(mu_d, mu_init.data(), nparticles*sizeof(double), cudaMemcpyHostToDevice);
+    DeviceBuffer<double> mu_d;
+    mu_d.upload(mu_init.data(), particle_count);
 
-    double* t_d;
-    cudaMalloc((void**)&t_d, nparticles*sizeof(double));
-    cudaMemset(t_d, 0, nparticles*sizeof(double));
+    DeviceBuffer<double> t_d;
+    t_d.alloc(particle_count);
+    gpuErrchk(cudaMemset(t_d.ptr, 0, particle_count*sizeof(double)));
 
     // scratch workspaces
     std::vector<double> dt_init(nparticles, double(-1.0));
-    double* dt_d;
-    cudaMalloc((void**)&dt_d, nparticles*sizeof(double));
-    cudaMemcpy(dt_d, dt_init.data(), nparticles*sizeof(double), cudaMemcpyHostToDevice);
+    DeviceBuffer<double> dt_d;
+    dt_d.upload(dt_init.data(), particle_count);
 
     std::vector<double> tmax_init(nparticles, double(1e-2));
-    double* tmax_d;
-    cudaMalloc((void**)&tmax_d, nparticles*sizeof(double));
-    cudaMemcpy(tmax_d, tmax_init.data(), nparticles*sizeof(double), cudaMemcpyHostToDevice);
+    DeviceBuffer<double> tmax_d;
+    tmax_d.upload(tmax_init.data(), particle_count);
 
-    double* dtmax_d;
-    cudaMalloc((void**)&dtmax_d, nparticles*sizeof(double));
+    DeviceBuffer<double> dtmax_d;
+    dtmax_d.alloc(particle_count);
 
-    double* out_d;
-    gpuErrchk( cudaMalloc((void**)&out_d, 5 * nparticles * sizeof(double)) );
+    const size_t out_count = 5 * particle_count;
+    DeviceBuffer<double> out_d;
+    out_d.alloc(out_count);
 
     // launch params
     int nthreads = THREADS_PER_BLOCK;
@@ -2596,37 +2655,35 @@ vector<double> test_gpu_timestep(py::array_t<double> quad_pts, py::array_t<doubl
     int nblks = blocks_per_sm * numSMs;
 
     int scratch_nblks = max(setup_nblks, nblks);
-    double* derivs_d;
-    cudaMalloc((void**)&derivs_d, 7*map_rhs_to_n_deriv_outputs<id, false>()*scratch_nblks*PARTICLES_PER_BLOCK*sizeof(double));
+    DeviceBuffer<double> derivs_d;
+    const size_t derivs_count = (size_t)7 * map_rhs_to_n_deriv_outputs<id, false>()
+        * (size_t)scratch_nblks * PARTICLES_PER_BLOCK;
+    derivs_d.alloc(derivs_count);
 
 
-    setup_kernel<double, id, false><<<setup_nblks, nthreads>>>(init_pos_d, quadpts_d, mu_d, dt_d, dtmax_d,
-                                            t_d, derivs_d, nparticles, args...);
+    setup_kernel<double, id, false><<<setup_nblks, nthreads>>>(init_pos_d.ptr, quadpts_d.ptr, mu_d.ptr, dt_d.ptr, dtmax_d.ptr,
+                                            t_d.ptr, derivs_d.ptr, nparticles, args...);
 
     // initialize global counter
-    int n_total_threads = nblks*PARTICLES_PER_BLOCK;
-    gpuErrchk(cudaMemcpyToSymbol(next_particle_d, &n_total_threads, sizeof(int)) );
-    test_gpu_timestep_kernel<id><<<nblks, nthreads>>>(out_d, init_pos_d, quadpts_d, derivs_d, mu_d, tmax_d, t_d, dt_d, dtmax_d, nparticles, args...);
+    unsigned int n_total_threads = (unsigned int)nblks * PARTICLES_PER_BLOCK;
+    gpuErrchk(cudaMemcpyToSymbol(next_particle_d, &n_total_threads, sizeof(unsigned int)) );
+    test_gpu_timestep_kernel<id><<<nblks, nthreads>>>(out_d.ptr, init_pos_d.ptr, quadpts_d.ptr, derivs_d.ptr, mu_d.ptr, tmax_d.ptr, t_d.ptr, dt_d.ptr, dtmax_d.ptr, nparticles, args...);
 
     gpuErrchk( cudaPeekAtLastError() );
     gpuErrchk( cudaDeviceSynchronize() );
 
-    double out[5*nparticles];
-    gpuErrchk( cudaMemcpy(out, out_d, 5 * nparticles * sizeof(double), cudaMemcpyDeviceToHost) );
+    std::vector<double> particle_output(out_count);
+    gpuErrchk( cudaMemcpy(particle_output.data(), out_d.ptr, out_count * sizeof(double), cudaMemcpyDeviceToHost) );
 
-    vector<double> particle_output(5*nparticles);
-    for(int i=0; i<5*nparticles; ++i){
-        particle_output[i] = out[i];
-    }
-
-    gpuErrchk( cudaFree(init_pos_d) );
-    gpuErrchk( cudaFree(quadpts_d) );
-    gpuErrchk( cudaFree(out_d) );
-    gpuErrchk( cudaFree(derivs_d));
-    gpuErrchk( cudaFree(mu_d));
-    gpuErrchk( cudaFree(dt_d));
-    gpuErrchk( cudaFree(t_d));
-    gpuErrchk( cudaFree(dtmax_d));
+    init_pos_d.free_checked();
+    quadpts_d.free_checked();
+    out_d.free_checked();
+    derivs_d.free_checked();
+    mu_d.free_checked();
+    dt_d.free_checked();
+    tmax_d.free_checked();
+    t_d.free_checked();
+    dtmax_d.free_checked();
 
     return particle_output;
 }
@@ -2657,16 +2714,14 @@ vector<double> test_timestep_boozer(py::array_t<double> quad_pts, py::array_t<do
     }
 
     for(int i=0; i<nparticles; ++i){
-        double x1 = particle_output[5*i + 1];
-        double x2 = particle_output[5*i + 2];
+        size_t base = 5 * (size_t)i;
+        double x1 = particle_output[base + 1];
+        double x2 = particle_output[base + 2];
         double s = sqrt(x1*x1 + x2*x2);
         double theta = atan2(x2, x1);
 
-        particle_output[5*i] = particle_output[5*i];
-        particle_output[5*i+1] = s;
-        particle_output[5*i+2] = theta;
-        particle_output[5*i+3] = particle_output[5*i+3];
-        particle_output[5*i+4] = particle_output[5*i+4];
+        particle_output[base + 1] = s;
+        particle_output[base + 2] = theta;
     }
 
     return particle_output;
@@ -2682,20 +2737,14 @@ vector<double> test_timestep_saw(py::array_t<double> quad_pts, py::array_t<doubl
     int* saw_n_arr = create_array(saw_n);
     double* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
+    DeviceBuffer<int> saw_m_d;
+    saw_m_d.upload(saw_m_arr, (size_t)saw_m.size());
 
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
+    DeviceBuffer<int> saw_n_d;
+    saw_n_d.upload(saw_n_arr, (size_t)saw_n.size());
 
-    double* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(double));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(double), cudaMemcpyHostToDevice);
-
-    double* out_d;
-    gpuErrchk( cudaMalloc((void**)&out_d, 5 * nparticles * sizeof(double)) );
+    DeviceBuffer<double> saw_phihats_d;
+    saw_phihats_d.upload(saw_phihats_arr, (size_t)saw_phihats.size());
 
     // allocate and copy to device memory
     double saw_srange_ext[4];
@@ -2709,23 +2758,20 @@ vector<double> test_timestep_saw(py::array_t<double> quad_pts, py::array_t<doubl
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
     gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
     vector<double> particle_output = test_gpu_timestep<RHS::GC_BoozerVacuumSAW>(quad_pts, x1_range, x2_range, x3_range, loc_init, m, q, v_total, vtang, tol, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
     for(int i=0; i<nparticles; ++i){
-        double x1 = particle_output[5*i + 1];
-        double x2 = particle_output[5*i + 2];
+        size_t base = 5 * (size_t)i;
+        double x1 = particle_output[base + 1];
+        double x2 = particle_output[base + 2];
         double s = sqrt(x1*x1 + x2*x2);
         double theta = atan2(x2, x1);
 
-        particle_output[5*i] = particle_output[5*i];
-        particle_output[5*i+1] = s;
-        particle_output[5*i+2] = theta;
-        particle_output[5*i+3] = particle_output[5*i+3];
-        particle_output[5*i+4] = particle_output[5*i+4];
+        particle_output[base + 1] = s;
+        particle_output[base + 2] = theta;
     }
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
-    gpuErrchk( cudaFree(out_d) );
+    saw_m_d.free_checked();
+    saw_n_d.free_checked();
+    saw_phihats_d.free_checked();
 
     return particle_output;
 
@@ -2741,20 +2787,14 @@ vector<double> test_timestep_saw_nok(py::array_t<double> quad_pts, py::array_t<d
     int* saw_n_arr = create_array(saw_n);
     double* saw_phihats_arr = create_array(saw_phihats);
 
-    int* saw_m_d;
-    cudaMalloc((void**)&saw_m_d, saw_m.size() * sizeof(int));
-    cudaMemcpy(saw_m_d, saw_m_arr, saw_m.size() * sizeof(int), cudaMemcpyHostToDevice);
+    DeviceBuffer<int> saw_m_d;
+    saw_m_d.upload(saw_m_arr, (size_t)saw_m.size());
 
-    int* saw_n_d;
-    cudaMalloc((void**)&saw_n_d, saw_n.size() * sizeof(int));
-    cudaMemcpy(saw_n_d, saw_n_arr, saw_n.size() * sizeof(int), cudaMemcpyHostToDevice);
+    DeviceBuffer<int> saw_n_d;
+    saw_n_d.upload(saw_n_arr, (size_t)saw_n.size());
 
-    double* saw_phihats_d;
-    cudaMalloc((void**)&saw_phihats_d, saw_phihats.size() * sizeof(double));
-    cudaMemcpy(saw_phihats_d, saw_phihats_arr, saw_phihats.size() * sizeof(double), cudaMemcpyHostToDevice);
-
-    double* out_d;
-    gpuErrchk( cudaMalloc((void**)&out_d, 5 * nparticles * sizeof(double)) );
+    DeviceBuffer<double> saw_phihats_d;
+    saw_phihats_d.upload(saw_phihats_arr, (size_t)saw_phihats.size());
 
     // allocate and copy to device memory
     double saw_srange_ext[4];
@@ -2768,23 +2808,20 @@ vector<double> test_timestep_saw_nok(py::array_t<double> quad_pts, py::array_t<d
     gpuErrchk(cudaMemcpyToSymbol(inv_psi0_d, &inv_psi0, sizeof(double)));
     gpuErrchk(cudaMemcpyToSymbol(saw_srange_d, saw_srange_ext, 4*sizeof(double)) );
     vector<double> particle_output = test_gpu_timestep<RHS::GC_BoozerNoKSAW>(quad_pts, x1_range, x2_range, x3_range, loc_init, m, q, v_total, vtang, tol, nparticles,
-                                                                        saw_omega, saw_m_d, saw_n_d, saw_phihats_d, saw_nharmonics);
+                                                                        saw_omega, saw_m_d.ptr, saw_n_d.ptr, saw_phihats_d.ptr, saw_nharmonics);
     for(int i=0; i<nparticles; ++i){
-        double x1 = particle_output[5*i + 1];
-        double x2 = particle_output[5*i + 2];
+        size_t base = 5 * (size_t)i;
+        double x1 = particle_output[base + 1];
+        double x2 = particle_output[base + 2];
         double s = sqrt(x1*x1 + x2*x2);
         double theta = atan2(x2, x1);
 
-        particle_output[5*i] = particle_output[5*i];
-        particle_output[5*i+1] = s;
-        particle_output[5*i+2] = theta;
-        particle_output[5*i+3] = particle_output[5*i+3];
-        particle_output[5*i+4] = particle_output[5*i+4];
+        particle_output[base + 1] = s;
+        particle_output[base + 2] = theta;
     }
-    gpuErrchk( cudaFree(saw_m_d) );
-    gpuErrchk( cudaFree(saw_n_d) );
-    gpuErrchk( cudaFree(saw_phihats_d) );
-    gpuErrchk( cudaFree(out_d) );
+    saw_m_d.free_checked();
+    saw_n_d.free_checked();
+    saw_phihats_d.free_checked();
 
     return particle_output;
 
