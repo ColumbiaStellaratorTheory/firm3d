@@ -1982,6 +1982,10 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             ``'vac'``, ``'nok'``, or ``''``.  By default, this is determined
             from the options ``enforce_vacuum``
             and ``no_K``.
+        zero_axis_harmonics: If ``True``, set all :math:`m>0` harmonics of
+            :math:`|B|` to zero on axis and differentiate the resulting splines
+            throughout the domain. For ``order=3``, extend the last cubic to
+            :math:`s=1`. Defaults to ``True``.
     """
 
     def __init__(
@@ -2000,6 +2004,7 @@ class BoozerRadialInterpolant(BoozerMagneticField):
         verbose=0,
         no_shear=False,
         field_type=None,
+        zero_axis_harmonics=True,
     ):
         # Set by _get_points_cache to (points, unique s, theta, zeta values).
         self._points_cache = None
@@ -2074,6 +2079,7 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             raise ValueError("Incorrect equil type passed to BoozerRadialInterpolant.")
 
         self.no_shear = no_shear
+        self.zero_axis_harmonics = zero_axis_harmonics
         self.order = order
         self.helicity_M = helicity_M
         self.helicity_N = helicity_N
@@ -2188,6 +2194,9 @@ class BoozerRadialInterpolant(BoozerMagneticField):
 
         if not self.no_K:
             self.compute_K()
+
+        if self.zero_axis_harmonics:
+            self._zero_axis_field_harmonics()
 
         BoozerMagneticField.__init__(
             self, self.psi0, self.field_type, self.nfp, self.asym == 0
@@ -2393,6 +2402,18 @@ class BoozerRadialInterpolant(BoozerMagneticField):
             self.dzmncds_splines = make_interp_spline(
                 s_full[1:-1], dzmncds.T, k=self.order, axis=0
             )
+
+    def _zero_axis_field_harmonics(self):
+        # For cubic fits, omit the linearly extrapolated value at s=1.
+        # SciPy continues the final cubic across the remaining half step.
+        s = self.s_half_ext[:-1] if self.order == 3 else self.s_half_ext
+        for name in ["bmnc"] + (["bmns"] if self.asym else []):
+            values = getattr(self, name + "_splines")(s)
+            values[0, self.xm_b > 0] = 0.0
+            spline = make_interp_spline(s, values, k=self.order, axis=0)
+            setattr(self, name + "_splines", spline)
+            # Derive gradients everywhere, avoiding an arbitrary radial switch.
+            setattr(self, "d" + name + "ds_splines", spline.derivative())
 
     def compute_K(self):
         ntheta = 2 * (2 * self.mpol + 1)

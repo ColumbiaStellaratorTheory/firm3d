@@ -64,7 +64,7 @@ HAS_CUDA = hasattr(firm3dpp, "test_gpu_interpolation")
 n_test_pts = 10000
 
 
-def check_single_precision(testcase, run, tmax, columns, factor=3.0):
+def check_single_precision(testcase, run, tmax, columns, factor=3.0, off_axis=None):
     """
     Single precision holds to the orbits' own sensitivity: run(precision, tol)
     returns the (nparticles, 5) final states, and per column the median and
@@ -72,24 +72,30 @@ def check_single_precision(testcase, run, tmax, columns, factor=3.0):
     |double at tol/10 - double|. That the single precision kernel ran at all
     is checked by the states differing: were a float32 array converted to
     double by the wrong binding, they would be identical.
+
+    If supplied, off_axis selects the starts for the two transverse Boozer
+    coordinates only. All starts enter the other checks.
     """
     out64 = run("double", 1e-8)
     out32 = run("single", 1e-8)
     tighter = run("double", 1e-9)
+    for states in (out64, out32, tighter):
+        testcase.assertTrue(np.isfinite(states).all())
     diff = out32[:, columns] - out64[:, columns]
     reference = tighter[:, columns] - out64[:, columns]
     testcase.assertTrue(np.any(diff != 0), "single precision matched double exactly")
     survived = out64[:, 0] >= 0.999 * tmax
     testcase.assertTrue(survived.any())
     testcase.assertTrue(np.all(out32[survived, 0] >= 0.999 * tmax))
-    for c in range(diff.shape[1]):
+    for c, column in enumerate(columns):
+        rows = off_axis if off_axis is not None and column in (1, 2) else slice(None)
         for q in (50, 90):
-            got = np.percentile(np.abs(diff[:, c]), q)
-            ref = np.percentile(np.abs(reference[:, c]), q)
+            got = np.percentile(np.abs(diff[rows, c]), q)
+            ref = np.percentile(np.abs(reference[rows, c]), q)
             testcase.assertLessEqual(
                 got,
                 factor * ref + 1e-12,
-                f"column {columns[c]}, p{q}: {got:.3e} exceeds {factor} x {ref:.3e}",
+                f"column {column}, p{q}: {got:.3e} exceeds {factor} x {ref:.3e}",
             )
 
 
@@ -875,7 +881,9 @@ class TestGPUTracingBoozerVacuum(unittest.TestCase):
             )
             return final_states(res_tys)
 
-        check_single_precision(self, run, 1e-6, [1, 2, 4])
+        # Half the starts have s=0, where dB/dtheta vanishes. Including them
+        # puts the transverse median at the boundary between the two groups.
+        check_single_precision(self, run, 1e-6, [1, 2, 4], off_axis=stz[:, 0] > 0)
 
     def test_cpu_format(self):
         # trace_particles_boozer_gpu returns what trace_particles_boozer
